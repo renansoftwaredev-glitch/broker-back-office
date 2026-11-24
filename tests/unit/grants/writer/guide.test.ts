@@ -3,6 +3,7 @@
 // other screens' copies of the fixed words equal WRITER_WORDS'.
 import { describe, expect, it } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { INTERNAL_MARK } from "@/lib/grants/writer/export/package";
 import { SUBMISSION_LINE } from "@/lib/grants/writer/export/checklist";
@@ -41,6 +42,22 @@ const SCRIPT: [string, WriterSnapshot, number][] = [
   ["review done with critical", CRITICAL, 16], ["review passed at drafting", PASSED, 16], ["at internal review", IN_REVIEW, 17], ["waived", WAIVED, 18],
   ["hand checks done", CHECKED, 19], ["released", RELEASED, 20],
 ];
+
+// Polish 1 (M2): step 12 on a live application waiting for Start writing says Phase 3's own words for the block, and links Phase 3's step
+describe("writerGuide step 12 on research that waits (Polish 1)", () => {
+  const way = { label: "Review the research", href: `${base}/research` };
+  it("offers Start writing when Phase 3 blocks nothing", () => {
+    expect(step(writerGuide(READY), 12)).toMatchObject({ state: "current", action: { label: "Start writing", href: `${base}/writing#start` }, blockedBy: null });
+  });
+  it.each(["brief_stale", "disclosure_missing"] as const)("shows Phase 3's words and step for %s", (block) => {
+    const s = step(writerGuide({ ...NO_INPUT, blocked: { block, way } }), 12);
+    expect(s).toMatchObject({ state: "current", action: way, blockedBy: PACKET_BLOCK_WORDS[block] });
+    expect(s.blockedBy).not.toBe(WRITER_WORDS.notReady);
+  });
+  it("falls back to the application and the plain words when there is no block to show", () => {
+    expect(step(writerGuide(NO_INPUT), 12)).toMatchObject({ action: { label: WRITER_WORDS.actions.openApplication, href: base }, blockedBy: WRITER_WORDS.notReady });
+  });
+});
 
 const step = (steps: GuideStepView[], n: number) => steps.find((s) => s.n === n)!;
 const current = (steps: GuideStepView[]) => steps.filter((s) => s.state === "current");

@@ -169,6 +169,7 @@ export default async function WritingPage({ params }: Props) {
                 {snapshot.input?.current ? "It is the latest research for this application." : null}
               </p>
             )}
+            {!input && <p className="text-sm">The research is taken from the application when you start writing.</p>}
             {input && !snapshot.input?.current && <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">{CHANGED}</p>}
             {input && ai && (
               <p className="max-w-[70ch] text-sm">

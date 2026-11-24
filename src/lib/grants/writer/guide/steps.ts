@@ -8,6 +8,8 @@
 // approval); any other later step is `done` when its own condition holds already (a sign-off given early), else `upcoming`.
 // An action's href is a page of this application; one that ends in #start, #take-research, #send-to-review or #send-back is a control on
 // the Writing page itself, which the page draws as a button.
+import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
+import type { PacketBlock } from "@/lib/grants/handoff/types";
 import type { SectionStatus } from "../status";
 import { type GuideN, WRITER_WORDS } from "./words";
 
@@ -28,6 +30,7 @@ export type WriterSnapshot = {
   outside: boolean; // prepared outside the platform (Phase 5's prep_track), where no Phase 4 move is allowed
   testData: boolean; // the research, its grant or the proposal is not live (fixture or simulated)
   input: { current: boolean } | null; // the research the writing is on (else the one waiting for Start writing); current: no newer research waits
+  blocked?: { block: PacketBlock; way: { label: string; href: string } | null }; // Phase 3's block on the research that waits (live, before Start writing), with its step's action
   started: boolean; // the writing started: a proposal exists
   scope: string; // what the funder's AI rule allows now: full_drafting, or strategy_outline_review_only
   planConfirmed: boolean;
@@ -94,6 +97,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   const stop: { words: string; way?: { label: string; href: string } | null } | null = at === undefined ? null
     : s.outside ? { words: W.outside, way: null }
     : s.stage === "withdrawn" ? { words: W.withdrawn, way: null }
+    : !s.started && !s.input && s.blocked ? { words: PACKET_BLOCK_WORDS[s.blocked.block], way: s.blocked.way ?? act(W.actions.openApplication, s.base) }
     : !s.started && (!s.input || s.stage !== "strategy_approval") ? { words: W.notReady, way: act(W.actions.openApplication, s.base) }
     : s.started && s.input && !s.input.current && at < 20 ? {
       words: W.researchChanged,

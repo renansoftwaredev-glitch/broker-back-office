@@ -28,7 +28,8 @@ import { runCheck } from "@/lib/grants/check-service";
 import { loadGuideSnapshot } from "@/lib/grants/data";
 import { nextStep } from "@/lib/grants/guide/steps";
 import { getWriterPacket, quotedUnder } from "@/lib/grants/handoff/packet";
-import type { PacketBlock, WriterPacket } from "@/lib/grants/handoff/types";
+import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
+import type { PacketBlock, WriterBlocked, WriterPacket } from "@/lib/grants/handoff/types";
 import { inputCurrent, type InputRow } from "@/lib/grants/writer/contract/currency";
 import { loadWriterSnapshot, loadWriting } from "@/lib/grants/writer/data";
 import { writerGuide } from "@/lib/grants/writer/guide/steps";
@@ -526,12 +527,29 @@ it("the writing guide offers Start writing on a live application before its rese
     return writerGuide(snapshot).find((s) => s.state === "current");
   };
   expect(await now()).toMatchObject({ n: 12, action: { label: "Start writing", href: `${base}/writing#start` }, blockedBy: null });
-  briefSet("status = 'ready'");
-  try {
-    expect(await now()).toMatchObject({ n: 12, action: { label: "Open the application", href: base },
-      blockedBy: "Writing starts after the strategy brief is approved as Proceed." });
-  } finally {
-    restoreBrief();
+  // Polish 1 (M2, M3): each block shows Phase 3's words and Phase 3's step; the flags half (an agency service the grant may cover, no reviewed
+  // disclosure) is among them
+  const states: [PacketBlock, () => void, () => void][] = [
+    ["brief_not_approved", () => briefSet("status = 'ready'"), () => undefined],
+    ["brief_stale", () => briefSet("status = 'stale', stale_reason = 'A fact was edited.'"), () => undefined],
+    ["grant_closed", () => seed(`update public.grant_opportunities set source_status = 'closed' where id = ${id.grant}`),
+      () => seed(`update public.grant_opportunities set source_status = 'posted' where id = ${id.grant}`)],
+    ["disclosure_missing", () => {
+      sql(`insert into public.grant_settings (agency_id, service_expense_types) values (${fx.agencyId}, '{equipment}')
+        on conflict (agency_id) do update set service_expense_types = excluded.service_expense_types`);
+      restoreBrief();
+    }, () => sql(`update public.grant_settings set service_expense_types = '{}' where agency_id = ${fx.agencyId}`)],
+  ];
+  for (const [block, cause, undo] of states) {
+    cause();
+    try {
+      const phase3 = await getWriterPacket(liveStaff.client, id.app!);
+      expect(phase3, block).toMatchObject({ blocked: block });
+      expect(await now(), block).toMatchObject({ n: 12, action: (phase3 as WriterBlocked).step.action, blockedBy: PACKET_BLOCK_WORDS[block] });
+    } finally {
+      undo();
+      restoreBrief();
+    }
   }
 });
 
