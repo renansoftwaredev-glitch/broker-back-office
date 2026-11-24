@@ -710,3 +710,20 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - bound each writer job's input to what the spec says it needs (a section's sources and criteria), with a size guard that refuses with its own code before any call;
   - prove it with one real plan-note call inside WL2's $12.
   Why: WL2's writer measure cannot run until the writer can take a real brief. Cost if wrong: a fixture-sized assumption stays hidden until a client's first real application.
+- FW-f: implementer DONE_WITH_CONCERNS, commit 157facc5 (migration `20261120003600`).
+  - The 400's real cause: Anthropic refuses every request from this key's workspace with `400 invalid_request_error: "You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."`. The free token-count endpoint is refused the same way. Input size is not the cause.
+  - One real request (run 234, $0) went through the app's job path and now records the API's error type and message.
+  - Rulings by the implementer:
+    - FW-f-a: a section's plan call carries that section's instructions, criteria and guidance, plus the applicant's facts and findings, the funder's aims and guidance, the brief's case, and the claims tied to the section; `PLAN_PROMPT_VERSION` moves to `plan-2`.
+    - FW-f-b: each job refuses `input_too_large` before any reservation or call (`GRANT_WRITER_INPUT_MAX` per kind).
+    - FW-f-c: `grant_writing_runs` gains `error_type` and `error_message`, scrubbed by `errorDetailOf`.
+  - Brief 246's plan input fell from about 198,000 to 42,000 to 46,000 characters per section.
+  - Runs: typecheck and lint clean; npm test 13,491 (2 baselines); eval:grants 131, and WL1's answers still parse; writer integration 10 files, 92 passed. test:db has no failed assertion, but 3 files stopped early on WL2's data on the stack (the same on BASE).
+  - Step 4, one successful call, is blocked by the usage limit.
+- Concerns:
+  - The workspace limit blocks every model call on this key, and probably the app's other AI features on it, until Renan raises it in the Anthropic Console or it resets on 2026-12-01. That is Renan's call (an account and money step).
+  - The plan's narrower input is unmeasured until a call succeeds.
+  - On `input_too_large` the screen still says "Try again, or write them by hand." Ruling FW-f-d: this is fixed in the fix round, because retrying cannot help.
+  - A review at brief 246's scale carries up to about 140,000 characters (about $0.16 a call in input), so WL2's 37 review calls take most of the $12.
+  - The diagnostic queued one job by SQL (job 4442, run 234, no audit row).
+- FW-f review dispatched (opus), package `review-ce793a521..157facc53.diff`.
