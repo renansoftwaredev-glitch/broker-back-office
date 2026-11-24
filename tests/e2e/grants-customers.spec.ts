@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // Grant customers (grant intelligence Task 9, spec §9.1, §10). This spec's own owner and two staff members (each with a TOTP factor of their
@@ -54,6 +54,7 @@ test.describe.serial("grant customers", () => {
   test("the owner adds Test Co (synthetic) with S1 and lands on its overview at onboarding step 1", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant customers", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/grants/customers$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Grant customers");

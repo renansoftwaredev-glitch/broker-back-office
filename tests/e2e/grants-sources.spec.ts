@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The Sources page (grant intelligence Task 24, spec §5.3, §10, §11, §14; F2, F4; rulings T13-j, T15-f, T24-a, T24-b). The app server runs
@@ -178,6 +178,7 @@ test.describe.serial("grant sources", () => {
     });
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sources", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${base}$`));
     await hydrated(page);
@@ -348,6 +349,7 @@ test.describe.serial("grant sources", () => {
   test("staff have no Sources link, and its address is the house 404", async ({ page }) => {
     await loginWithMfa(page, s1);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sources", exact: true })).toHaveCount(0);
     const response = await page.goto(base);
     expect(response?.status()).toBe(404);

@@ -74,6 +74,14 @@ export async function hydrated(page: Page) {
   });
 }
 
+// UI-1 (EN858): a long menu (a funding client's) opens only the group holding the page, or the first; a spec that uses a link in another group
+// opens the folded groups first, as a person does. On the icon rail (768 to 1279 px) every group is open and has no button. After hydrated.
+export async function openMenu(page: Page) {
+  const folded = page.getByRole("navigation", { name: "Main" }).locator('button[aria-expanded="false"]:visible');
+  for (let i = 0; i < 12 && (await folded.count()) > 0; i++) await folded.first().click();
+  await expect(folded).toHaveCount(0);
+}
+
 export async function signIn(page: Page, email: string, password: string) {
   // C172 review M3: a request of this page to the Auth or REST API that got no answer (reset, refused, empty) leaves one line in the run's
   // output, the only trace of a request lost before Kong: method, address without its query, the browser's error; never headers or bodies.

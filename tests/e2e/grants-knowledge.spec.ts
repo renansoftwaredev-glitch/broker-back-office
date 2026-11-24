@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The Knowledge page (grant intelligence Phase 3 Task 8, spec §7.2, §7.4, §15.6, §16.1, §16.3; F4; ruling T7-h). This spec's owner, admin A1
@@ -116,6 +116,7 @@ test.describe.serial("grant knowledge", () => {
     test.setTimeout(90_000); // screenshots at two widths
     await loginWithMfa(page, s1);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Knowledge", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${base}$`));
     await hydrated(page);

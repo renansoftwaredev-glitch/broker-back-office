@@ -3,7 +3,7 @@ import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { deadlineWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The Grant Finder and a grant's page (grant intelligence Task 21, spec §6, §9.4, §10; F2, F4, R1, R3; rulings T13-j, T15 Minor 7, T20-d). Four
@@ -125,6 +125,7 @@ test.describe.serial("grant finder", () => {
   test("a search finds the grant, test data says so in the list, and other funding types show only on request", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant Finder", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${base}$`));
     await hydrated(page);

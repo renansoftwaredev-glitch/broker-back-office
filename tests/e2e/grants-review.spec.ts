@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { deadlineWords, zonedInstant } from "@/lib/grants/status";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // Manual grants, the review queue and the requirement review (grant intelligence Task 22, spec §9.7, §9.8, §10; R1, R2, F2, F4; Review Focus
@@ -182,6 +182,7 @@ test.describe.serial("grant review", () => {
       from public.grant_opportunities o, auth.users u where o.id = ${grantId} and u.email = '${staffEmail}'`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ }).click();
     await expect(page).toHaveURL(new RegExp(`${base}/review$`));
     await hydrated(page);
@@ -334,12 +335,14 @@ test.describe.serial("grant review", () => {
       from grant_opportunities o where o.id = ${grantId} returning id`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     const menu = page.getByRole("navigation", { name: "Main" }).locator(`a[href="${base}/review"]`); // not the client's Reviews
     const before = Number(/\((\d+) waiting\)/.exec(await menu.ariaSnapshot())?.[1] ?? 0); // the link's accessible name
     superuser(`insert into grant_facts (client_id, workspace_id, claim, value, source, requirement_id, created_by)
       select ${clientId}, ${workspaceId}, 'Cedar is in Bastrop County, rural on the USDA map (synthetic).', '{"outcome": "met"}', 'staff_entry', ${rule!.id}, id
       from auth.users where email = '${staffEmail}'`);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: `Review (${before + 1} waiting)` })).toBeVisible();
     await open(page, `${base}/review`);
     const judgements = page.getByRole("region", { name: "Judgements waiting for confirmation (1)" });

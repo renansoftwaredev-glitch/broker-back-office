@@ -4,7 +4,7 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 import { addDays, localDate } from "@/lib/time";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The grant journey (grant intelligence Task 25, spec §9.1-§9.4, §9.7, §9.8, §13 E2E row; R1, R2, R3, F4; rulings T20-d, T25-b, T25-c). One
@@ -220,6 +220,7 @@ test.describe.serial("grant journey", () => {
   test("1-2: the owner adds the customer with S1 and completes onboarding steps 1 to 4, leaving employees empty", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant customers", exact: true }).click();
     await hydrated(page);
     await axe(page);
@@ -352,6 +353,7 @@ test.describe.serial("grant journey", () => {
   test("4 (test data): the owner finds the fixture grant and checks the customer: the engine's reasons, a task on the primary contact", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant Finder", exact: true }).click();
     await hydrated(page);
     await page.getByRole("searchbox", { name: "Search grants" }).fill("neighborhood food");
@@ -581,6 +583,7 @@ test.describe.serial("grant journey", () => {
 
     const ownerPage = await signIn(browser, owner);
     await open(ownerPage, `/clients/${clientId}`);
+    await openMenu(ownerPage); // UI-1: the menu's other groups are folded
     await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ }).click();
     await expect(ownerPage).toHaveURL(new RegExp(`/clients/${clientId}/grants/review$`));
     await hydrated(ownerPage);
