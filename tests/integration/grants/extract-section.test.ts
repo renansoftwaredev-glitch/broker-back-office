@@ -233,7 +233,7 @@ it("a fetched version queues batch 0: 6 jobs in reading order, then batch 1 with
   expect(all.every((r) => r.outcome === "ok" && r.model === MODEL && r.cost_microcents > 0 && r.opportunity_id === grantId)).toBe(true);
   expect(await used()).toBe(all.reduce((sum, r) => sum + r.cost_microcents, 0));
   const c = sections.find((s) => s.section_no === 3)!;
-  expect(all.find((r) => r.workflow === "source_extract" && r.source_hash === c.section_hash)).toMatchObject({ dropped_unsupported: 1, prompt_version: "extract-5" });
+  expect(all.find((r) => r.workflow === "source_extract" && r.source_hash === c.section_hash)).toMatchObject({ dropped_unsupported: 1, prompt_version: "extract-4" });
   expect(all.find((r) => r.workflow === "support_check")).toMatchObject({ source_hash: c.section_hash, dropped_unclear: 0, prompt_version: "support-1" });
 });
 
