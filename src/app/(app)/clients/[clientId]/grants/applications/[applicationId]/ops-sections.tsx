@@ -2,21 +2,23 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { contactName } from "@/lib/contacts/phone";
+import { CODE_MESSAGES, type Supabase } from "@/lib/actions/common";
 import { getAgencyRole, getUserId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Workspace } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { approvalStatement } from "@/lib/grants/ops/approval";
-import type { FunderEventKind, MilestoneKind, OpsStep, PackageKind, VersionStatus } from "@/lib/grants/ops/contract";
+import type { FunderEventKind, MilestoneKind, PackageKind, VersionStatus } from "@/lib/grants/ops/contract";
 import { opsNextStep, planAhead, type Stage } from "@/lib/grants/ops/next-step";
 import { loadOps, type OpsData } from "@/lib/grants/ops/snapshot";
+import { FunderResearchChecklistSource } from "@/lib/grants/ops/sources/checklist-source";
 import { httpsUrl } from "@/lib/grants/search";
 import { EVENT_WORDS, milestoneWords } from "@/lib/grants/ops/words";
 import { DEADLINE_ZONES, dateWords, isDeadlineZone, zonedWords } from "@/lib/grants/time";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { zoneWords } from "@/lib/time";
-import { ChecklistSection } from "./checklist-section";
+import { ChecklistSection, type ResearchView } from "./checklist-section";
 import { FunderUpdates } from "./funder-updates";
 import type { Option } from "./ops-form";
 import { OutcomeSection } from "./outcome-section";
@@ -30,20 +32,29 @@ import { VersionsSection } from "./versions-section";
 // every other form starts closed. Times show in their own zones (F2); test-data rows say "Test data" (C-8), and an approval, submission or
 // decision of test data starts its words with it. The page renders this in one line (merge safety: Phases 3 and 4 edit that page too).
 
-const WHO: Record<OpsStep["who"], string> = {
-  you: "You can do this.",
-  ask_client: "The client does this. You record it here.",
-  owner_or_admin: "An owner or admin does this.",
-};
-const SECTION: Record<string, string> = {
-  "#ops-team": "Team and dates", "#ops-checklist": "Documents checklist", "#ops-versions": "Versions and client approval",
-  "#ops-submission": "Submission", "#ops-outcome": "Outcome and closeout",
-};
 const METHOD: Record<string, string> = { e_signature: "e-signature", signed_document: "signed form", email: "email saved as a PDF", phone: "phone call", in_person: "meeting" };
 const CHANNEL: Record<string, string> = { grants_gov: "Grants.gov", funder_portal: "the funder's portal", email: "email", mail: "mail", other: "another way", portal: "the funder's portal", letter: "letter", phone: "phone", meeting: "meeting" };
 const SIGNING: Record<string, string> = { sent: "not signed yet", viewed: "opened, not signed yet", signed: "signed", paper_requested: "a paper copy was asked for", expired: "expired" };
 const DECISION: Record<string, string> = { awarded: "Awarded", declined: "Declined", withdrawn: "Withdrawn by the client" };
 const AFTER = new Set<string>(["submitted", "awarded", "declined", "withdrawn"]);
+
+// Bridge B1: the approved research's rules not yet on the checklist. No approved research (GR520) shows no block; test research for a live
+// application (GR521) shows its words instead.
+async function researchFor(supabase: Supabase, applicationId: number): Promise<{ research: ResearchView[]; note: string | null }> {
+  try {
+    const items = await new FunderResearchChecklistSource().items(supabase, applicationId);
+    const research: ResearchView[] = items.flatMap((i) => {
+      const url = httpsUrl(i.citationUrl);
+      return !i.added && i.ref !== null && url && i.citationQuote ? [{ ref: i.ref, title: i.title, citationUrl: url, quote: i.citationQuote }] : [];
+    });
+    return { research, note: null };
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === "GR520") return { research: [], note: null };
+    if (code === "GR521") return { research: [], note: CODE_MESSAGES.GR521! };
+    throw e;
+  }
+}
 
 export async function OpsSections({ clientId, agencyId, timeZone, applicationId, workspace }: {
   clientId: number; agencyId: number; timeZone: string; applicationId: number; workspace: Workspace;
@@ -60,6 +71,11 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   ]);
   if (!data) return null;
   const { snapshot: s, app, record, current } = data;
+  const [research, fromResearch] = await Promise.all([
+    researchFor(supabase, app.id),
+    supabase.from("grant_package_items").select("id").eq("application_id", app.id).eq("source", "funder_research").limit(500)
+      .then((r) => new Set(rows(r, "load the checklist's sources").map((i) => i.id))),
+  ]);
   const stage = app.stage as Stage;
   const roleKey = role === "owner" || role === "admin" ? role : "staff";
   const admin = roleKey !== "staff";
@@ -129,14 +145,10 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
             </p>
           )}
           {step ? (
-            <div className="flex flex-col gap-1">
-              <p className="font-medium">{step.title}</p>
-              <p className="max-w-[70ch] text-sm">{step.why}</p>
-              {step.blockedBy && <p className="max-w-[70ch] text-sm">{step.blockedBy}</p>}
-              <p className="meta">
-                {WHO[step.who]} <AppLink href={step.href}>Go to {SECTION[step.href] ?? "the section"}</AppLink>
-              </p>
-            </div>
+            // bridge B2-d: the next step is the last step of the guide at the top of the page, so it is said once
+            <p className="text-sm">
+              The next step is the last one in <AppLink href="#guide-heading">What to do next</AppLink>, at the top of the page.
+            </p>
           ) : (
             <p className="text-sm">
               {s.closedOutOn ? "Nothing is left to do: the award is closed out." : stage === "declined" ? "The funder declined this application. Save the reviewer feedback with the decision if it is not saved yet." : stage === "withdrawn" ? "This application was withdrawn." : "Nothing is waiting on this application."}
@@ -159,10 +171,10 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
         <Section id="ops-checklist-section" title="Documents checklist">
           <ChecklistSection
             applicationId={app.id} primary={primary} canWrite={canWrite && !AFTER.has(stage)} admin={admin} ready={s.checklist.ready} required={s.checklist.required}
-            documents={others} contact={workspace.contact?.name ?? null}
+            documents={others} contact={workspace.contact?.name ?? null} research={research.research} researchNote={research.note}
             items={data.items.map((i) => ({
               id: i.id, title: i.title, kind: i.kind as PackageKind, required: i.required, status: i.status, citationUrl: httpsUrl(i.citation_url), quote: i.citation_quote,
-              document: docName(i.grant_document_id), waivedNote: i.waived_note, testData: i.test_data,
+              document: docName(i.grant_document_id), waivedNote: i.waived_note, testData: i.test_data, fromResearch: fromResearch.has(i.id),
             }))}
           />
         </Section>

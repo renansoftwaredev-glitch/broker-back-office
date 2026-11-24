@@ -12,7 +12,7 @@ import { SourceLink } from "@/components/grants/source-line";
 import { ThreeResults } from "@/components/grants/three-results";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
-import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatDateTime, humanize } from "@/lib/format";
 import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
@@ -21,6 +21,9 @@ import { TOLD_HOW } from "@/lib/grants/discovery/services";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { guideFor } from "@/lib/grants/guide/steps";
+import { withOpsSteps } from "@/lib/grants/ops/guide";
+import { opsNextStep, type Stage } from "@/lib/grants/ops/next-step";
+import { getOpsSnapshot } from "@/lib/grants/ops/snapshot";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
 import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, triggerWords, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
@@ -64,9 +67,14 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   if (!workspace) notFound();
   const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen, judgements } = found;
   const supabase = await createServerSupabase();
-  const [team, roles, snapshot, assessment] = await Promise.all([
+  // shortcut: OpsSections reads the operations snapshot again for its own sections (B2); one shared read if this page gets slow
+  const [team, roles, snapshot, assessment, ops, agencyRole] = await Promise.all([
     getClientTeam(client.id), getMemberRoles(), loadGuideSnapshot(supabase, client.id, app.id), loadAssessment(supabase, app),
+    getOpsSnapshot(supabase, app.id), getAgencyRole(client.agency_id),
   ]);
+  // bridge B2: Phase 5's next step is the guide's last step, and the outside track keeps only Phase 3's steps that still apply
+  const opsStep = ops ? opsNextStep(ops, app.stage as Stage, agencyRole === "owner" || agencyRole === "admin" ? agencyRole : "staff") : null;
+  const steps = withOpsSteps(guideFor(snapshot), ops?.prepTrack ?? null, opsStep, ops?.submission != null);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
   // the customer's stored documents a disclosure may point to as its evidence (never a vault listing)
@@ -136,7 +144,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
         }
       />
 
-      <GuideSteps steps={guideFor(snapshot)} here={`${grants}/applications/${app.id}`} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
+      <GuideSteps steps={steps} here={`${grants}/applications/${app.id}`} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
         openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />
 
       {snapshot.mayCoverServices && (

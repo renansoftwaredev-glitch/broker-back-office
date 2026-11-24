@@ -3181,14 +3181,14 @@ isOneToOne: true
                   ]
                 },"grant_package_items": {
                   Row: {
-                    "accepted_at": string | null,"accepted_by": string | null,"application_id": number,"citation_quote": string | null,"citation_url": string | null,"client_id": number,"created_at": string,"created_by": string | null,"grant_document_id": number | null,"id": number,"kind": string,"request_link_id": number | null,"required": boolean,"source": string,"test_data": boolean,"title": string,"updated_at": string,"waived_by": string | null,"waived_note": string | null,"workspace_id": number
+                    "accepted_at": string | null,"accepted_by": string | null,"application_id": number,"citation_quote": string | null,"citation_url": string | null,"client_id": number,"created_at": string,"created_by": string | null,"grant_document_id": number | null,"id": number,"kind": string,"profile_item_id": number | null,"request_link_id": number | null,"required": boolean,"source": string,"test_data": boolean,"title": string,"updated_at": string,"waived_by": string | null,"waived_note": string | null,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "accepted_at"?: string | null,"accepted_by"?: string | null,"application_id": number,"citation_quote"?: string | null,"citation_url"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"grant_document_id"?: number | null,"id"?: never,"kind": string,"request_link_id"?: number | null,"required": boolean,"source": string,"test_data": boolean,"title": string,"updated_at"?: string,"waived_by"?: string | null,"waived_note"?: string | null,"workspace_id": number
+                    "accepted_at"?: string | null,"accepted_by"?: string | null,"application_id": number,"citation_quote"?: string | null,"citation_url"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"grant_document_id"?: number | null,"id"?: never,"kind": string,"profile_item_id"?: number | null,"request_link_id"?: number | null,"required": boolean,"source": string,"test_data": boolean,"title": string,"updated_at"?: string,"waived_by"?: string | null,"waived_note"?: string | null,"workspace_id": number
                   }
                   Update: {
-                    "accepted_at"?: string | null,"accepted_by"?: string | null,"application_id"?: number,"citation_quote"?: string | null,"citation_url"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"grant_document_id"?: number | null,"id"?: never,"kind"?: string,"request_link_id"?: number | null,"required"?: boolean,"source"?: string,"test_data"?: boolean,"title"?: string,"updated_at"?: string,"waived_by"?: string | null,"waived_note"?: string | null,"workspace_id"?: number
+                    "accepted_at"?: string | null,"accepted_by"?: string | null,"application_id"?: number,"citation_quote"?: string | null,"citation_url"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"grant_document_id"?: number | null,"id"?: never,"kind"?: string,"profile_item_id"?: number | null,"request_link_id"?: number | null,"required"?: boolean,"source"?: string,"test_data"?: boolean,"title"?: string,"updated_at"?: string,"waived_by"?: string | null,"waived_note"?: string | null,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -3203,6 +3203,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_package_items_profile_item_id_fkey"
+      columns: ["profile_item_id"]
+isOneToOne: false
+      referencedRelation: "grant_profile_items"
+      referencedColumns: ["id"]
     },{
       foreignKeyName: "grant_package_items_workspace_id_application_id_fkey"
       columns: ["workspace_id","application_id"]
@@ -8051,8 +8057,16 @@ isOneToOne: false
 "grant_package_item_waive":
 { Args: { "p_item_id": number,"p_note": string }; Returns: undefined
                            },
+"grant_package_items_from_research":
+{ Args: { "p_application_id": number,"p_profile_item_ids": (number)[] }; Returns: number
+                           },
 "grant_package_request":
 { Args: { "p_application_id": number,"p_due_at": string,"p_expires_at": string,"p_item_ids": (number)[] }; Returns: number
+                           },
+"grant_package_research_items":
+{ Args: { "p_application_id": number }; Returns: {
+              "added": boolean,"citation_quote": string,"citation_url": string,"kind": string,"profile_item_id": number,"title": string
+            }[]
                            },
 "grant_packet_flags":
 { Args: { "p_application_id": number }; Returns: Json

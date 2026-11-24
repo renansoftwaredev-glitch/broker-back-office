@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { GUIDE_WORDS } from "@/lib/grants/guide/words";
 import { SUBMISSION_LINE, TERMS } from "@/lib/grants/ops/words";
 import { addDays, isoToWallClock, localDate } from "@/lib/time";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PDF, script } from "./helpers";
@@ -8,7 +9,7 @@ import { addMemberToAgency, deleteUserByEmail, enrollTotp, superuser } from "./u
 // Grant platform Phase 5 Task 11 (spec §9, §10, §12; contracts C-2, C-3, C-8): the outside-track journey on the application page, on the
 // operations fixture `npm run seed:grants-ops` writes into the demo's funding client (run here first, so each run starts afresh and a demo
 // reset by an earlier spec is no matter). This spec's admin joins the demo agency; O, staff of the same client account assigned to another
-// workspace only, gets the house 404 for the application. The admin follows "What happens next" from the lead to the closeout: lead, dates
+// workspace only, gets the house 404 for the application. The admin follows the guide's Phase 5 step (bridge B2) from the lead to the closeout: lead, dates
 // (the grant states no time, so they fall at 9:00 AM New York), two checklist items, Ask the client (a link), the outside track, the final
 // file uploaded and registered with its fingerprint, the agency's approval with a note (the checklist is not complete), the client's signed
 // form, the submission with its confirmation number (on time: the grant's day-only deadline ends at the end of that day, ruling D-1), a funder
@@ -33,6 +34,10 @@ const at = (minutes: number) => isoToWallClock(new Date(Date.now() + minutes * 6
 const today = () => localDate(new Date(), NY);
 const stage = (id: number) => localQuery<{ stage: string }>(`select stage from grant_applications where id = ${id}`)[0]!.stage;
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+// bridge B2: Phase 5's next step is the last step of the guide ("What to do next"); the "What happens next" panel keeps its intro, the
+// test-data line and the ended-state sentences
+const guide = (page: Page) => region(page, "What to do next");
+const opsStep = (page: Page) => guide(page).locator("ol[aria-label='Steps'] > li").last();
 
 async function open(page: Page, path = `/clients/${clientId}/grants/applications/${appId}`) {
   await page.goto(path);
@@ -94,14 +99,18 @@ test.describe.serial("grant operations journey", () => {
     for (const email of [otherEmail, adminEmail]) await deleteUserByEmail(email);
   });
 
-  test("What happens next leads from the lead and the dates through the checklist to the outside track", async ({ page }) => {
+  test("the guide's Phase 5 step leads from the lead and the dates through the checklist to the outside track", async ({ page }) => {
     test.setTimeout(240_000);
     await loginWithMfa(page, admin);
     await open(page);
-    const next = region(page, "What happens next");
+    const next = opsStep(page);
+    const panel = region(page, "What happens next");
     await expect(next).toContainText("Choose a lead");
-    await expect(next).toContainText("Every record below belongs to a test grant");
-    await expect(next.getByRole("link", { name: "Go to Team and dates" })).toHaveAttribute("href", "#ops-team");
+    await expect(panel).toContainText("Every record below belongs to a test grant");
+    await expect(panel.getByRole("link", { name: "What to do next" })).toHaveAttribute("href", "#guide-heading"); // B2-d: the panel points at the guide
+    await expect(panel).not.toContainText("Choose a lead");
+    // no track yet: every Phase 3 step is listed, the strategy steps too (B2-b drops them only on the outside track)
+    await expect(guide(page)).toContainText(GUIDE_WORDS.research.title);
     await axe(page);
 
     const team = region(page, "Team and dates");
@@ -157,6 +166,10 @@ test.describe.serial("grant operations journey", () => {
     expect(stage(appId)).toBe("drafting");
     await expect(next).toContainText("Upload the final file");
     await expect(next).not.toContainText("Writing has not started");
+    // B2-b, B2-g: on the outside track the guide lists no research or brief step, and Phase 5's step opens with its link
+    await expect(guide(page)).not.toContainText(GUIDE_WORDS.research.title);
+    await expect(guide(page)).not.toContainText(GUIDE_WORDS.brief.title);
+    await expect(next.getByRole("link", { name: "Go to Versions and client approval" })).toHaveAttribute("href", "#ops-versions");
     await axe(page);
     await shots(page, "ops-journey-checklist");
   });
@@ -181,7 +194,7 @@ test.describe.serial("grant operations journey", () => {
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText(`Fingerprint: ${v!.fingerprint.slice(0, 12)}`, { useInnerText: true }); // the tooltip's hidden words are not shown text
     await expect(list.getByRole("button", { name: "Fingerprint" })).toHaveAccessibleDescription(TERMS.fingerprint);
     await allTest(list);
-    const next = region(page, "What happens next");
+    const next = opsStep(page);
     await expect(next).toContainText("Approve the file inside the agency");
     await axe(page);
 
@@ -194,7 +207,7 @@ test.describe.serial("grant operations journey", () => {
     expect(stage(appId)).toBe("client_review"); // ruling PF-2
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText(`Approved inside the agency by ${adminEmail}`);
     await expect(next).toContainText("Get the client's written approval");
-    await expect(next).toContainText("The client does this. You record it here.");
+    await expect(next).toContainText("Ask the client"); // who acts, as the guide says it
     await axe(page);
   });
 
@@ -228,7 +241,7 @@ test.describe.serial("grant operations journey", () => {
     const decisions = versions.getByRole("list", { name: "Client decisions" });
     await expect(decisions).toContainText(/^Test data: Version 1: Approved by June Ops, Owner, on .* method signed form \(file /);
     await allTest(decisions);
-    const next = region(page, "What happens next");
+    const next = opsStep(page);
     await expect(next).toContainText("Record the submission once the client has submitted it");
     await expect(next).toContainText(SUBMISSION_LINE);
     await axe(page);
@@ -288,7 +301,7 @@ test.describe.serial("grant operations journey", () => {
     const decided = outcome.getByRole("list", { name: "Decisions" });
     await expect(decided).toContainText(/^Test data: Awarded on [A-Z][a-z]{2} \d{1,2}, \d{4}: \$150,000\.00/);
     await allTest(decided);
-    await expect(region(page, "What happens next")).toContainText("Add the reporting dates");
+    await expect(opsStep(page)).toContainText("Add the reporting dates");
     await axe(page);
   });
 
@@ -305,8 +318,7 @@ test.describe.serial("grant operations journey", () => {
     const reports = outcome.getByRole("list", { name: "Reporting dates" });
     await expect(reports).toContainText(/Award report due: Final financial report.*5:00 PM ET/);
     await allTest(reports);
-    const next = region(page, "What happens next");
-    await expect(next).toContainText("Record the closeout");
+    await expect(opsStep(page)).toContainText("Record the closeout");
     await axe(page);
 
     // ruling T10-a: a closeout dates this application's keep rules only; the workspace's own need their date on Retention
@@ -317,7 +329,8 @@ test.describe.serial("grant operations journey", () => {
     await outcome.getByRole("button", { name: "Record closeout" }).click();
     await expect(outcome.getByRole("status")).toHaveText("Recorded. The keep periods of this application's documents now count from these dates.");
     await expect(outcome).toContainText(/Test data: Closed out on [A-Z][a-z]{2} \d{1,2}, \d{4}/);
-    await expect(next).toContainText("Nothing is left to do: the award is closed out.");
+    await expect(region(page, "What happens next")).toContainText("Nothing is left to do: the award is closed out.");
+    await expect(guide(page)).not.toContainText("Record the closeout"); // no Phase 5 step is left in the guide
     expect(localQuery<{ n: number }>(`select count(*)::int as n from grant_closeouts where application_id = ${appId} and test_data`)[0]!.n).toBe(1);
     await axe(page);
     await shots(page, "ops-journey-closed-out");
@@ -333,7 +346,7 @@ test.describe.serial("grant operations journey", () => {
     // stage 2 (T11 M9; C-2 v1.1): a Phase 4 release counts as the agency's approval, so the version waits for the client's written approval
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Approved inside the agency by ");
     // no lead yet, so that comes first; the client's approval is recorded here, and the agency's approval is not offered again
-    await expect(region(page, "What happens next")).toContainText("Choose a lead");
+    await expect(opsStep(page)).toContainText("Choose a lead");
     const versions = region(page, "Versions and client approval");
     await expect(versions.locator("summary", { hasText: "Approve for the client" })).toHaveCount(0);
     await expect(versions.locator("summary", { hasText: "Record a written approval" })).toBeVisible(); // closed: not the next step yet

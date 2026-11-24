@@ -5,6 +5,7 @@ import { z } from "zod";
 import { claimProblems } from "@/lib/funding/claims";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { PACKAGE_KINDS } from "@/lib/grants/ops/checklist";
+import { FunderResearchChecklistSource } from "@/lib/grants/ops/sources/checklist-source";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -60,6 +61,34 @@ export async function addChecklistItem(input: z.input<typeof addSchema>): Promis
     if (error) throw dbFailure(error, "add the checklist item"); // CR020 reads as a sensitive number
     refresh();
     return { ok: true, data: { item_id: id } };
+  });
+}
+
+const researchSchema = z.object({ applicationId: recordId() });
+
+// Bridge B1: adds the funder's required documents from the grant's approved research, built by the database from each rule. The client reads
+// an item's title on the link (FC32), so a title with a promise or a tool name is left out (leftOut), for staff to add by hand in plain words.
+// GR520: no approved research; GR521: test research for a live application; GR014: archived.
+export async function addResearchItems(input: z.input<typeof researchSchema>): Promise<ActionResult<{ added: number; leftOut: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(researchSchema, input);
+    await reachable(supabase, "grant_applications", data.applicationId, APPLICATION_NOT_FOUND);
+    let candidates;
+    try {
+      candidates = (await new FunderResearchChecklistSource().items(supabase, data.applicationId)).filter((c) => !c.added);
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === "42501") throw fail(APPLICATION_NOT_FOUND);
+      throw dbFailure({ code }, "read the funder research");
+    }
+    const ids = candidates.flatMap((c) => (c.ref !== null && claimProblems(c.title).length === 0 ? [c.ref] : []));
+    const leftOut = candidates.length - ids.length;
+    if (ids.length === 0) return { ok: true, data: { added: 0, leftOut } };
+    const { data: added, error } = await supabase.rpc("grant_package_items_from_research", { p_application_id: data.applicationId, p_profile_item_ids: ids });
+    if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    if (error) throw dbFailure(error, "add the funder's documents"); // GR014, GR520, GR521 and CR020 in their words
+    refresh();
+    return { ok: true, data: { added, leftOut } };
   });
 }
 

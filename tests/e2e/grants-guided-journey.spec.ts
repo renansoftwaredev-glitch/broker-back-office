@@ -500,9 +500,11 @@ test.describe.serial("grant guided journey", () => {
     const steps = guide(page).locator("ol[aria-label='Steps'] > li"); // the steps alone, not a list inside one
     // every step before it is done; the last is the current one and waits on the test data block. Final review I-4: it says it is not ready
     // and why, never "Everything the writer needs is stored"
+    // Phase 5 bridge B2: Phase 5's next step follows Phase 3's writing step, and waits while writing is not ready
     const count = await steps.count();
-    for (let i = 0; i < count - 1; i++) await expect(steps.nth(i)).toContainText("Done");
-    const last = steps.last();
+    for (let i = 0; i < count - 2; i++) await expect(steps.nth(i)).toContainText("Done");
+    await expect(steps.last()).not.toHaveAttribute("aria-current", "step");
+    const last = steps.nth(count - 2);
     await expect(last).toContainText("Not ready for writing");
     await expect(last).not.toContainText("Done");
     await expect(last).toHaveAttribute("aria-current", "step");

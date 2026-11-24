@@ -24,13 +24,15 @@ test("Task 13's codes say exactly what global-constraints.md says", () => {
   expect(CODE_MESSAGES.GR013).toBe("This grant changed after the review was saved. Save the review again before approving it.");
 });
 
-// Phase 5 (C-9): every code GR501 to GR519 has words, and the ones Task 1 raises say exactly what spec §5.10 says
+// Phase 5 (C-9): every code GR501 to GR521 has words, and the ones Task 1 raises say exactly what spec §5.10 says
 test("Phase 5's codes have words", () => {
-  for (let n = 501; n <= 519; n++) expect(CODE_MESSAGES[`GR${n}`], `GR${n}`).toMatch(/^[A-Z].+\.$/);
+  for (let n = 501; n <= 521; n++) expect(CODE_MESSAGES[`GR${n}`], `GR${n}`).toMatch(/^[A-Z].+\.$/);
   expect(CODE_MESSAGES.GR501).toBe("Choose a person who works on this customer's grants.");
   expect(CODE_MESSAGES.GR512).toBe("This application is being prepared outside the platform, so the strategy steps do not apply.");
   expect(CODE_MESSAGES.GR518).toBe("Approve this version inside the agency first.");
   expect(CODE_MESSAGES.GR519).toBe("The follow-up date is before the client submitted the application. Choose a date after the submission.");
+  expect(CODE_MESSAGES.GR520).toBe("Approve this grant's funder research before adding its rules to the checklist.");
+  expect(CODE_MESSAGES.GR521).toBe("This grant's funder research is test data. Add the funder's rules to a live application by hand.");
 });
 
 test("Phase 3 Task 3: the source registry raises GR029 and GR030, each with its words", () => {

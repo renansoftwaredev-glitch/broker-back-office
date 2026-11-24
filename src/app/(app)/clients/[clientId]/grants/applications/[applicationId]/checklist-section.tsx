@@ -10,7 +10,7 @@ import { TestDataTag } from "@/components/grants/test-data-note";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
-import { acceptChecklistItem, addChecklistItem, askClientForItems, attachChecklistDocument, waiveChecklistItem } from "@/lib/actions/grant-checklist";
+import { acceptChecklistItem, addChecklistItem, addResearchItems, askClientForItems, attachChecklistDocument, waiveChecklistItem } from "@/lib/actions/grant-checklist";
 import { PACKAGE_KINDS, type PackageStatus } from "@/lib/grants/ops/checklist";
 import type { OpsStepKey, PackageKind } from "@/lib/grants/ops/contract";
 import { ActionButton, Disclose, idOf, Noticed, type Option, OpsForm, text, useSay } from "./ops-form";
@@ -28,12 +28,30 @@ const STATUS_WORDS: Record<PackageStatus, string> = {
 
 export type ItemView = {
   id: number; title: string; kind: PackageKind; required: boolean; status: PackageStatus; citationUrl: string | null; quote: string | null;
-  document: string | null; waivedNote: string | null; testData: boolean;
+  document: string | null; waivedNote: string | null; testData: boolean; fromResearch: boolean;
 };
+// bridge B1: a rule of the funder's approved research not yet on the checklist
+export type ResearchView = { ref: number; title: string; citationUrl: string; quote: string };
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const added = ({ added: n, leftOut }: { added: number; leftOut: number }) =>
+  `Added ${plural(n, "item", "items")} to the checklist.` +
+  (leftOut > 0 ? ` ${plural(leftOut, "item was", "items were")} left out because their words could read to the client as a promise or name a product. Add ${leftOut === 1 ? "it" : "them"} by hand in plain words.` : "");
+
+// The funder's link, as SourceLink draws it (source-line.tsx is server-only through its imports); the server passes https addresses only
+function FunderLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
+      {label}
+      <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}
 
 export function ChecklistSection(p: {
   applicationId: number; primary: OpsStepKey | null; canWrite: boolean; admin: boolean; ready: number; required: number; items: ItemView[];
-  documents: Option[]; contact: string | null;
+  documents: Option[]; contact: string | null; research: ResearchView[]; researchNote: string | null;
 }) {
   const askable = p.items.filter((i) => i.status === "missing");
   return (
@@ -57,16 +75,12 @@ export function ChecklistSection(p: {
                 </div>
                 <p className="meta [overflow-wrap:anywhere]">
                   {KIND_WORDS[i.kind]} · {i.required ? "Required" : "Optional"}
+                  {i.fromResearch && " · From the funder's research"}
                   {i.document && ` · ${i.document}`}
                   {i.citationUrl && (
                     <>
                       {" · "}
-                      {/* as SourceLink draws it (source-line.tsx is server-only through its imports); the server passed https addresses only */}
-                      <a href={i.citationUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
-                        Where the funder asks for it
-                        <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
-                        <span className="sr-only">(opens in a new tab)</span>
-                      </a>
+                      <FunderLink href={i.citationUrl} label="Where the funder asks for it" />
                     </>
                   )}
                 </p>
@@ -106,6 +120,28 @@ export function ChecklistSection(p: {
           </ul>
         </>
       )}
+      {p.canWrite && p.research.length > 0 && (
+        <section aria-label="From the funder's research" className="flex max-w-xl flex-col gap-2 rounded-md border p-4">
+          <h3 className="text-sm font-medium">From the funder&apos;s research</h3>
+          <p className="meta">The funder&apos;s rules your agency approved name these documents. Add them as required items, then ask the client for them.</p>
+          <ul aria-label="Documents the funder asks for" className="flex flex-col gap-2">
+            {p.research.map((r) => (
+              <li key={r.ref} className="flex min-w-0 flex-col gap-0.5 text-sm">
+                <span className="font-medium [overflow-wrap:anywhere]">{r.title}</span>
+                <span className="text-muted-foreground [overflow-wrap:anywhere]">&ldquo;{r.quote}&rdquo;</span>
+                <span className="meta">
+                  <FunderLink href={r.citationUrl} label="The funder's page" />
+                </span>
+              </li>
+            ))}
+          </ul>
+          <ActionButton
+            label={`Add ${p.research.length} to the checklist`} primary={p.primary === "build_checklist"}
+            run={() => addResearchItems({ applicationId: p.applicationId })} done={added}
+          />
+        </section>
+      )}
+      {p.canWrite && p.researchNote && <p className="meta max-w-[70ch]">{p.researchNote}</p>}
       {p.canWrite && askable.length > 0 && <AskClient applicationId={p.applicationId} items={askable} contact={p.contact} />}
       {p.canWrite && (
         <Disclose open={p.primary === "build_checklist"} title="Add what the funder asks for">

@@ -3,13 +3,14 @@ import type { Supabase } from "@/lib/actions/common";
 import { PACKAGE_KINDS } from "../checklist";
 import type { PackageKind } from "../contract";
 
-// Contract C-4 (v1.0): where an application's checklist items come from. Phase 3's funder_research source (the approved profile's submission
-// rules, with their quote) and the tests' FixtureChecklistSource come in later tasks; until then staff add items by hand with the funder's
-// words and link.
+// Contract C-4 (v1.1): where an application's checklist items come from: staff by hand, Phase 3's approved research (FunderResearchChecklistSource,
+// bridge B1) and the tests' stand-in. v1.1 adds ref, the Phase 3 rule an item comes from (null for staff and fixture items).
+export type ChecklistSourceItem = {
+  title: string; kind: PackageKind; required: boolean; citationUrl: string | null; citationQuote: string | null; ref: number | null;
+};
 export interface ChecklistSource {
   readonly kind: "staff" | "funder_research" | "fixture";
-  items(db: Supabase, applicationId: number): Promise<{ title: string; kind: PackageKind; required: boolean;
-                                                       citationUrl: string | null; citationQuote: string | null }[]>;
+  items(db: Supabase, applicationId: number): Promise<ChecklistSourceItem[]>;
 }
 
 // The items staff added by hand, read with the member's own session (row-level security), oldest first.
@@ -30,6 +31,28 @@ export class StaffChecklistSource implements ChecklistSource {
       required: r.required,
       citationUrl: r.citation_url,
       citationQuote: r.citation_quote,
+      ref: null,
+    }));
+  }
+}
+
+// Bridge B1: the attachment and registration rules of the grant's current research, approved by the application's agency, built by the
+// database (grant_package_research_items) with the funder's quote and page. added: already on this application's checklist. GR520 (no
+// approved research) and GR521 (test research for a live application) come back as the error's code.
+export class FunderResearchChecklistSource implements ChecklistSource {
+  readonly kind = "funder_research";
+
+  async items(db: Supabase, applicationId: number) {
+    const { data, error } = await db.rpc("grant_package_research_items", { p_application_id: applicationId });
+    if (error) throw Object.assign(new Error("Could not read the funder research"), { code: error.code });
+    return (data ?? []).map((r) => ({
+      title: r.title,
+      kind: r.kind as PackageKind, // the database maps each rule to a PackageKind
+      required: true, // an official requirement (B1-a)
+      citationUrl: r.citation_url,
+      citationQuote: r.citation_quote,
+      ref: r.profile_item_id,
+      added: r.added,
     }));
   }
 }
@@ -46,7 +69,7 @@ export class FixtureChecklistSource implements ChecklistSource {
     if (!raw._note?.startsWith("TEST DATA:") || !Array.isArray(raw.items)) throw new Error(`${this.file} is not the Phase 3 fixture`);
     return raw.items.map((i: { title: string; kind: PackageKind; required: boolean; citationUrl: string | null; citationQuote: string | null }) => {
       if (!PACKAGE_KINDS.includes(i.kind)) throw new Error(`${this.file}: "${i.title}" has a kind outside the PackageKind list`);
-      return { title: i.title, kind: i.kind, required: i.required, citationUrl: i.citationUrl, citationQuote: i.citationQuote };
+      return { title: i.title, kind: i.kind, required: i.required, citationUrl: i.citationUrl, citationQuote: i.citationQuote, ref: null };
     });
   }
 }

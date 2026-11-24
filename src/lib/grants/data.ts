@@ -22,6 +22,7 @@ import { citableFacts, knownFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
+import { withOpsSteps } from "./ops/guide";
 import { cannotReadReason } from "./knowledge/words";
 import { type AiUseRule, checkingWords, ruleNeedsChecking, saysLicenceEnded, strictest } from "./research/ai-rule";
 import type { BriefSectionKey, ClaimType, ProfilePart } from "./research/claims";
@@ -1554,7 +1555,7 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
   if (workspaceIds.length === 0) return steps;
   const [client, apps] = await Promise.all([
     supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle().then((r) => row(r, "load the client")),
-    byIds(workspaceIds, (part) => allRows((from, to) => supabase.from("grant_applications").select(GUIDE_APP).eq("client_id", clientId).in("workspace_id", part)
+    byIds(workspaceIds, (part) => allRows((from, to) => supabase.from("grant_applications").select(`${GUIDE_APP}, prep_track`).eq("client_id", clientId).in("workspace_id", part)
       .order("id").range(from, to), "load the grant applications")),
   ]);
   const open = apps.filter((a) => !CLOSED_STAGES.has(a.stage));
@@ -1599,7 +1600,8 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
     const record = recordBy.get(app.opportunity_id);
     if (!record) return []; // a grant the caller does not read: its page is the house 404 too
     // profile reviews and gaps are narrowed by guideSnapshotOf itself (to the current research and the built brief, ids of their own)
-    const guide = guideFor(guideSnapshotOf(clientId, {
+    // bridge B2-e: the same track filter as the application page, so an outside-track application is never told to build research or a brief
+    const guide = withOpsSteps(guideFor(guideSnapshotOf(clientId, {
       app, record, timeZone: client.timezone, profileReviews, gaps,
       findings: (app.latest_check_id !== null && findingsBy.get(app.latest_check_id)) || [],
       briefs: briefsBy.get(app.id) ?? [],
@@ -1609,7 +1611,7 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
       facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
       documents: documentsBy.get(app.workspace_id) ?? [],
       services: servicesOf(app),
-    }, now));
+    }, now)), app.prep_track as "platform" | "outside" | null, null);
     // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
     const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
     return [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }];

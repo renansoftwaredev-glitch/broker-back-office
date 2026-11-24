@@ -486,6 +486,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR517: "A closeout needs the award recorded first.",
   GR518: "Approve this version inside the agency first.",
   GR519: "The follow-up date is before the client submitted the application. Choose a date after the submission.", // stage 2 (T9 M3)
+  // bridge B1 (spec 2026-11-24): checklist items from the funder's approved research
+  GR520: "Approve this grant's funder research before adding its rules to the checklist.",
+  GR521: "This grant's funder research is test data. Add the funder's rules to a live application by hand.",
   // Phase 3 Task 15 fix round 1 (ruling T15-h): an allowed or disclosure rule cited from a link_only document, whose text is never stored
   GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
   // Phase 3 Task 28c fix round 1 (ruling T28c-a): grant_profile_review_approve, for a review saved without the licence tick (spec §8.3 step 3)

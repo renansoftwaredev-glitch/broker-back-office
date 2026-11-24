@@ -104,7 +104,7 @@ Request context: `getOpsSnapshot` reads the rows through `db`, but the lead's na
 
 Guarantee: adding a field is minor; removing or renaming one is major. Phase 3's `guideFor()` can append `opsNextStep()` after the strategy steps in a bridge task (C-4).
 
-## C-4 What Phase 5 takes from Phase 3 (v1.0)
+## C-4 What Phase 5 takes from Phase 3 (v1.1)
 
 Owner: Phase 3 (provides). Consumer: Phase 5, in bridge tasks after Phase 3 merges. Phase 5 needs nothing from Phase 3 to work now.
 
@@ -120,11 +120,15 @@ The adapter:
 export interface ChecklistSource {
   readonly kind: "staff" | "funder_research" | "fixture";
   items(db: Supabase, applicationId: number): Promise<{ title: string; kind: PackageKind; required: boolean;
-                                                       citationUrl: string | null; citationQuote: string | null }[]>;
+                                                       citationUrl: string | null; citationQuote: string | null; ref: number | null }[]>;
 }
 ```
 
 `funder_research` items require a citation URL and quote (database check). A `fixture` item needs the seed flag (GR008).
+
+v1.1 (2026-11-24, bridge B1): each item gains `ref`, the `grant_profile_items` id it came from (null for `staff` and `fixture` items), and
+`FunderResearchChecklistSource` reads `grant_package_research_items`; the database builds each `funder_research` item from its rule
+(`grant_package_items_from_research`) and records the rule in `grant_package_items.profile_item_id`. Adding a field is a minor change.
 
 ## C-5 What Phase 5 takes from Phase 4 (v1.0)
 

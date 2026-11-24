@@ -27,7 +27,7 @@ describe("FixtureChecklistSource (C-4)", () => {
     const items = await new FixtureChecklistSource().items();
     expect(items.length).toBeGreaterThanOrEqual(3);
     expect(items.length).toBeLessThanOrEqual(5);
-    for (const i of items) expect(Object.keys(i).sort()).toEqual(["citationQuote", "citationUrl", "kind", "required", "title"]);
+    for (const i of items) expect(Object.keys(i).sort()).toEqual(["citationQuote", "citationUrl", "kind", "ref", "required", "title"]); // C-4 1.1: ref (bridge B1)
     expect(items[0]!.citationUrl).toMatch(/^https:\/\//);
     expect(new FixtureChecklistSource().kind).toBe("fixture");
   });

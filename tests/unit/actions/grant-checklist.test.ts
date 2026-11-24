@@ -18,7 +18,7 @@ vi.mock("@/lib/vault/link", () => ({
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { askClientForItems, attachChecklistDocument, waiveChecklistItem } from "@/lib/actions/grant-checklist";
+import { addResearchItems, askClientForItems, attachChecklistDocument, waiveChecklistItem } from "@/lib/actions/grant-checklist";
 import { failure, fake } from "./fake-supabase";
 
 beforeEach(() => {
@@ -51,6 +51,31 @@ test("askClientForItems: no items, or a refusal, asks nothing more; a token that
   fake.ok("rpc.grant_package_request", 92);
   issued.path = null;
   expect(await askClientForItems({ applicationId: 5, itemIds: [3] })).toEqual({ ok: false, error: "The link could not be made, so it was turned off. Try again." });
+});
+
+// bridge B1: the database builds the items; the action passes only the rules not yet added whose title passes FC32, and counts the rest
+const rule = (id: number, title: string, added = false) => ({
+  profile_item_id: id, title, kind: "attachment", citation_url: "https://grants.gov/nofo", citation_quote: "Attach it.", added,
+});
+
+test("addResearchItems: adds the rules not yet on the checklist, leaves out a title that promises a result, and says both counts", async () => {
+  fake.ok("rpc.grant_package_research_items", [rule(1, "Project budget"), rule(2, "Business plan", true), rule(3, "Guaranteed approval letter")]);
+  fake.ok("rpc.grant_package_items_from_research", 1);
+  expect(await addResearchItems({ applicationId: 5 })).toEqual({ ok: true, data: { added: 1, leftOut: 1 } });
+  expect(fake.one("rpc.grant_package_items_from_research").payload).toEqual({ p_application_id: 5, p_profile_item_ids: [1] });
+});
+
+test("addResearchItems: nothing left to add calls no writer; GR520 and GR521 are said in their words", async () => {
+  fake.ok("rpc.grant_package_research_items", [rule(2, "Business plan", true)]);
+  expect(await addResearchItems({ applicationId: 5 })).toEqual({ ok: true, data: { added: 0, leftOut: 0 } });
+  expect(fake.all("rpc.grant_package_items_from_research")).toHaveLength(0);
+  for (const code of ["GR520", "GR521"]) {
+    fake.fail("rpc.grant_package_research_items", failure(code));
+    expect(await addResearchItems({ applicationId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
+  }
+  fake.ok("rpc.grant_package_research_items", [rule(1, "Project budget")]);
+  fake.fail("rpc.grant_package_items_from_research", failure("GR014"));
+  expect(await addResearchItems({ applicationId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR014 });
 });
 
 test("waiveChecklistItem: a note under 10 characters is refused before any query; GR004 is said in its words", async () => {

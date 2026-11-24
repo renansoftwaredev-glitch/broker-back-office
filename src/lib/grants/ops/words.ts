@@ -51,6 +51,12 @@ export const TERMS = {
   withdrawnAfter: "The client withdrew the application after submitting it: the client's choice, not a decision of the funder.",
 } as const;
 
+// The application page's operations sections by anchor, as opsNextStep's href names them (bridge B2: the guide's ops step says "Go to <name>")
+export const OPS_SECTION_WORDS: Readonly<Record<string, string>> = {
+  "#ops-team": "Team and dates", "#ops-checklist": "Documents checklist", "#ops-versions": "Versions and client approval",
+  "#ops-submission": "Submission", "#ops-outcome": "Outcome and closeout",
+};
+
 // Task 12 (spec §10): the board's columns in order; each title's tooltip is TERMS[`column_${key}`]. The database gives each card its key
 // (public.grant_ops_board).
 export const BOARD_COLUMNS = [

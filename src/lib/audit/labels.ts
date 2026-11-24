@@ -236,6 +236,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_package_item.accept": "Accepted a document for a grant checklist item",
   "grant_package_item.waive": "Waived a grant checklist item",
   "grant_package_item.request": "Asked the client for grant documents",
+  "grant_package_item.import": "Added grant checklist items from the funder's research",
   "grant_version.begin": "Registered a version of a grant application",
   "grant_version.fingerprint": "Recorded the fingerprint of a grant application version",
   "grant_version.internal_approve": "Approved a grant application version inside the agency",
