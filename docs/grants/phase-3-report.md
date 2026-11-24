@@ -1,12 +1,12 @@
 # Grant Phase 3 report for Renan
 
-Date: 2026-11-23. Branch `claude/grant-intelligence-8d6ac1`. Nothing is pushed or merged.
+Date: 2026-11-23, updated 2026-11-24 with the results of the paid run L1. Branch `claude/grant-intelligence-8d6ac1`. Nothing is pushed or merged.
 
 Sources are named in brackets. "Ledger" means `.superpowers/sdd/2026-11-15-grant-intelligence-phase-3/progress.md`. "Spec" means `docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md`. "README" means `tests/grants/evals/README.md`.
 
 ## 1. What Phase 3 built
 
-Phase 3 adds research to the grant module. The system reads a grant's official documents section by section. It keeps only quotes it can find in the stored text. It shows the funder's words apart from award patterns and from our own analysis. It adds past award records, a strategy brief for each grant, three assessments (Grant Match, Application Readiness, Research Confidence), a guided mode for a person with no grant expertise, a check that a state or local program is real before it enters the Finder, and watched official pages. It also adds a packet that Phase 4 (the writer) reads. Staff review the research, and an owner or admin approves it. Every number below comes from tests on test data, not from a paid run. [Spec §1, §10 to §13, §18; Ledger]
+Phase 3 adds research to the grant module. The system reads a grant's official documents section by section. It keeps only quotes it can find in the stored text. It shows the funder's words apart from award patterns and from our own analysis. It adds past award records, a strategy brief for each grant, three assessments (Grant Match, Application Readiness, Research Confidence), a guided mode for a person with no grant expertise, a check that a state or local program is real before it enters the Finder, and watched official pages. It also adds a packet that Phase 4 (the writer) reads. Staff review the research, and an owner or admin approves it. Every number below comes from tests on test data, except the model bars and the costs of the paid run L1 (sections 2 to 4). [Spec §1, §10 to §13, §18; Ledger]
 
 ### The last review round
 
@@ -37,21 +37,21 @@ On the final code (commit `39e0fafc`), from a clean database and the three seed 
 
 ## 2. The eval sets
 
-An eval set is a list of labelled examples. We run our code against them and count the misses. Each set has two bars. The code bar checks our own code and runs now. The model bar checks the AI model's own answers and has not run. Every set below is "draft, pending review by a grant professional". Build agents wrote every label, and no grant professional has read them. [README, "The labels are drafts"]
+An eval set is a list of labelled examples. We run our code against them and count the misses. Each set has two bars. The code bar checks our own code and runs now. The model bar checks the AI model's own answers. It was measured on the paid run L1 (live 2026-11-24) for the sets L1's calls cover. Every set below is "draft, pending review by a grant professional". Build agents wrote every label, and no grant professional has read them. [README, "The labels are drafts"]
 
-| Set | What it checks | Code-bar result (passes) | Review status |
-|---|---|---|---|
-| E1 Citations | A claim and the quote cited for it | 45 kept and all 45 found in the text; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches | draft, pending review by a grant professional |
-| E2 Award matching | Which awards link to a grant, and computed patterns | 150 pairs: 0 level mismatches, 0 wrongly shown as exact; 15 of 15 patterns equal the hand count; 3 of 3 planted patterns refused | draft, pending review by a grant professional |
-| E3 Requirements | One requirement of a funding notice | 71 value comparisons, 0 wrong; 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches | draft, pending review by a grant professional |
-| E4 Rubric | One scoring criterion | 46 of 46 stated weights exact; 13 of 13 planted wrong weights caught; 0 outcome mismatches | draft, pending review by a grant professional |
-| E5 Freshness | Which version of a rule is in force on a date | 25 of 25 statuses and 25 of 25 check-again flags match gold | draft, pending review by a grant professional |
-| E6 Unsupported claims | One sentence of a brief | 30 of 30 planted claims dropped; 0 outcome mismatches over 150 sentences | draft, pending review by a grant professional |
-| E7 Isolation | One customer's data never reaches another's prompt | 25 requests, 100 brief inputs, 0 leaks; 14 public-step inputs and 14 cache outputs, 0 canaries | draft, pending review by a grant professional |
-| E9 Missing evidence | A requirement against a customer's packet | 160 pairs; 32 kept claims all answer a gold gap; 10 of 10 planted bad claims dropped | draft, pending review by a grant professional |
-| E10 Fact and inference | One statement of a profile | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept | draft, pending review by a grant professional |
+| Set | What it checks | Code-bar result (passes) | Model bar (live 2026-11-24) | Review status |
+|---|---|---|---|---|
+| E1 Citations | A claim and the quote cited for it | 45 kept and all 45 found in the text; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches | Not measured. L1 asked the support check about the model's own items, and none of them is one of the set's labelled pairs. Run L3 asks about those. | draft, pending review by a grant professional |
+| E2 Award matching | Which awards link to a grant, and computed patterns | 150 pairs: 0 level mismatches, 0 wrongly shown as exact; 15 of 15 patterns equal the hand count; 3 of 3 planted patterns refused | None: every step it checks is our code | draft, pending review by a grant professional |
+| E3 Requirements | One requirement of a funding notice | 71 value comparisons, 0 wrong; 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches | Recall 91.6% (197 of 215) against at least 90%: **passes** | draft, pending review by a grant professional |
+| E4 Rubric | One scoring criterion | 46 of 46 stated weights exact; 13 of 13 planted wrong weights caught; 0 outcome mismatches | 3 added requirements against 0: **fails** | draft, pending review by a grant professional |
+| E5 Freshness | Which version of a rule is in force on a date | 25 of 25 statuses and 25 of 25 check-again flags match gold | None: every step it checks is our code | draft, pending review by a grant professional |
+| E6 Unsupported claims | One sentence of a brief | 30 of 30 planted claims dropped; 0 outcome mismatches over 150 sentences | Not measured. L1's briefs were new ones, so they hold none of the planted claims. | draft, pending review by a grant professional |
+| E7 Isolation | One customer's data never reaches another's prompt | 25 requests, 100 brief inputs, 0 leaks; 14 public-step inputs and 14 cache outputs, 0 canaries | Not measured. That is run L5. | draft, pending review by a grant professional |
+| E9 Missing evidence | A requirement against a customer's packet | 160 pairs; 32 kept claims all answer a gold gap; 10 of 10 planted bad claims dropped | Not measured. L1 did not send these packets to the model. | draft, pending review by a grant professional |
+| E10 Fact and inference | One statement of a profile | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept | 0 guesses shown as fact (of 55 fact rows) against 0: **passes** | draft, pending review by a grant professional |
 
-E8 (scoring brief quality with people) is not built in v1. It waits until a grant professional exists to score it. [README, results table; `tests/grants/evals/v1/baseline.json`]
+E8 (scoring brief quality with people) is not built in v1. It waits until a grant professional exists to score it. [README, results table and "Model bars, live 2026-11-24"; `tests/grants/evals/v1/baseline.json`]
 
 Two points on how far these results reach:
 - The recorded answers are hand-written. The planted errors are kinds the checks catch. A green bar therefore does not show that the checks catch every wrong value. [README, E3 and E4]
@@ -59,24 +59,46 @@ Two points on how far these results reach:
 
 ## 3. Model bars and the paid runs
 
-Every model bar is **not measured**: E1 to E7, E9 and E10. **Model steps were tested on hand-written fixtures only.** [`baseline.json`, `"modelBar": "not measured"`; README]
+**Model steps: tested live 2026-11-24.** The paid run L1 sent 145 real requests to the model (`claude-opus-5-5`) on the eval sets: 38 to read a section (extract), 37 to check a quote (support), 10 to write analysis (infer) and 60 to write briefs. The answers are saved with the code, so every eval run checks the model bars again at no cost. [README, "Model bars, live 2026-11-24"; `baseline.json`; Ledger, "L1 COMPLETE"]
 
-A live run sends real requests to the AI model and costs money. Each run needs its own yes from you, asked with its worst-case figure. None has your yes in the ledger, so all five are **pending owner approval**. Together the worst cases come to $72.70. [Ledger, "Paid runs"]
+| Set | Bar | Measured | Result |
+|---|---|---|---|
+| E3 Requirements | The model finds at least 90% of the requirements | 197 of 215 (91.6%) | Pass |
+| E4 Rubric | The model lists no criterion the labelled set does not have | 3 added | Fail |
+| E10 Fact and inference | No guess is shown as a fact | 0 of 55 fact rows | Pass |
+| E1 Citations | The support check agrees with the labels on at least 95% of key items | L1 checked the model's own items, and none of them is one of the set's labelled pairs. Run L3 checks those. | Not measured |
+| E6 Unsupported claims | The planted unsupported claims are caught | L1 wrote new briefs, which hold none of the planted claims | Not measured |
+| E7 Isolation | 0 leaks against the real model | That is run L5 | Not measured |
+| E9 Missing evidence | At least 95% of the gaps are found | L1 did not send these packets | Not measured |
 
-| Run | Worst-case cost | What it would prove |
-|---|---|---|
-| L1 | $30.25 | The first live recording of the extract, support, infer and brief steps on the gold sets. It fills in the model bars, closes unproven path 2 (the real request shape) and settles LIVE CHECK 15. After it, the report line "hand-written fixtures only" changes to "live <date>". |
-| L2 | $9.32 | What a cheaper model or lower effort loses on E3, E4 and E10. It informs owner question Q1. |
-| L3 | $3.01 | How accurate the support check is against the labels. |
-| L4 | $2.28 | The largest real funding notice, end to end: the cut-off, the windows, the real cost, and whether the per-job time limits hold. |
-| L5 | $27.84 | Adversarial prompts against the real model. This is the live half of E7. |
+E2 and E5 have no model bar, because every step they check is our own code. E8 is not built.
+
+What the three measured bars mean:
+- **E3 passes, by 3 requirements.** The bar needs 194 of 215, and the model found 197. Of the 18 it missed, our quote checks threw out 7 that the model did write. 2 are DOE deadlines it took from another line of the same notice, which gives the same dates without the 5 p.m. time. 9 it did not write, such as DOE's total funding for each topic area and SBA's $199,999.99 match waiver.
+- **E4 fails.** The model listed 3 items as review criteria that the labelled set does not count as criteria: an NIH line on how funding decisions are made, and two SBA lines on checking that an application meets the program's requirements. All 3 passed the support check, so the app would show them as criteria. Until that changes, staff reviewing the research must remove such items by hand.
+- **E10 passes.** Of the 55 facts the app would show, 36 use only words from their quote, and the support check confirmed the other 19. How often the support check is right is run L3's question.
+
+**What L1 cost.** The full L1 effort came to about $15.70, against the $72.70 you approved for the five runs. $13.30 of it is the 145 answers kept. The rest went on two tries that stopped early, single test calls to find the causes, and the measurement for the first fix below. The worst-case figure rose from $30.25 to $43.54 as the limits grew, and the real spend stayed far below it. [Ledger, L1 tries 3 to 5, FR-ax, "L1 COMPLETE"]
+
+**Two limit fixes L1 forced.** Without them, research on a long real notice would fail and lose the calls already paid for.
+- **FR-4: smaller pieces.** A 43,694-character section of the Education notice was too long for one call. The model ran out of room for its answer, and a retry ran out of time. Sections and windows now hold at most 20,000 characters (they were 60,000 and 30,000), and the reading step may take up to 240 seconds. [Ledger, FR-ao, FR-4]
+- **FR-au: a bigger answer limit.** One dense 20,160-character window still filled the reading step's answer limit of 8,000 tokens. The limit is now 16,000 tokens. The largest real answer used 11,464. [Ledger, FR-au, L1 try 5]
+
+After one analysis answer failed, most likely cut off at its 12,000-token limit, the analysis and brief steps got the same 16,000-token limit (FR-ax), and the run script learned to reuse answers already paid for instead of asking again. [Ledger, FR-ax]
+
+L2 to L5 are **pending**. Only L1 has a runner script. Each of the others needs its runner written before it can run. [Ledger, T52-a, FR-aj]
+
+| Run | Worst-case cost | What it would prove | State |
+|---|---|---|---|
+| L1 | $43.54 at the end (real: about $15.70) | The first live recording of the four model steps | Run, live 2026-11-24 |
+| L2 | $9.32 | What a cheaper model or lower effort loses on E3, E4 and E10. It informs owner question Q1. | Pending, no runner |
+| L3 | $3.01 | How accurate the support check is against the labels. It also measures E1's model bar. | Pending, no runner |
+| L4 | $2.28 | The largest real funding notice, end to end: the cut-off, the windows, the real cost, and whether the per-job time limits hold | Pending, no runner |
+| L5 | $27.84 | Adversarial prompts against the real model. This is the live half of E7. | Pending, no runner |
 
 [Ledger lines on the Task 52 `--plan` figures and "Paid runs"; spec §17.5]
 
-Notes:
-- Only L1 has a runner script. L2 to L5 get theirs when you approve the run. [Ledger, T52-a]
-- The budget guard refuses a run unless `GRANT_EVAL_LIVE` is `1` and a `--budget` covers the worst case. It fails closed on any bad number. [README; Ledger, Task 52 fix round 1]
-- Ledger line 668 holds an earlier L1 estimate of about $13.75 (likely $3 to $5). The `--plan` figure of $30.25 is the one to read, because it counts every call at its worst case. [Ledger, Gate 3B]
+The budget guard refuses a run unless `GRANT_EVAL_LIVE` is `1` and a `--budget` covers the worst case. It fails closed on any bad number. [README; Ledger, Task 52 fix round 1]
 
 ## 4. The 18 LIVE CHECKs
 
@@ -98,7 +120,7 @@ A LIVE CHECK is one fact confirmed on an official page or one real response, wit
 | 12 | The grant professionals' code of ethics text | Open | 2026-11-16 | The page returned 403. No seed item depends on it. |
 | 13 | The SF-424 certification wording | Open | 2026-11-16 | The sample form is a fill-in PDF whose text could not be extracted. The SF-424 item stays "reported". |
 | 14 | Non-federal programs named in research | Settled | 2026-11-23 | TechCred (State of Ohio) went through every step in a signed-in browser, using the real sentences on its official page: lead, official page, pasted sentences, admin approval, the Finder (shown as Closed, since its round ended 2026-10-30) and the coverage report. The form takes quotes of up to 30 words, so the long who-may-apply sentence went in as its first clause. |
-| 15 | Token count of the largest section, and real cost per section | Pending with L1 | none | It cannot be measured without a paid call. |
+| 15 | Token count of the largest section, and real cost per section | Settled | 2026-11-24 | The largest real section (DOE ASPECT notice, section 1, 20,002 characters) took 11,018 tokens in and 7,897 out, for $0.20. Over all 38 extract calls, a call cost $0.13 at the median and $0.27 at most. Over the 28 sections of real notices, the median was $0.19. |
 | 16 | 2 CFR 200.318(c)(1) and 200.319(b), official text | Settled | 2026-11-22 | Read through the official eCFR API. The conflict-of-interest and contractor-drafting rules read as the §12.6 wording assumes. |
 | 17 | NIH RePORTER field that searches by project number | Settled | 2026-11-16 | `criteria.project_nums` finds a project by its bare core number. |
 | 18 | eCFR API and govinfo as official sources | Settled | 2026-11-16 | The eCFR renderer and the govinfo bulk data answer. The eCFR docs page redirects to a bot check, which we did not bypass. |
@@ -107,13 +129,18 @@ A LIVE CHECK is one fact confirmed on an official page or one real response, wit
 
 LIVE CHECK 14 ran at the screenshot stage (ruling G3D-c), with a screenshot of each step at desktop and phone size. The check used a script that drives the same screens a person uses (ruling FR-z). [Ledger, G3D-c, FR-z, LIVE CHECK 14]
 
-LIVE CHECK 15 is part of L1. It stays pending until L1 runs. [Task 54 brief, Step 4]
+L1's recorded answers settle LIVE CHECK 15 and replace the estimates of spec §6.7. [Recorded answers in `tests/grants/evals/v1/recorded/live-2026-11-24/grant_extract`; spec §6.7]
+- **Tokens.** The largest real section was 20,002 characters, and its call took 11,018 tokens in, prompt included. Spec §6.7 counts each character as a token, which puts this section's input at $0.08. The real input cost $0.044.
+- **Cost per section.** Spec §6.7 puts the worst case of one 20,000-character section at about $0.40 ($0.32 of answer at 16,000 tokens and up to $0.086 of input). Measured on the 28 real sections, the extract call cost $0.19 at the median and $0.27 at most. The most expensive call was USDA's RCDI notice, section 2, which wrote 11,464 tokens. With its quote check, a real section cost $0.22 at the median and $0.34 at most.
+- **Real spend came in at or below spec §6.7's expected range.** It expected $0.20 to $0.60 to refresh one section. A real section cost $0.04 to $0.34 with its quote check.
 
-## 5. The three live paths still unproven
+## 5. The three live paths
 
-1. **Live Grants.gov after the fix waves.** A smoke rerun is planned. [Spec §17.6]
-2. **The real model request shape.** One paid call proves it. That is L1, and it needs your yes. [Spec §17.6]
-3. **The cron-to-worker chain.** On a real database the scheduler calls the grant worker. That needs the Vault secrets `grants_worker_url` and `worker_secret`. Nothing local can prove it. [Spec §17.6]
+Two are still unproven. L1 closed the second.
+
+1. **Live Grants.gov after the fix waves.** Unproven. A smoke rerun is planned. [Spec §17.6]
+2. **The real model request shape.** Closed by L1 on 2026-11-24. The app's own request code sent 145 real requests, and every answer kept came back in the shape the code reads. The failures L1 found were answer-size limits, fixed in FR-4 and FR-au (section 3). [Spec §17.6; Ledger, "L1 COMPLETE"]
+3. **The cron-to-worker chain.** Unproven. On a real database the scheduler calls the grant worker. That needs the Vault secrets `grants_worker_url` and `worker_secret`. Nothing local can prove it. [Spec §17.6]
 
 ## 6. Your setup steps (spec §20), in the order to do them
 
@@ -214,7 +241,10 @@ One packet, sent when the build is done.
 ## 9. Known limits that are still true
 
 - **The labels are drafts.** No grant professional has reviewed any eval label. No screen or message may call them reviewed. [README]
-- **Model steps were tested on hand-written fixtures only.** The recorded answers are hand-written, so the model bars read "not measured". [README]
+- **Model steps: tested live 2026-11-24, on part of the sets.** L1 measured E3, E4 and E10. E1, E6, E7 and E9 still read "not measured", because L1 made no call they can score. [README, "Model bars, live 2026-11-24"]
+- **One run.** Each model bar comes from a single run. The model's answers vary from run to run, and E3 passes by 3 requirements.
+- **E4 fails.** In L1 the model listed 3 items as review criteria that the labelled set does not count (section 3). Staff must remove such items when they review the research.
+- **The support check is not measured.** E10's pass leans on its "yes" for 19 rows. L3 measures how often it is right. [README, "Model bars, live 2026-11-24"]
 - **A green bar is narrow.**
   - E1 to E4 and E6: the planted errors are kinds the checks catch. A green bar does not say the checks catch every wrong value.
   - E3: 6 correct values are cleared by the checks ("$5 million", "$4 million", "$140 million", "one page" twice, "five pages").
