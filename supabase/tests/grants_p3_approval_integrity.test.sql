@@ -328,13 +328,13 @@ select is((select cardinality(pattern_award_ids) from grant_funder_profiles wher
 select is((select array_agg(p.proname || ' ' || p.prosecdef || ' ' || array_to_string(p.proconfig, ',') order by p.proname)
            from pg_proc p where p.oid in ('public.grant_profile_save(jsonb)'::regprocedure, 'public.grant_profile_item_remove(bigint, text)'::regprocedure,
                                           'public.grant_profile_review_save(bigint, jsonb)'::regprocedure,
-                                          'private.grant_drafted_rules_reset(bigint, bigint, text, jsonb, text)'::regprocedure)),
+                                          'private.grant_drafted_rules_reset(bigint, bigint, text, jsonb, text, text)'::regprocedure)),
   array['grant_drafted_rules_reset true search_path=""', 'grant_profile_item_remove true search_path=""', 'grant_profile_review_save true search_path=""',
         'grant_profile_save true search_path=""'],
   'the writers and the reset helper are security definer with an empty search_path');
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['public.grant_profile_save(jsonb)', 'public.grant_profile_item_remove(bigint, text)', 'public.grant_profile_review_save(bigint, jsonb)',
-                             'private.grant_drafted_rules_reset(bigint, bigint, text, jsonb, text)']) f,
+                             'private.grant_drafted_rules_reset(bigint, bigint, text, jsonb, text, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   array['public.grant_profile_item_remove(bigint, text) authenticated', 'public.grant_profile_review_save(bigint, jsonb) authenticated',
