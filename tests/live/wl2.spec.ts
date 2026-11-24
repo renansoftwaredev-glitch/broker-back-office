@@ -845,4 +845,174 @@ test.describe.serial("WL2 part C, the writer", () => {
     show("plan sections", s.evidence.c1_sections);
     show("stage", s.evidence.c1_stage);
   });
+
+  const writing = (s: State) => `/clients/${s.clientId}/grants/applications/${s.appId}/writing`;
+  const writerJobs = (s: State, kind: string) => query(`select id, status, last_error_code, started_at, finished_at,
+    extract(epoch from finished_at - started_at)::numeric(8,1) as seconds from public.grant_jobs where client_id = ${s.clientId} and kind = '${kind}' order by id`);
+  const writerRuns = (s: State, workflow: string) => query(`select id, workflow, section_id, criterion_ref_key, outcome, error_code, model, input_tokens, output_tokens,
+    cost_microcents, created_at from public.grant_writing_runs where application_id = ${s.appId} and workflow = '${workflow}' order by id`);
+
+  test("C2: plan notes for every section (paid, inside the writer's $12)", async ({ page, request }) => {
+    test.setTimeout(90 * 60_000);
+    const s = load();
+    if (s.times["C2 done"]) return;
+    const clientId = s.clientId!;
+    await loginWithMfa(page, s.owner!);
+    await paid(s, "writer", "C2 plan notes", async () => {
+      const since = new Date().toISOString();
+      if (!s.times["C2 pressed"]) {
+        await open(page, `${writing(s)}/plan`);
+        await page.getByRole("button", { name: "Write plan notes" }).click();
+        const ask = page.getByRole("dialog", { name: /^Write plan notes for \d+ sections\?$/ });
+        s.evidence.c2_dialog = await ask.innerText();
+        await ask.getByRole("button", { name: "Yes, write the notes" }).click();
+        await expect(ask).toHaveCount(0, { timeout: 60_000 });
+        stamp(s, "C2 pressed"); // never pressed again on a rerun
+      }
+      show("worker runs (plan notes)", await drain(request, (j) => freePlatformJob(j) || (j.client_id === clientId && j.kind === "write_outline"), "the plan notes",
+        { waitFor: clientId, after: watch(clientId, since) }));
+    });
+    s.evidence.c2_jobs = writerJobs(s, "write_outline");
+    s.evidence.c2_runs = writerRuns(s, "plan");
+    s.evidence.c2_sections = query(`select s.id, s.position, s.plan_notes is not null as has_notes, s.notes_error from public.grant_proposal_sections s
+      join public.grant_proposals p on p.id = s.proposal_id where p.application_id = ${s.appId} order by s.position`);
+    save(s);
+    show("plan-note runs", s.evidence.c2_runs);
+    show("sections", s.evidence.c2_sections);
+    stamp(s, "C2 done");
+  });
+
+  test("C3: the plan confirmed (free)", async ({ page }) => {
+    const s = load();
+    if (s.times["C3 done"]) return;
+    await loginWithMfa(page, s.owner!);
+    await open(page, `${writing(s)}/plan`);
+    await page.getByRole("button", { name: "Confirm plan" }).click();
+    await expect(page).toHaveURL(new RegExp(`/applications/${s.appId}/writing$`), { timeout: 120_000 });
+    s.evidence.c3_plan = one(`select plan_confirmed_at, plan_hash from public.grant_proposals where application_id = ${s.appId}`);
+    save(s);
+    stamp(s, "C3 done");
+  });
+
+  // C4: each section written by hand as staff (ruling WL2-f): what the confirmed facts and the brief support, no promise and no odds. A
+  // framing sentence names only the customer; the fact and plan sentences each cite the confirmed fact they restate.
+  const TEXT = [
+    { kind: "framing", text: `This section answers this criterion for ${COMPANY}.`, source: null },
+    { kind: "fact", text: "The organization works with residents and local businesses to clean up and reuse vacant industrial land along the Millbrook River corridor.", source: /^Add Fact: What the organization does/ },
+    { kind: "plan", text: "The organization plans to use the funds for environmental site assessments and cleanup planning for vacant former industrial sites along the river corridor, with community meetings on their reuse.", source: /^Add Fact: Intended use of the funds/ },
+  ] as const;
+  const sentence = (page: Page, n: number) => page.getByRole("group", { name: `Sentence ${n}`, exact: true });
+
+  test("C4: a short hand-written text for each section, typed as staff (free)", async ({ page }) => {
+    test.setTimeout(60 * 60_000);
+    const s = load();
+    if (s.times["C4 done"]) return;
+    await loginWithMfa(page, s.owner!);
+    const sections = query<{ id: number; title: string; current_version_id: number | null }>(`select s.id, s.title, s.current_version_id from public.grant_proposal_sections s
+      join public.grant_proposals p on p.id = s.proposal_id where p.application_id = ${s.appId} order by s.position`);
+    for (const sec of sections) {
+      if (sec.current_version_id !== null) continue; // written on an earlier run
+      await open(page, `${writing(s)}/sections/${sec.id}`);
+      for (const [i, t] of TEXT.entries()) {
+        await page.getByRole("button", { name: i === 0 ? "Add a sentence" : "Add a sentence to paragraph 1", exact: true }).click();
+        await sentence(page, i + 1).getByLabel("Kind").selectOption(t.kind);
+        await sentence(page, i + 1).getByRole("textbox").fill(t.text);
+        if (t.source) {
+          await sentence(page, i + 1).getByRole("button", { name: "Add a source" }).click();
+          const picker = page.getByRole("dialog", { name: `Add a source to sentence ${i + 1}` });
+          await picker.getByRole("button", { name: t.source }).first().click();
+          await picker.getByRole("button", { name: "Done" }).click();
+        }
+      }
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect.poll(() => one<{ v: number | null }>(`select current_version_id as v from public.grant_proposal_sections where id = ${sec.id}`).v, { timeout: 60_000 }).not.toBeNull();
+      stamp(s, `C4 wrote ${sec.id}`);
+    }
+    s.evidence.c4_versions = query(`select s.id, s.position, v.action, v.author_kind, v.word_count, v.ai_derived from public.grant_proposal_sections s
+      join public.grant_proposals p on p.id = s.proposal_id left join public.grant_section_versions v on v.id = s.current_version_id
+      where p.application_id = ${s.appId} order by s.position`);
+    save(s);
+    show("section versions", s.evidence.c4_versions);
+    stamp(s, "C4 done");
+  });
+
+  // C5: a staff budget by hand, at the request ($500,000, the customer's confirmed amount), with the tasks its intended use names; the
+  // amounts are the test owner's staff entries for a test application
+  const LINES = [
+    { category: "contractual", description: "Phase I and Phase II environmental site assessments by a procured qualified environmental professional", quantity: "1", unit: "contract", cost: "340000" },
+    { category: "contractual", description: "Site-specific cleanup planning by the procured qualified environmental professional", quantity: "1", unit: "contract", cost: "90000" },
+    { category: "contractual", description: "Inventory and prioritization of vacant former industrial sites along the corridor", quantity: "1", unit: "contract", cost: "40000" },
+    { category: "other_direct", description: "Community meetings on the reuse of assessed sites", quantity: "12", unit: "meetings", cost: "2500" },
+  ];
+
+  test("C5: a staff budget confirmed by hand (free)", async ({ page }) => {
+    test.setTimeout(30 * 60_000);
+    const s = load();
+    if (s.times["C5 done"]) return;
+    await loginWithMfa(page, s.owner!);
+    await open(page, `${writing(s)}/budget`);
+    if (await page.getByRole("button", { name: "Start the budget" }).isVisible()) {
+      await page.getByLabel("Budget periods").selectOption("1");
+      await page.getByRole("button", { name: "Start the budget" }).click();
+      await expect(page.getByRole("main")).toContainText("No budget lines yet.", { timeout: 60_000 });
+    }
+    for (const l of LINES) {
+      if ((await page.getByRole("main").getByText(l.description, { exact: true }).count()) > 0) continue;
+      const add = page.getByRole("form", { name: "Add a line" });
+      await add.getByLabel("Category").selectOption(l.category);
+      await add.getByLabel("What it pays for").fill(l.description);
+      await add.getByLabel("Quantity").fill(l.quantity);
+      await add.getByLabel("Counted in").fill(l.unit);
+      await add.getByLabel("Unit cost, in dollars").fill(l.cost);
+      await add.getByLabel("Where the amount comes from").selectOption("staff_entry");
+      await add.getByLabel("Justification").fill("Entered by the test owner for a local test application, from the customer's confirmed intended use of the funds.");
+      await add.getByRole("button", { name: "Add the line" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Added." })).toBeVisible({ timeout: 60_000 });
+      await open(page, `${writing(s)}/budget`);
+    }
+    await expect(page.getByRole("region", { name: "Totals" })).toContainText("$500,000.00");
+    await page.getByRole("button", { name: "Confirm budget" }).first().click();
+    const confirm = page.getByRole("dialog", { name: "Confirm the budget?" });
+    for (const note of await confirm.getByRole("textbox").all()) await note.fill("Entered by the test owner; the narrative names this task in its plan sentence.");
+    await confirm.getByRole("button", { name: "Confirm budget" }).click();
+    await expect(page.getByRole("main")).toContainText("Next step: The budget is confirmed.", { timeout: 60_000 });
+    s.evidence.c5_budget = query(`select b.id, b.status, b.confirmed_at, b.current from public.grant_budgets b join public.grant_proposals p on p.id = b.proposal_id where p.application_id = ${s.appId}`);
+    save(s);
+    show("budget", s.evidence.c5_budget);
+    stamp(s, "C5 done");
+  });
+
+  test("C6: the review on every criterion (paid, inside the writer's $12)", async ({ page, request }) => {
+    test.setTimeout(120 * 60_000);
+    const s = load();
+    if (s.times["C6 done"]) return;
+    const clientId = s.clientId!;
+    await loginWithMfa(page, s.owner!);
+    try {
+      await paid(s, "writer", "C6 review", async () => {
+        const since = new Date().toISOString();
+        if (!s.times["C6 pressed"]) {
+          await open(page, `${writing(s)}/review`);
+          await page.getByRole("button", { name: "Ask for a review" }).click();
+          const ask = page.getByRole("dialog", { name: "Ask for a review?" });
+          s.evidence.c6_dialog = await ask.innerText();
+          await ask.getByRole("button", { name: /^Yes, review/ }).click();
+          await expect(ask).toHaveCount(0, { timeout: 60_000 });
+          stamp(s, "C6 pressed"); // never pressed again on a rerun
+        }
+        // a call the limit refuses costs nothing and ends its job; the step stops there (ruling WL2-g)
+        show("worker runs (review)", await drain(request, (j) => freePlatformJob(j) || (j.client_id === clientId && j.kind === "review_proposal"), "the review",
+          { waitFor: clientId, after: watch(clientId, since) }));
+      });
+    } finally {
+      s.evidence.c6_jobs = writerJobs(s, "review_proposal");
+      s.evidence.c6_runs = writerRuns(s, "review");
+      s.evidence.c6_review = query(`select r.id, r.round_no, r.status, r.error, r.points, r.points_possible, r.not_judged_points, r.open_critical_major
+        from public.grant_reviews r join public.grant_proposals p on p.id = r.proposal_id where p.application_id = ${s.appId} order by r.id`);
+      save(s);
+      show("review runs", s.evidence.c6_runs);
+      show("review", s.evidence.c6_review);
+    }
+    stamp(s, "C6 done");
+  });
 });
