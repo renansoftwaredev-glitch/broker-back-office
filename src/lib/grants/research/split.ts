@@ -3,8 +3,11 @@
 import { createHash } from "node:crypto";
 
 export const FOLD_VERSION = 1;
-export const SECTION_MAX_CHARS = 60_000; // [A] spec §6.3
-export const WINDOW_CHARS = 30_000;
+// FR-4 (L1, LIVE CHECK 15, measured 2026-11-23, spec §6.7): one extract call writes about 800 + 0.19 output tokens a character, so a
+// 43,534-character section passed its 8,000 max tokens. The largest call is now 21,500 characters (a window and a rest of up to the
+// overlap): about 4,900 tokens (39% to spare), 35 s at the measured 140 tokens a second
+export const SECTION_MAX_CHARS = 20_000;
+export const WINDOW_CHARS = SECTION_MAX_CHARS; // a window is never larger than the largest whole section, so every call fits the same limits
 export const WINDOW_OVERLAP = 1_500;
 
 export type SectionKind =
@@ -171,9 +174,10 @@ export function split(text: string, pageStarts: readonly number[]): Section[] {
   headings.forEach((h, i) => {
     const start = i === 0 ? 0 : h.at;
     const end = headings[i + 1]?.at ?? text.length;
-    // a section over the ceiling becomes windows; the last one ends at the section's end, so every character is in some window
+    // a section over the ceiling becomes windows; the last one ends at the section's end, so every character is in some window, and a rest
+    // of no more than the overlap joins the window before it (fix round 1, M-2: no call for an overlap and a few new characters)
     for (let from = start; ; from += WINDOW_CHARS - WINDOW_OVERLAP) {
-      const to = end - start > SECTION_MAX_CHARS ? Math.min(end, from + WINDOW_CHARS) : end;
+      const to = end - start <= SECTION_MAX_CHARS || end - from <= WINDOW_CHARS + WINDOW_OVERLAP ? end : from + WINDOW_CHARS;
       sections.push({
         section_no: sections.length + 1,
         heading: h.heading,

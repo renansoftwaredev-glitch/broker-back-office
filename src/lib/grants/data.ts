@@ -753,7 +753,7 @@ async function loadKnowledgeWaiting(supabase: Supabase, agencyId: number) {
     const q = supabase.from("grant_knowledge_items").select("id, title, doc_type, owner_agency_id, data_origin, created_at").is("reviewed_at", null)
       .neq("licence_status", "excluded").is("superseded_by", null);
     return (operator ? q.or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`) : q.eq("owner_agency_id", agencyId)).order("id").range(from, to);
-  }, "load the documents waiting for a licence check");
+  }, "load the documents waiting for a license check");
 }
 
 // Phase 3 Task 26 (spec §15.2, §16.1): research waiting for approval, as grant_review_counts counts research_waiting: a grant's ready research

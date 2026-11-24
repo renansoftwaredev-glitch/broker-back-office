@@ -67,7 +67,7 @@ describe("KNOWLEDGE_SEED", () => {
     expect(KNOWLEDGE_SEED.map((s) => s.evidence_label)).not.toContain("verified_mirror");
   });
 
-  test("every item waits for its licence check as link only; the copyrighted samples stay link only, with our own note", () => {
+  test("every item waits for its license check as link only; the copyrighted samples stay link only, with our own note", () => {
     for (const s of KNOWLEDGE_SEED) expect(s.licence_status, s.citation).toBe("link_only");
     for (const c of SAMPLES) {
       expect(cited(c).doc_type, c).toBe("sample_application");

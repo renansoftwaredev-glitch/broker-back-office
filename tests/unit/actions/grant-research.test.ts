@@ -80,12 +80,12 @@ test("startFunderResearch: a failure after a job was queued reports what was que
   expect(await startFunderResearch({ clientId: 7, opportunityId: 11 })).toEqual({ ok: false, error: "Research could not be started. Try again in a minute." });
 });
 
-test("recordAiRule: a licence refusal (GR032) is our own sentence on the quote field, never 'no recorded licence'", async () => {
+test("recordAiRule: a license refusal (GR032) is our own sentence on the quote field, never 'no recorded license'", async () => {
   fake.ok("grant_knowledge_items.select", { id: 5, licence_status: "public_domain_us_gov", current_version_id: 9 });
   fake.ok("grant_knowledge_sections.select", [{ id: 21, text: "Applicants must disclose generative assistance tools in the narrative." }]);
   fake.fail("rpc.grant_ai_rule_record", failure("GR032"));
   const result = await recordAiRule({ client_id: 7, opportunity_id: 11, rule: "disclosure_required", item_id: 5, quote: "Applicants must disclose generative assistance tools in the narrative." });
-  expect(result).toEqual({ ok: false, error: expect.any(String), fieldErrors: { quote: "This document's licence does not let us quote these words. Quote fewer words, or choose another document." } });
+  expect(result).toEqual({ ok: false, error: expect.any(String), fieldErrors: { quote: "This document's license does not let us quote these words. Quote fewer words, or choose another document." } });
   expect(JSON.stringify(result)).not.toContain(CODE_MESSAGES.GR032!);
   expect(fake.one("rpc.grant_ai_rule_record").payload).toMatchObject({ p: { opportunity_id: 11, agency_id: 3, section_id: 21 } });
 });

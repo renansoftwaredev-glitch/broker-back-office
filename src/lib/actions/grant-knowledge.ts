@@ -23,10 +23,10 @@ import type { ActionResult } from "./result";
 // this client's only when it is shared or the client's agency's own (M-7), as the page lists them.
 
 const NOT_FOUND = "This knowledge item was not found. Open Knowledge again.";
-const QUEUE_FAILED = "The licence check was saved, but the document's fetch could not be queued. Choose Check again.";
+const QUEUE_FAILED = "The license check was saved, but the document's fetch could not be queued. Choose Check again.";
 const NOT_ALLOWED = "This cannot be recorded as given. Open Knowledge again and check each field.";
 const PLAIN_URL = "Use a plain https address, such as https://www.nsf.gov/policies/pappg.jsp";
-const NOT_FETCHED_AGAIN = "Only a document whose licence check is recorded and in force, and that is not link only, is fetched again.";
+const NOT_FETCHED_AGAIN = "Only a document whose license check is recorded and in force, and that is not link only, is fetched again.";
 
 // The client's agency through row-level security, with the grant desk on its plan.
 async function clientAgency(supabase: Supabase, clientId: number): Promise<number> {
@@ -132,7 +132,7 @@ const reviewSchema = z
   .strictObject({
     client_id: recordId(),
     id: recordId(),
-    licence_status: z.enum(["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only"], { error: "Choose the licence" }),
+    licence_status: z.enum(["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only"], { error: "Choose the license" }),
     evidence_label: z.enum(["verified", "verified_mirror"], { error: "Say where you checked it" }),
     licence_basis: blankText(1000).nullish(),
     licence_reference: blankText(1000).nullish(),
@@ -147,9 +147,9 @@ const reviewSchema = z
     const s = v.licence_status;
     if (s === "public_domain_us_gov" && !v.licence_basis?.includes("17 U.S.C. 105")) need("licence_basis", "Cite 17 U.S.C. 105 and the federal body, as the basis");
     if (s === "open_licence") {
-      if (!v.licence_basis) need("licence_basis", "Name the licence and its version");
-      if (!v.licence_reference || !/^https:\/\/\S+$/.test(v.licence_reference)) need("licence_reference", "Enter the licence's address, starting with https://");
-      if (!v.attribution_text) need("attribution_text", "Enter the attribution the licence asks for");
+      if (!v.licence_basis) need("licence_basis", "Name the license and its version");
+      if (!v.licence_reference || !/^https:\/\/\S+$/.test(v.licence_reference)) need("licence_reference", "Enter the license's address, starting with https://");
+      if (!v.attribution_text) need("attribution_text", "Enter the attribution the license asks for");
     }
     if (s === "licensed" || s === "permission_on_file") {
       if (!v.licence_basis) need("licence_basis", s === "licensed" ? "Name the agreement" : "Say who gave the permission, and when");
@@ -175,7 +175,7 @@ export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): 
     });
     if (error?.code === "P0002") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(NOT_ALLOWED);
-    if (error) throw dbFailure(error, "record the licence check"); // GR032, GR045, GR004, GR030 in their own words
+    if (error) throw dbFailure(error, "record the license check"); // GR032, GR045, GR004, GR030 in their own words
     if (item.source_url && !neverFetched(licence.licence_status, item.doc_type, licence.licence_scope)) {
       try {
         await queueFetch(clientId, id);
@@ -215,7 +215,7 @@ export async function revokeKnowledgeItem(input: z.input<typeof idSchema>): Prom
     await clientItem(supabase, await clientAgency(supabase, data.client_id), data.id);
     const { error } = await supabase.rpc("grant_knowledge_item_revoke", { p_id: data.id });
     if (error?.code === "P0002") throw fail(NOT_FOUND);
-    if (error) throw dbFailure(error, "record the withdrawn licence");
+    if (error) throw dbFailure(error, "record the withdrawn license");
     refresh();
     return { ok: true, data: { id: data.id } };
   });

@@ -27,7 +27,7 @@ const DOCUMENT_NOT_FOUND = "Choose one of the official documents listed.";
 const NOT_ALLOWED = "This rule cannot be recorded as given. Check each field and try again.";
 const QUEUE_FAILED = "Research could not be started. Try again in a minute.";
 // GR032 from a rule writer is a licence limit on a document that has a licence (carry 5), so the house words ("no recorded licence") would mislead
-const QUOTE_LICENCE = "This document's licence does not let us quote these words. Quote fewer words, or choose another document.";
+const QUOTE_LICENCE = "This document's license does not let us quote these words. Quote fewer words, or choose another document.";
 
 // The client's agency through row-level security, with the grant desk on its plan.
 async function clientAgency(supabase: Supabase, clientId: number): Promise<number> {

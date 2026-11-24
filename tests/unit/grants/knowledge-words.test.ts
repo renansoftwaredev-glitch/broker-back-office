@@ -77,7 +77,7 @@ describe("fetchReason", () => {
 });
 
 describe("the word tables", () => {
-  it("name every licence status, document type and section kind of the knowledge tables", () => {
+  it("name every license status, document type and section kind of the knowledge tables", () => {
     expect(Object.keys(LICENCE_WORDS).sort()).toEqual(["agency_owned", "excluded", "licensed", "link_only", "open_licence", "permission_on_file", "public_domain_us_gov"]);
     expect(Object.keys(DOC_TYPE_WORDS).sort()).toEqual(["application_guide", "award_list", "faq", "form_instructions", "guidance_page", "nofo", "notice", "other",
       "playbook", "policy_guide", "program_page", "regulation", "reviewer_guidance", "rubric", "sample_application"]);
@@ -114,17 +114,17 @@ describe("cannotReadReason", () => {
     expect(cannotReadReason(item(), read, TODAY)).toBeNull();
     expect(cannotReadReason(item(), { text_status: "pending", text_stored: false }, TODAY)).toBeNull();
   });
-  it("names a link-only licence", () => {
-    expect(cannotReadReason(item({ licence_status: "link_only" }), read, TODAY)).toBe("its licence lets us link to it only");
-    expect(cannotReadReason(item({ licence_status: "open_licence", licence_scope: [] }), read, TODAY)).toBe("its licence lets us link to it only");
+  it("names a link-only license", () => {
+    expect(cannotReadReason(item({ licence_status: "link_only" }), read, TODAY)).toBe("its license lets us link to it only");
+    expect(cannotReadReason(item({ licence_status: "open_licence", licence_scope: [] }), read, TODAY)).toBe("its license lets us link to it only");
     expect(cannotReadReason(item({ licence_status: "excluded" }), read, TODAY)).toBe("it is excluded from research");
   });
-  it("names a licence that lets us store it but not read it for research", () => {
-    expect(cannotReadReason(item({ licence_status: "licensed", licence_scope: ["store", "quote"] }), read, TODAY)).toBe("its licence lets us store it but not read it for research");
+  it("names a license that lets us store it but not read it for research", () => {
+    expect(cannotReadReason(item({ licence_status: "licensed", licence_scope: ["store", "quote"] }), read, TODAY)).toBe("its license lets us store it but not read it for research");
   });
-  it("names a licence or permission that has ended", () => {
-    expect(cannotReadReason(item({ licence_status: "licensed", licence_scope: ["store", "model_processing"], licence_expires_on: "2026-11-18" }), read, TODAY)).toBe("its licence or permission has ended");
-    expect(cannotReadReason(item({ revoked_at: "2026-11-01T00:00:00Z" }), read, TODAY)).toBe("its licence or permission has ended");
+  it("names a license or permission that has ended", () => {
+    expect(cannotReadReason(item({ licence_status: "licensed", licence_scope: ["store", "model_processing"], licence_expires_on: "2026-11-18" }), read, TODAY)).toBe("its license or permission has ended");
+    expect(cannotReadReason(item({ revoked_at: "2026-11-01T00:00:00Z" }), read, TODAY)).toBe("its license or permission has ended");
   });
   it("names a file with no text, one too large, and one that could not be read", () => {
     expect(cannotReadReason(item(), { text_status: "no_text", text_stored: false }, TODAY)).toBe("no readable text was found in it");

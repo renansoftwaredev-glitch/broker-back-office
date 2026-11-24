@@ -24,8 +24,8 @@ Steps 1 to 4 are Phase 2's (spec 2026-11-13 §14). Steps 5 to 11 are the Phase 3
 6. **Federal Audit Clearinghouse key (not used yet).** The connector is not built, so this source shows "Unavailable: key not set".
    1. If you want it, request a key at `https://api.fac.gov` (the signup steps are not confirmed yet).
    2. Tell the build team: the variable will be `FAC_API_KEY`.
-7. **Optional: a licensed grant database (costs money).** Nothing is bought without your yes. Until a licence is bought, this source shows "Unavailable: no licence".
-   1. If you buy one, record the agreement on its row on the Sources page: its terms page and what the licence allows.
+7. **Optional: a licensed grant database (costs money).** Nothing is bought without your yes. Until a license is bought, this source shows "Unavailable: no licence".
+   1. If you buy one, record the agreement on its row on the Sources page: its terms page and what the license allows.
    2. Add its key (`CANDID_API_KEY` or `OPENGRANTS_API_KEY`) in Vercel.
    3. Tell the build team: the connector itself is then a build task.
 8. **Services we sell, and states to cover.** On the Sources page, tick the expense types your agency sells and the states you want covered. "May cover our services" and the coverage targets stay empty until you do.

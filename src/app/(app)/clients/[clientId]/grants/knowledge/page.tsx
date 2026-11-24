@@ -114,7 +114,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Knowledge"
-        intro="Search the official grant documents and our playbooks by their words, and see what each one's licence lets us store and show."
+        intro="Search the official grant documents and our playbooks by their words, and see what each one's license lets us store and show."
         meta={view.total > 0 ? plural(view.total, "document") : undefined}
       />
 
@@ -146,8 +146,8 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
               <option value="">Any kind</option>
               {Object.entries(DOC_TYPE_WORDS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
             </SelectField>
-            <SelectField label="Licence" id="knowledge-licence" name="licence" defaultValue={values.licence}>
-              <option value="">Any licence</option>
+            <SelectField label="License" id="knowledge-licence" name="licence" defaultValue={values.licence}>
+              <option value="">Any license</option>
               {/* link-only and excluded documents are never searched (ruling T8-a); a licence alone (no document type), as it allows every use */}
               {Object.entries(LICENCE_WORDS).filter(([value]) => !neverFetched(value, null, LICENCE_USES)).map(([value, words]) => <option key={value} value={value}>{words.label}</option>)}
             </SelectField>
@@ -186,7 +186,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
 
       <Section id="documents" title="Documents">
         <p className="text-sm text-muted-foreground">
-          Each document&apos;s licence decides what we store and show. Documents waiting for their licence review come first and are not searched yet.
+          Each document&apos;s license decides what we store and show. Documents waiting for their license review come first and are not searched yet.
         </p>
         {admin && (
           <Collapsible title="Add a source" flat>
@@ -239,11 +239,11 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                   )}
                   {/* FR-3 (L22): a reviewed link-only or excluded one has no fetch state, so it says why nothing is stored */}
                   {i.sourceUrl && !waiting && neverFetched(i.licenceStatus, i.docType, i.licenceScope) && (
-                    <p className="text-sm text-muted-foreground">{i.licenceStatus === "excluded" ? "Not stored: it is excluded." : "Not stored: its licence lets us link to it only."}</p>
+                    <p className="text-sm text-muted-foreground">{i.licenceStatus === "excluded" ? "Not stored: it is excluded." : "Not stored: its license lets us link to it only."}</p>
                   )}
                   {i.supersededBy && <p className="text-sm font-medium text-warning">{replacedLine(i.supersededBy)}</p>}
                   {waiting && mayChange(i) && (
-                    <Collapsible title="Record the licence check" label={`Record the licence check: ${i.title}`} flat>
+                    <Collapsible title="Record the license check" label={`Record the license check: ${i.title}`} flat>
                       <LicenceReviewForm
                         clientId={client.id}
                         item={{ id: i.id, title: i.title, host: i.sourceUrl ? host(i.sourceUrl) : null, docType: i.docType, mirror: i.mirrorUrl !== null, shared: i.ownerAgencyId === null }}
@@ -254,8 +254,8 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                   {waiting && !mayChange(i) && (
                     <p className="text-sm text-muted-foreground">
                       {i.ownerAgencyId === null
-                        ? `${admin ? "Nothing to do for your agency: the" : "The"} platform owner records the licence check of a shared document, on this page.`
-                        : "An owner or admin of your agency records its licence check, on this page."}
+                        ? `${admin ? "Nothing to do for your agency: the" : "The"} platform owner records the license check of a shared document, on this page.`
+                        : "An owner or admin of your agency records its license check, on this page."}
                     </p>
                   )}
                   {admin && mayFetchAgain({ hasUrl: i.sourceUrl !== null, reviewed: i.reviewed, licenceStatus: i.licenceStatus, licenceScope: i.licenceScope, docType: i.docType, revoked: i.revoked, expired: i.expired }) && (
@@ -267,7 +267,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
           </ul>
         )}
         {view.total > view.items.length && (
-          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents: those waiting for a licence check first, then those whose licence was checked most recently, excluded ones last.</p>
+          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents: those waiting for a license check first, then those whose license was checked most recently, excluded ones last.</p>
         )}
       </Section>
     </div>

@@ -181,7 +181,7 @@ it("an attachment on a host outside FEDERAL_DOMAINS is link only: never requeste
   expect(await job(`fetch_doc:${state.id}`)).toEqual({ status: "done", last_error_code: null });
 });
 
-it("a .fed.us attachment is public domain and fetched: the licence and the fetcher read one federal-host rule (Task 13b)", async () => {
+it("a .fed.us attachment is public domain and fetched: the license and the fetcher read one federal-host rule (Task 13b)", async () => {
   const org = await item(ORG_URL);
   expect(org).toMatchObject({ licence_status: "public_domain_us_gov", last_check_code: "ok" });
   expect(org.current_version_id).not.toBeNull();
@@ -390,7 +390,7 @@ it("FR-2 fix round 1: an address the fetcher refuses asks nothing of the site, r
   expect(superuserQuery(`select host from private.grant_host_turns where host = '${host}'`)).toEqual([]);
 });
 
-it("a version whose text the licence kept out is fetched in full once the licence allows store, and the search then quotes it (Task 8 I-1)", async () => {
+it("a version whose text the license kept out is fetched in full once the license allows store, and the search then quotes it (Task 8 I-1)", async () => {
   if (!agencyId) agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
   page(`/${STAMP}/licensed.html`, "<html><body><p>Rural water partners share the costs of the pilot.</p></body></html>");
   docs.pages.set(`/${STAMP}/licensed.html`, { ...docs.pages.get(`/${STAMP}/licensed.html`)!, etag: '"l1"' });
@@ -422,7 +422,7 @@ it("a version whose text the licence kept out is fetched in full once the licenc
   expect(requested(`/${STAMP}/licensed.html`).at(-1)).toMatchObject({ ifNoneMatch: '"l1"' });
 });
 
-it("a sample application is never requested, even with a public-domain licence on a federal host: its job ends done with no check (T9-e)", async () => {
+it("a sample application is never requested, even with a public-domain license on a federal host: its job ends done with no check (T9-e)", async () => {
   if (!agencyId) agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
   const url = `https://www.nih.gov/${STAMP}/sample.pdf`;
   docs.pages.set(`/${STAMP}/sample.pdf`, { body: NOFO });

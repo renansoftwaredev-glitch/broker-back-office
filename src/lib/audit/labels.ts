@@ -231,9 +231,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_source.approve": "Recorded that a grant source's terms allow its use",
   // grants Phase 3 Task 5: the grant_knowledge_* writers (a shared item's on the platform's own agency)
   "grant_knowledge.add": "Added a grant knowledge item",
-  "grant_knowledge.review": "Recorded the licence check of a knowledge item",
+  "grant_knowledge.review": "Recorded the license check of a knowledge item",
   "grant_knowledge.exclude": "Excluded a knowledge item from use",
-  "grant_knowledge.revoke": "Revoked the licence of a knowledge item",
+  "grant_knowledge.revoke": "Revoked the license of a knowledge item",
   "grant_knowledge.unexclude": "Took a knowledge item off the excluded list", // Task 5 fix round 1 (M4)
   "grant_knowledge.playbook_save": "Saved a grant playbook",
   // grants Phase 3 Task 15: the grant_ai_rule_* writers (a funder-level rule's on the platform's own agency)

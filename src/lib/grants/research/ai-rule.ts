@@ -46,7 +46,7 @@ export const licenceEnded = (item: { licence_expires_on: string | null } | null,
  *  source document changed. */
 export const CHECKING_WORDS = {
   source_changed: "Needs checking: its source document changed",
-  licence_ended: "Needs checking: its source document's licence has ended",
+  licence_ended: "Needs checking: its source document's license has ended",
 } as const;
 /** Task 42d fix round 1 (M-4): whether a rule that needs checking says its licence ended. A marked rule says why it was marked
  *  (source_changed_reason: the daily run's "licence_ended", as its notice to the owners), so a term moved later never changes its story until

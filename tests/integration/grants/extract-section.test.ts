@@ -565,7 +565,7 @@ it("a refusal or a schema miss ends that section with a code, saves nothing and 
   expect(infers).toContain(`infer:${grantId}:${version}:0`);
 });
 
-it("a section of a link-only item, or of an item whose licence does not allow model processing, is never sent to the model", async () => {
+it("a section of a link-only item, or of an item whose license does not allow model processing, is never sent to the model", async () => {
   const calls = record.calls.length;
   const linkOnly = await itemFor("link-only.html");
   const version = await saveVersion(linkOnly, nofo(`link${RUN}`).slice(0, 3));
@@ -608,7 +608,7 @@ it("a section of a link-only item, or of an item whose licence does not allow mo
   expect(record.calls.length).toBe(calls);
 });
 
-it("the support step checks the licence again: a support job of a document that became link only makes no call (fix round 1, M-10)", async () => {
+it("the support step checks the license again: a support job of a document that became link only makes no call (fix round 1, M-10)", async () => {
   usage(0);
   const item = await itemFor("support-licence.html");
   const version = await saveVersion(item, nofo(`sl${RUN}`).slice(0, 3)); // A to C; C has gating items

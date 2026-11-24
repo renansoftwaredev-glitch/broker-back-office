@@ -201,7 +201,7 @@ begin
   insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, disclosure_text, item_id, approved_at)
   values (v_grant, ${fx.agencyId}, 'disclosure_required', v_section, ${lit(S.ai)}, ${lit(`https://www.grants.gov/${SRC}/nofo`)}, ${lit(DISCLOSURE)}, v_item, now());
   -- guidance: reviewer guidance with its text; a playbook with its text; a link_only sample application (never fetched); a superseded
-  -- guidance item and one whose licence has ended
+  -- guidance item and one whose license has ended
   insert into public.grant_knowledge_items (scope, opportunity_id, owner_agency_id, doc_type, title, source_url, summary_note, licence_status, licence_basis,
                                             licence_scope, licence_expires_on, max_quote_words, evidence_label, data_origin, retrieved_from, reviewed_by, reviewed_at)
   select 'program', v_grant, case when x.own then ${fx.agencyId} end, x.d, x.t,
@@ -418,7 +418,7 @@ it("carries the AI rule as the gate reads it; changing the approved rule changes
 });
 
 // ruling T51-b (the T32 carry): every fresh disclosure rule's wording, in id order, not only the gate's; a stale rule stays out
-it("carries every fresh disclosure rule's wording in id order, each with its licence; a stale rule's wording stays out", async () => {
+it("carries every fresh disclosure rule's wording in id order, each with its license; a stale rule's wording stays out", async () => {
   const first = (await scopeRow()).rule_id!;
   sql(`update public.grant_ai_use_rules set rule = 'disclosure_encouraged' where id = ${first}`);
   seed(`insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, disclosure_text, item_id, approved_at)
@@ -446,7 +446,7 @@ it("carries every fresh disclosure rule's wording in id order, each with its lic
   }
 });
 
-it("links the registration to its met finding (A7), names no part where the research names none (A5), and cuts the deadline to its licence (A8)", async () => {
+it("links the registration to its met finding (A7), names no part where the research names none (A5), and cuts the deadline to its license (A8)", async () => {
   const p = await packet();
   const registration = p.requirements.submission.find((r) => r.id === id.item7)!;
   expect(registration.requirementFindingId).toBe(id.registrationFinding);
@@ -588,7 +588,7 @@ it("packetIsCurrent: true right after the packet; false after a fact edit, a new
   expect(superuserQuery(`select 1 from public.grant_strategy_briefs where id = ${id.brief} and status = 'approved'`)).toHaveLength(1);
 });
 
-it("getSection gives a section's text only where its licence allows quoting", async () => {
+it("getSection gives a section's text only where its license allows quoting", async () => {
   const sections = ok(await admin.from("grant_knowledge_sections").select("id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title)")
     .in("item_id", ok(await admin.from("grant_knowledge_items").select("id").eq("opportunity_id", id.grant!), "read the items").map((i) => i.id)), "read the sections");
   const of = (title: string) => sections.find((s) => (s.item as unknown as { title: string }).title === title)!.id;

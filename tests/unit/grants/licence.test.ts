@@ -35,7 +35,7 @@ describe("licenceAllows", () => {
     expect(allowed(item("excluded", { licence_scope: ALL }))).toEqual([]);
   });
 
-  test("an open licence without commercial use and derivatives behaves as link_only", () => {
+  test("an open license without commercial use and derivatives behaves as link_only", () => {
     expect(allowed(item("open_licence"))).toEqual([]);
     expect(allowed(item("open_licence", { licence_scope: ["store", "quote"] }))).toEqual([]);
   });
@@ -46,7 +46,7 @@ describe("licenceAllows", () => {
     expect(allowed(item("licensed", { licence_scope: ["model_processing"] }))).toEqual(["model_processing"]);
   });
 
-  test("an expired licence or a revoked one allows nothing; the expiry day itself still allows", () => {
+  test("an expired license or a revoked one allows nothing; the expiry day itself still allows", () => {
     expect(allowed(item("licensed", { licence_scope: ALL, licence_expires_on: "2026-11-15" }))).toEqual([]);
     expect(allowed(item("public_domain_us_gov", { revoked_at: "2026-11-01T00:00:00Z" }))).toEqual([]);
     expect(allowed(item("licensed", { licence_scope: ALL, licence_expires_on: TODAY }))).toEqual(ALL);
@@ -184,7 +184,7 @@ describe("reviewChoices and neverFetched", () => {
     });
   });
 
-  test("a sample application is never fetched, whatever its licence; other documents only when their licence is not link only or excluded", () => {
+  test("a sample application is never fetched, whatever its license; other documents only when their license is not link only or excluded", () => {
     expect(neverFetched("public_domain_us_gov", "sample_application", null)).toBe(true);
     expect(neverFetched("link_only", "notice", null)).toBe(true);
     expect(neverFetched("excluded", "notice", null)).toBe(true);
@@ -194,14 +194,14 @@ describe("reviewChoices and neverFetched", () => {
 
   // Gate 3A M-2 (spec §7.2): an open licence that does not permit commercial use and derivatives is treated as link only; the form records it
   // with an empty scope
-  test("an open licence that allows nothing (an empty or no scope) is never fetched; one that allows every use is", () => {
+  test("an open license that allows nothing (an empty or no scope) is never fetched; one that allows every use is", () => {
     expect(neverFetched("open_licence", "notice", [])).toBe(true);
     expect(neverFetched("open_licence", "notice", null)).toBe(true);
     expect(neverFetched("open_licence", "notice", ["store", "quote", "summarize", "model_processing"])).toBe(false);
     expect(neverFetched("licensed", "notice", [])).toBe(false); // a licence agreement says what it allows; its expiry and scope are read elsewhere
   });
 
-  test("Check again is never offered for a sample application, whatever its licence (Task 13b, T9-f N-2), nor for an open licence that allows nothing", () => {
+  test("Check again is never offered for a sample application, whatever its license (Task 13b, T9-f N-2), nor for an open license that allows nothing", () => {
     const doc = { hasUrl: true, reviewed: true, licenceStatus: "public_domain_us_gov", licenceScope: null, revoked: false, expired: false, docType: "notice" };
     expect(mayFetchAgain(doc)).toBe(true);
     expect(mayFetchAgain({ ...doc, docType: "sample_application" })).toBe(false);

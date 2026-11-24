@@ -36,7 +36,7 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR029: "This source has not been approved for use yet. The platform owner approves it on the Sources page.",
     GR030: "Only the platform owner can do this.",
     GR031: "These words were not found in the official document. Copy the sentence exactly as it is written.",
-    GR032: "This item has no recorded licence, so its text cannot be stored or used.",
+    GR032: "This item has no recorded license, so its text cannot be stored or used.",
     GR033: "This research changed after the review was saved. Open it again before approving.",
     GR034: "This customer is not eligible for this grant, so strategy work cannot start.",
     GR035: "This brief is out of date. Build it again before approving it.",

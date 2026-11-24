@@ -727,7 +727,7 @@ describe("checkCall", () => {
     expect(checkCall(1, answer([], { recommendation: "proceed", recommendation_refs: [1] }), inputs(), codes)).toMatchObject({ recommendation: null });
   });
 
-  it("checks claims against the context the inputs give (carry 1): usable facts, the current findings, the sections' licences", () => {
+  it("checks claims against the context the inputs give (carry 1): usable facts, the current findings, the sections' licenses", () => {
     const ctx = briefContext(inputs(), codes);
     expect([...ctx.facts.keys()]).toEqual([1, 2]);
     expect(ctx.facts.get(1)!.text).toContain("An LLC");

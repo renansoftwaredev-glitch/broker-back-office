@@ -179,12 +179,12 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
       </Section>
 
       {/* Task 38 (spec §7.2, §16.1; ruling T38-f): what the Knowledge page labels Waiting for licence review, for whoever may check it */}
-      <Section id="knowledge" title={`Knowledge items waiting for licence review (${q.knowledge.length})`}>
-        <p className="text-sm text-muted-foreground">{WAITING_WORDS.tip} Open each on Knowledge and record what its licence allows.</p>
+      <Section id="knowledge" title={`Knowledge items waiting for license review (${q.knowledge.length})`}>
+        <p className="text-sm text-muted-foreground">{WAITING_WORDS.tip} Open each on Knowledge and record what its license allows.</p>
         {q.knowledge.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No document waits for its licence check.</p>
+          <p className="text-sm text-muted-foreground">No document waits for its license check.</p>
         ) : (
-          <ul className="flex flex-col" aria-label="Knowledge items waiting for licence review">
+          <ul className="flex flex-col" aria-label="Knowledge items waiting for license review">
             {/* shortcut: the Knowledge page lists the first KNOWLEDGE_LIST_MAX items, so a link past 100 waiting items finds no row; add a filter when an agency holds that many */}
             {q.knowledge.map((k) => (
               <li key={k.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">

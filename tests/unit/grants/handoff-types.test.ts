@@ -18,30 +18,30 @@ const licence = (over: Partial<Parameters<typeof quotedUnder>[1]> = {}) => ({
 });
 const TEXT = "Applications are due by 5:00 p.m. Eastern Time on March 3, 2027, through Grants.gov.";
 
-describe("quotedUnder (A8, I-2): a quoted field never holds more than its record's licence allows, and nothing goes to the writer's model without model_processing", () => {
+describe("quotedUnder (A8, I-2): a quoted field never holds more than its record's license allows, and nothing goes to the writer's model without model_processing", () => {
   const tokens = (t: string | null) => (t ?? "").split(/\s+/).filter(Boolean).length;
-  it("keeps the whole text under a licence that allows quoting and model processing with no limit", () => {
+  it("keeps the whole text under a license that allows quoting and model processing with no limit", () => {
     expect(quotedUnder(TEXT, licence(), TODAY)).toBe(TEXT);
     expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["quote", "model_processing"] }), TODAY)).toBe(TEXT);
   });
-  it("cuts to the licence's word limit, the mark joined to the last word: no more whitespace tokens than the limit (M-7)", () => {
+  it("cuts to the license's word limit, the mark joined to the last word: no more whitespace tokens than the limit (M-7)", () => {
     expect(quotedUnder(TEXT, licence({ max_quote_words: 4 }), TODAY)).toBe("Applications are due by…");
     expect(tokens(quotedUnder(TEXT, licence({ max_quote_words: 4 }), TODAY))).toBe(4);
     expect(quotedUnder("Due March 3.", licence({ max_quote_words: 4 }), TODAY)).toBe("Due March 3.");
   });
-  it("withholds the text when the licence does not allow model processing, whatever it allows for quoting (I-2)", () => {
+  it("withholds the text when the license does not allow model processing, whatever it allows for quoting (I-2)", () => {
     expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["store", "quote"] }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_status: "permission_on_file", licence_scope: ["quote"], max_quote_words: 20 }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_status: "link_only", max_quote_words: 30 }), TODAY)).toBeNull();
   });
-  it("withholds the text when quoting is banned: a licence without quote in its scope, a revoked or ended one, an excluded record", () => {
+  it("withholds the text when quoting is banned: a license without quote in its scope, a revoked or ended one, an excluded record", () => {
     expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["store", "model_processing"] }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ revoked_at: "2026-11-01T00:00:00Z" }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_expires_on: "2026-11-21" }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_status: "excluded", max_quote_words: 30 }), TODAY)).toBeNull();
   });
   // final review M-3: a citation's quote is stored when the research is saved; the packet holds it to the licence as it is today
-  it("cuts a stored citation quote to its document's licence today, and withholds the citation once the licence ended", () => {
+  it("cuts a stored citation quote to its document's license today, and withholds the citation once the license ended", () => {
     const section = { id: 41, page_from: 2 };
     const version = { final_url: null, retrieved_at: "2026-11-01T00:00:00Z" };
     const doc = { ...licence(), title: "Rural Business NOFO", source_url: "https://www.grants.gov/nofo" };
@@ -56,7 +56,7 @@ describe("quotedUnder (A8, I-2): a quoted field never holds more than its record
   });
   // FR-1 fix round 1 (ruling FR-k): the packet names a licence by one of the table's values, never "excluded" (an excluded document is
   // never cited, retrieved or quoted), so a citation on one is withheld
-  it("names a licence by the table's values, never excluded, and withholds a citation on an excluded document", () => {
+  it("names a license by the table's values, never excluded, and withholds a citation on an excluded document", () => {
     const knowledge = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
     const listed = knowledge.match(/licence_status text not null check \(licence_status in \(([^)]+)\)\)/)?.[1]?.match(/'([a-z_]+)'/g)?.map((v) => v.slice(1, -1));
     expect(listed).toEqual([...LICENCE_STATUSES]);

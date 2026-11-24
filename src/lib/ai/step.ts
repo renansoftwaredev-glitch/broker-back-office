@@ -265,8 +265,11 @@ const STRUCTURED_MAX_TOKENS = 8_192;
 // non-streaming guard (an expected time over 10 minutes at 128,000 tokens an hour) never refuses the call, whatever timeout the client has.
 export const GRANT_FACTS_MAX_TOKENS = 20_000;
 /** Phase 3 (ruling P3-12): one call per job, each kind's own output and time limits. Every Phase 3 caller passes GRANT_RESEARCH_TIMEOUT_MS[kind] as timeoutMs (the SDK default is 20 s). */
+// FR-4 (L1, LIVE CHECK 15): split.ts's largest extract call (21,500 characters) writes about 4,900 tokens, 35 s at the measured 140 a second.
+// 240 s (fix round 1, I-1) finishes it at 21 tokens a second or more; no measurement shows the slowest speed (L1's retry was at most 53), and
+// 240 s still fits CALL_ROOM_MS (255 s) and the worker route's 300 s
 export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 8_000, grant_support: 1_500, grant_infer: 12_000, grant_brief: 12_000 } as const;
-export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 150_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
+export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
 // Phase 4 (writer spec §7.2): one call per job, each kind's own limits; every writer job passes GRANT_WRITER_TIMEOUT_MS[kind] as timeoutMs
 export const GRANT_WRITER_MAX_TOKENS = { grant_outline: 8_000, grant_write: 12_000, grant_budget: 8_000, grant_review: 6_000 } as const;
 export const GRANT_WRITER_TIMEOUT_MS = { grant_outline: 150_000, grant_write: 240_000, grant_budget: 150_000, grant_review: 150_000 } as const;
