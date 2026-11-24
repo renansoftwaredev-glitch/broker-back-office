@@ -177,6 +177,8 @@ it("drafts a section: one high-effort call and one run, the traced sentences kep
   expect(ok(await admin.from("grant_writer_requests").select("needed_fact_key, status").eq("section_id", target.id), "read the requests"))
     .toEqual([{ needed_fact_key: "staff_experience", status: "open" }]);
   expect(await used()).toBe(before + COST);
+  // final merge (AIO-1): the call's row in the client's AI run ledger, under its own door
+  expect(ok(await admin.from("ai_runs").select("door, status, cost_microcents").eq("client_id", clientId), "read the AI runs")).toEqual([{ door: "grant_write", status: "ok", cost_microcents: COST }]);
   const order = calls.mock.calls.map((c) => c[0]).filter((name) => ["ai_usage_add", "grant_writing_run_add", "grant_section_version_save_model"].includes(name));
   expect(order).toEqual(["ai_usage_add", "grant_writing_run_add", "grant_section_version_save_model"]);
   expect(await told(target.id)).toEqual([{ user_id: staff.id, link: linkOf(target.id),
@@ -266,6 +268,30 @@ it("an HTTP 400 keeps the API's error type and message on the run, a key in it t
   expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "http_error", error_code: "AI_HTTP_400", error_type: "invalid_request_error", error_message: `${limit} Key [key].`, cost_microcents: 0 });
   expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "http_error" });
   expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "AI_HTTP_400" });
+});
+
+// final merge (AIO-1): AI off, or its Grants job off: the door refuses before any call, nothing is spent, and the run keeps the switch's code
+it("AI off or the Grants job off: no call and no cost, the run names the switch and the request ends http_error without a retry", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const target = await section(nsf.proposalId, "Project Summary");
+  const before = await used();
+  for (const [turnOff, turnOn, code] of [
+    [`insert into public.client_ai_off (client_id) values (${clientId})`, `delete from public.client_ai_off where client_id = ${clientId}`, "AI_OFF"],
+    [`insert into public.client_ai_jobs_off (client_id, job) values (${clientId}, 'grants')`, `delete from public.client_ai_jobs_off where client_id = ${clientId}`, "AI_JOB_OFF_GRANTS"],
+  ] as const) {
+    superuserExec(turnOff);
+    try {
+      expect(await ask(target.id, "draft")).toMatchObject({ ok: true });
+      await work();
+    } finally {
+      superuserExec(turnOn);
+    }
+    expect(claude.requests, code).toEqual([]);
+    expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "http_error", error_code: code, cost_microcents: 0 });
+    expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "http_error" });
+    expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: code });
+  }
+  expect(await used()).toBe(before);
 });
 
 it("an input over the section writer's limit is refused before any call or run (input_too_large), and the requester is told to write it by hand", async () => {
