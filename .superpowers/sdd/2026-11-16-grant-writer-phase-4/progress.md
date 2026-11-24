@@ -753,3 +753,11 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - FW-f: complete apart from step 4 (one successful plan call), which waits for the Anthropic workspace usage limit (Renan, or the reset on 2026-12-01).
 - WL2: brief 246 approved ($4.08). The writer part waits on the same usage limit. The stack keeps WL2's data, so no database reset happens and the final-merge sync waits (M-b).
 - While that waits: a polish batch of Task 27 M1 (the empty "Research and AI rule" card heading on a live application waiting for Start writing) and M2 (each Phase 3 block gets its own words, not the brief's).
+- Polish 1: implementer DONE, commit 4fbcc529.
+  - `phase3Ready` now reads Phase 3's `getWriterPacket` under the member's session and returns the block and its step (M4); a Phase 3 error logs its code only, and the page shows "Open the application".
+  - Step 12 uses Phase 3's words for the block (M2).
+  - The card shows one line before Start writing (M1).
+  - New tests: `disclosure_missing`, `brief_stale` and `grant_closed` states (M3).
+  - Runs: guide unit 20 (RED 2), writer-contract 18, writer e2e 6, typecheck and lint clean.
+  - Ruling P1-b: accepted on the controller's read of the 63-line diff — cost if wrong: the delta review sees it.
+- Delta review (ruling W-a's second half) dispatched (fable, read-only), with the security lens folded in. Package `delta-review-code-dc5731c61..4fbcc529.diff` holds Phase 4's code paths and 20261120 migrations only (Phase 3's merged code is left out), about 500 KB. The base dc5731c6 is the head the whole-branch review saw.
