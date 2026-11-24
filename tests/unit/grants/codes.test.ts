@@ -51,7 +51,7 @@ describe("APPLICANT_CODES", () => {
     expect(APPLICANT_CODES["12"]).toBe("Nonprofits with 501(c)(3), other than higher education");
   });
 
-  // FR-7 round 7 (ruling FR-bo): private.grant_is_bare_type (20261124000212) is a closed vocabulary of type-name words. The pgTAP file asks
+  // FR-7 round 7 (ruling FR-bo): private.grant_is_bare_type (20261124100212) is a closed vocabulary of type-name words. The pgTAP file asks
   // SQL about every label; this proves its rows are these labels, so a new or reworded label fails here until SQL is asked about it.
   it("every label is asked of private.grant_is_bare_type in the pgTAP file, and only 25 and 99 name no type", () => {
     const sql = readFileSync("supabase/tests/grants_p3_drafted_rule_groups.test.sql", "utf8");

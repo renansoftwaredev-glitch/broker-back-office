@@ -231,7 +231,7 @@ Read `docs/grants/merge-notes.md` first: it lists the rules to keep and every sh
 
 Watch on deployment:
 
-- Grant tables have never been pushed to staging or production. If a database ever holds requirement reviews saved before migrations `20261124000024` and `20261124000027`, re-save them; older reviews keep the old text check.
+- Grant tables have never been pushed to staging or production. If a database ever holds requirement reviews saved before migrations `20261124100024` and `20261124100027`, re-save them; older reviews keep the old text check.
 - The first live run must confirm that a search update after a full read writes no change row.
 - Setting the Simpler key can void a review once, where the two APIs word a field differently.
 - SAM.gov's 1,000-listings page size is unconfirmed. If it fails, a SAM.gov role and a higher `SAM_MAX_PAGES` are needed.

@@ -67,7 +67,7 @@ test("research paused at the limit: owners and admins get the next step and the 
 // FR-5 (merge review M-1): a document read or a brief stopped while AI, or its Grants job, is off says so in the app's own words, which name
 // who can turn it back on (CODE_MESSAGES.AI001, JOB_OFF_WORDS); the database writes the same sentences
 test("the database's AI-off notices are the app's words", () => {
-  const sql = readFileSync("supabase/migrations/20261124000211_grants_ai_off_words.sql", "utf8").replaceAll("''", "'");
+  const sql = readFileSync("supabase/migrations/20261124100211_grants_ai_off_words.sql", "utf8").replaceAll("''", "'");
   for (const words of [CODE_MESSAGES.AI001, JOB_OFF_WORDS.AI_JOB_OFF_GRANTS]) {
     expect(sql).toContain(`' was not read. ${words}'`); // grant_extraction_status
     expect(sql).toContain(`'. ${words}'`); // grant_brief_fail

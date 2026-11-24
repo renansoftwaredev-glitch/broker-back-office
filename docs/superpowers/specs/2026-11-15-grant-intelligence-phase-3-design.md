@@ -1,6 +1,6 @@
 # Grant intelligence platform, Phase 3: advanced grant intelligence (design)
 
-Date: 2026-11-15. Base: branch `claude/grant-intelligence-8d6ac1`, after fix wave C (newest migration `20261124000026_grants_security.sql`).
+Date: 2026-11-15. Base: branch `claude/grant-intelligence-8d6ac1`, after fix wave C (newest migration `20261124100026_grants_security.sql`).
 
 **Status: design for review, revised after spec review 1 and re-review 1 (Appendix A lists every finding and where it was fixed). Nothing in this document is built. No source named here has been called by this build, and no model has been run.** Each "done" statement is a target. The ledger, `.superpowers/sdd/2026-11-13-grant-intelligence/progress.md`, records what is actually built and tested (F6).
 
@@ -146,7 +146,7 @@ Code decides everything that can be decided by rule: eligibility (unchanged, P12
 | `src/lib/grants/handoff/` | `types.ts`, `packet.ts` (the Phase 4 interface, §18) |
 | `src/lib/grants/jobs/` | One handler file per new job kind (§4.9) |
 | `src/lib/actions/grant-research.ts`, `grant-briefs.ts`, `grant-programs.ts`, `grant-knowledge.ts` | Server actions, in the `attempt` / `begin` / `requireModule` shape |
-| `supabase/migrations/2026111500NNNN_grants_<topic>.sql` | Schema, RLS, functions, cron. The same form as Phases 1–2; it sorts after `20261124000026`. |
+| `supabase/migrations/2026111500NNNN_grants_<topic>.sql` | Schema, RLS, functions, cron. The same form as Phases 1–2; it sorts after `20261124100026`. |
 | `tests/grants/evals/v1/` | The evaluation datasets (§17.3) |
 
 ### 3.4 Menu and tabs

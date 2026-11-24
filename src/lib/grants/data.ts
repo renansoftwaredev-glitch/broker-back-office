@@ -1063,7 +1063,7 @@ type RuleRow = {
   approved_at: string | null; source_changed_at: string | null; source_changed_reason: string | null; funder: { name: string } | { name: string }[] | null;
   item: { licence_expires_on: string | null } | { licence_expires_on: string | null }[] | null;
 };
-// as public.grant_ai_drafting_scope (20261124000124): a strict rule only limits, so it never needs checking; one that opens drafting does once its
+// as public.grant_ai_drafting_scope (20261124100124): a strict rule only limits, so it never needs checking; one that opens drafting does once its
 // source stopped holding it or its cited item's licence ended (an item the caller cannot read counts as ended: it fails closed, as the gate)
 const ruleView = (r: RuleRow, today = new Date().toISOString().slice(0, 10)): AiRuleView => ({
   id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,

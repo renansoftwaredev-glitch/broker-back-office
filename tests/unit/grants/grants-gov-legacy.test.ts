@@ -153,7 +153,7 @@ describe("the detail mapper (fetchOpportunity)", () => {
   });
 
   it("its keys are exactly the upsert's: private.grant_opportunity_fields() as the migration states it, plus source_key, source_id and raw", () => {
-    const sql = readFileSync("supabase/migrations/20261124000011_grants_opportunities.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/20261124100011_grants_opportunities.sql", "utf8");
     const body = /create function private\.grant_opportunity_fields\(\)[\s\S]*?select array\[([\s\S]*?)\];/.exec(sql)![1]!;
     const fields = [...body.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
     expect(fields).toHaveLength(33);

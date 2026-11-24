@@ -101,7 +101,7 @@ Run only once the e2e lock no longer names another holder.
 ### Task 1: Workspaces, staff assignment, isolation, notifications
 
 **Files:**
-- Create: `supabase/migrations/20261124000001_grants_workspaces.sql`
+- Create: `supabase/migrations/20261124100001_grants_workspaces.sql`
 - Create: `supabase/tests/grants_workspaces.test.sql`
 - Modify: `src/lib/audit/labels.ts` (labels `grant_workspace.create`, `grant_workspace.archive`, `grant_workspace.staff`)
 - Modify: `src/lib/actions/common.ts` (`CODE_MESSAGES` for GR004, GR005)
@@ -150,7 +150,7 @@ Run only once the e2e lock no longer names another holder.
 ### Task 2: Vault changes and company-bound grant documents (R1)
 
 **Files:**
-- Create: `supabase/migrations/20261124000002_grants_documents.sql`
+- Create: `supabase/migrations/20261124100002_grants_documents.sql`
 - Create: `supabase/tests/grants_documents.test.sql`
 - Modify: `src/lib/vault/files.ts` (add `grant_evidence` to `VAULT_CLASSES` and `CLASS_LABELS` "Grant evidence"; add DOCX to `UPLOAD_TYPES` as `docx`; `sniffType` recognises a zip header `50 4B 03 04` as DOCX only when the declared type is DOCX)
 - Modify: `src/lib/actions/common.ts` (GR001, GR002)
@@ -206,7 +206,7 @@ Run only once the e2e lock no longer names another holder.
 
 **Files:**
 - Create: `src/lib/grants/facts.ts`, `src/lib/grants/profile.ts`, `src/lib/grants/codes.ts`
-- Create: `supabase/migrations/20261124000003_grants_facts.sql`, `supabase/tests/grants_facts.test.sql`
+- Create: `supabase/migrations/20261124100003_grants_facts.sql`, `supabase/tests/grants_facts.test.sql`
 - Test: `tests/unit/grants/facts.test.ts`, `tests/unit/grants/profile.test.ts`, `tests/unit/grants/codes.test.ts`
 
 **Interfaces:**
@@ -264,7 +264,7 @@ Run only once the e2e lock no longer names another holder.
 ### Task 4: Retention policies (R4)
 
 **Files:**
-- Create: `src/lib/grants/retention.ts`, `supabase/migrations/20261124000004_grants_retention.sql`, `supabase/tests/grants_retention.test.sql`
+- Create: `src/lib/grants/retention.ts`, `supabase/migrations/20261124100004_grants_retention.sql`, `supabase/tests/grants_retention.test.sql`
 - Modify: the vault auto-disposal selection (find it with `grep -rn "retain_until" src/lib/vault/dispose.ts supabase/migrations | tail`) so it skips `class = 'grant_evidence'` and any document in `grant_documents`
 - Test: `tests/unit/grants/retention.test.ts`
 
@@ -307,7 +307,7 @@ Run only once the e2e lock no longer names another holder.
 ### Task 5: Job queue and worker
 
 **Files:**
-- Create: `supabase/migrations/20261124000005_grants_jobs.sql`
+- Create: `supabase/migrations/20261124100005_grants_jobs.sql`
 - Create: `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/worker.ts`, `src/lib/grants/jobs/backoff.ts`
 - Create: `src/app/api/grants/worker/route.ts`
 - Test: `tests/unit/grants/backoff.test.ts`, `tests/integration/grants/jobs.test.ts`
@@ -397,7 +397,7 @@ export async function docxText(bytes: Uint8Array): Promise<PageTextResult>; // d
 **Files:**
 - Modify: `src/lib/ai/step.ts`: add `"grant_facts"` to the kinds `runAiStructured` accepts and to `AI_MODELS` as `"claude-opus-5-5"`. Let `runAiStructured` take an optional `effort` passed into `output_config.effort` (`"high"` for this kind). Keep the server-side fallback as the step already sends it for Opus.
 - Create: `src/lib/grants/extract/facts-prompt.ts`, `src/lib/grants/extract/quote-check.ts`, `src/lib/grants/jobs/extract-document.ts`
-- Create: `supabase/migrations/20261124000006_grants_ai_runs.sql` (table `grant_ai_runs`; replace the Task 2 `-- Task 7: enqueue` with `private.grant_job_enqueue('extract_document', …)`)
+- Create: `supabase/migrations/20261124100006_grants_ai_runs.sql` (table `grant_ai_runs`; replace the Task 2 `-- Task 7: enqueue` with `private.grant_job_enqueue('extract_document', …)`)
 - Test: `tests/unit/grants/quote-check.test.ts`, `tests/unit/grants/facts-prompt.test.ts`, `tests/integration/grants/extract.test.ts` (Anthropic mock, recorded answer in `tests/fixtures/grants/ai/facts-answer-1.json` with a `recorded:` note saying it is hand-written to the schema)
 
 **Interfaces:**
@@ -560,7 +560,7 @@ Integration tests cover all five paths.
 ### Task 13: Grant data schema
 
 **Files:**
-- Create: `supabase/migrations/20261124000011_grants_opportunities.sql`, `supabase/tests/grants_opportunities.test.sql`
+- Create: `supabase/migrations/20261124100011_grants_opportunities.sql`, `supabase/tests/grants_opportunities.test.sql`
 
 **Interfaces:**
 - SQL tables, per spec §4.4:
@@ -755,7 +755,7 @@ export const SAM_GRANT_TYPES: readonly string[]; // assistance-type codes that a
 
 **Files:**
 - Create: `src/lib/grants/jobs/sync-grants-gov.ts`, `src/lib/grants/jobs/sync-sam.ts`, `src/lib/grants/jobs/fetch-detail.ts`, `src/lib/grants/sources.ts`
-- Create: `supabase/migrations/20261124000013_grants_sync_cron.sql`:
+- Create: `supabase/migrations/20261124100013_grants_sync_cron.sql`:
   - `cron.schedule('grants-sync-daily', '0 7 * * *', $$select private.grant_job_enqueue('sync_grants_gov', '{"page":1}', null, 'sync_grants_gov:'||current_date, now())$$)`
   - `'grants-sam-daily'` at `30 7 * * *`
   - `'grants-expire-daily'` at `0 6 * * *` (`expire_facts`)
@@ -846,7 +846,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult;
 ### Task 20: Applications, checks, re-checks and the missing-information task
 
 **Files:**
-- Create: `supabase/migrations/20261124000015_grants_applications.sql`, `supabase/tests/grants_applications.test.sql`
+- Create: `supabase/migrations/20261124100015_grants_applications.sql`, `supabase/tests/grants_applications.test.sql`
 - Create: `src/lib/grants/check-service.ts`, `src/lib/grants/jobs/recheck.ts`, `src/lib/actions/grant-applications.ts`
 - Test: `tests/integration/grants/check.test.ts`
 

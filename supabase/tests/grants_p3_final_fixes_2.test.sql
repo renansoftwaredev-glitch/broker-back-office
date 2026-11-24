@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Phase 3 final fix wave, FR-1 fix round 1 (fr1-re-review.md; rulings FR-d, FR-h, FR-m, FR-n; task-fr1-fix1-brief.md;
--- 20261124000206_grants_final_fixes_2.sql):
+-- 20261124100206_grants_final_fixes_2.sql):
 --  * the rebuild loop: grant_brief_reuse answers with a ready brief only, never an approved one (an approved brief found at call 0 is not in
 --    force, so the rebuild would give it back);
 --  * FR-d, FR-m: a rule, a research statement or section, or a quoted source the build read that lost its approval or its quote during the
