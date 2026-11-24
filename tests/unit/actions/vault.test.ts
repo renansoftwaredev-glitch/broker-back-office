@@ -209,7 +209,7 @@ test("C603 fix 1: a recently changed number, a wrong last four and a missing las
   fake.fail("rpc.vault_callback_record", failure("VT003"));
   expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: "5678" })).toEqual({
     ok: false,
-    error: "The phone number on file changed recently (in the last 30 days, or since the account number was saved), so it is not a known number. Call a number you knew before the change, or wait until the number on file is 30 days old.",
+    error: "The phone number on file changed in the last 30 days, so it is not a known number yet. Call a number known before the change, or wait until it is 30 days old.",
   });
   fake.reset();
   expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: "56a8" })).toEqual({

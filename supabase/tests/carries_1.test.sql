@@ -3,7 +3,7 @@ create extension if not exists pgtap with schema extensions;
 -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id.
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
-select plan(52);
+select plan(53);
 
 -- Self-contained: every agency deleted inside this file's transaction (own_agency_id goes null with it), put back by the rollback.
 do $$ begin
@@ -172,11 +172,17 @@ update contacts set phone = '+12125550204' where id = pg_temp.k('Ed');
 select pg_temp.signed_out();
 select is((select string_agg(coalesce(contact_id::text, '-') || ':' || title, ' | ' order by id) from tasks where client_id = pg_temp.c('F')),
   pg_temp.k('Fay') || ':Check the phone change on Fay Moss (by sam@agency.test) | ' || pg_temp.k('Bo') || ':Check the phone change on Bo One (by sam@agency.test) | '
-  || pg_temp.k('Cy') || ':Check the phone change on Cy Two (by sam@agency.test) | -:Check 2 address changes by sam@agency.test',
-  'three tasks an hour, then one task counting the rest');
+  || pg_temp.k('Cy') || ':Check the phone change on Cy Two (by sam@agency.test) | -:Check 8 address changes by sam@agency.test',
+  'three tasks an hour, then one task counting the hour''s changes (from the audit log: Fay''s four and four more)');
 select is((select string_agg(n.text || ' ' || n.link || ' x' || n.repeats, ' | ' order by n.id) from notifications n where n.text like 'More %'),
   'More contacts'' email or phone changed this hour. Check the contacts and their tasks. /clients/' || pg_temp.c('F') || '/contacts x5',
   'and every alert past the third this hour is one line to the contacts list');
+-- fix 1b (security F1): the count comes from the audit log, never the task's title, which a member may edit
+select pg_temp.as_member('cccccccc-cccc-cccc-cccc-cccccccccccc');
+update tasks set title = 'Check 3000000000 address changes by x' where engine_key like 'contact_address_fold:%';
+select lives_ok($$update contacts set phone = '+12125550205' where id = pg_temp.k('Ed')$$, 'a title a member edited never makes a later change fail');
+select pg_temp.signed_out();
+select is((select title from tasks where engine_key like 'contact_address_fold:%'), 'Check 9 address changes by sam@agency.test', '... and the count is the audit log''s');
 
 -- ---------------------------------------------------------------- C603: a call-back before a stored account number changes
 
@@ -214,16 +220,13 @@ select pg_temp.phone_age('Fay', 10);
 select pg_temp.as_member('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 select throws_ok($$select pg_temp.callback('Fay', '5678')$$, 'VT003', null, 'a number on file changed in the last 30 days is not a known number');
 select pg_temp.signed_out();
+-- fix 1b: once the number is 30 days old it is known, whenever the account number was saved, so the account can always be replaced
 select pg_temp.saved_ago('Fay', 60);
 select pg_temp.phone_age('Fay', 40);
 select pg_temp.as_member('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
-select throws_ok($$select pg_temp.callback('Fay', '5678')$$, 'VT003', null, 'nor one changed after the stored account number was saved');
-select pg_temp.signed_out();
-select pg_temp.phone_age('Fay', 70);
-select pg_temp.as_member('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 select throws_ok($$select pg_temp.callback('Fay', '12')$$, '22023', null, 'the person types the confirmed account''s last four digits');
-select is(pg_temp.callback('Fay', '5678') - 'called_at', jsonb_build_object('phone_last4', '9997', 'phone_changed_at', now() - interval '70 days'),
-  'a call-back to a number known before the account was saved is recorded');
+select is(pg_temp.callback('Fay', '5678') - 'called_at', jsonb_build_object('phone_last4', '9997', 'phone_changed_at', now() - interval '40 days'),
+  'a call-back to a number 30 days old is recorded, though it changed after the account number was saved');
 select throws_ok($$select pg_temp.save('Fay', 'account_number', '9999')$$, 'VT004', null, 'a number not ending in the confirmed four is refused');
 select lives_ok($$select pg_temp.save('Fay', 'account_number', '5678')$$, 'the confirmed one is saved');
 select throws_ok($$select pg_temp.save('Fay', 'account_number', '5678')$$, 'VT001', null, 'one call-back, one change');
