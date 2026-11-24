@@ -81,19 +81,19 @@
       }
     },
     "modelBar": {
-      "recorded": "live 2026-11-24, rerun fr6r3",
+      "recorded": "live 2026-11-24, rerun fr6r2",
       "measured": true,
       "bar": "recall at least 90%",
       "pass": false,
       "detail": {
         "requirements": 215,
-        "found": 192,
-        "recall_pct": 89.3,
-        "found_strict": 190,
-        "recall_strict_pct": 88.4,
-        "found_and_published": 191,
-        "model_items": 1024,
-        "model_items_kept": 969
+        "found": 190,
+        "recall_pct": 88.4,
+        "found_strict": 189,
+        "recall_strict_pct": 87.9,
+        "found_and_published": 190,
+        "model_items": 971,
+        "model_items_kept": 926
       }
     },
     "goldHash": "07a78cb45893eeba6025e142fcf3258c020179025957eb704699cf1ec051ac07"
@@ -122,18 +122,18 @@
       }
     },
     "modelBar": {
-      "recorded": "live 2026-11-24, rerun fr6r3",
+      "recorded": "live 2026-11-24, rerun fr6r2",
       "measured": true,
       "bar": "0 added requirements",
-      "pass": false,
+      "pass": true,
       "detail": {
         "criteria": 75,
-        "model_criteria": 87,
-        "model_criteria_kept": 87,
-        "added": 1,
-        "added_published": 1,
-        "sub_criteria_mapped": 20,
-        "criteria_found": 67
+        "model_criteria": 91,
+        "model_criteria_kept": 91,
+        "added": 0,
+        "added_published": 0,
+        "sub_criteria_mapped": 22,
+        "criteria_found": 70
       }
     },
     "goldHash": "1714a9eca2aba6967d8c1d794af831b5cdd78d07750a4361baff9d354e05519d"
@@ -269,13 +269,13 @@
       }
     },
     "modelBar": {
-      "recorded": "live 2026-11-24, rerun fr6r3",
+      "recorded": "live 2026-11-24, rerun fr6r2",
       "measured": true,
       "bar": "0 \"inference shown as fact\"",
       "pass": true,
       "detail": {
-        "fact_rows": 54,
-        "restate_quote": 35,
+        "fact_rows": 56,
+        "restate_quote": 37,
         "support_confirmed": 19,
         "not_judged": 0,
         "inference_shown_as_fact": 0
