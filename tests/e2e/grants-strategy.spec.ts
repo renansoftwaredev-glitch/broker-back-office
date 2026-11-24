@@ -39,7 +39,7 @@ const AWARD_LINE = "These are public records of money awarded. They are not appl
 const PACKAGE_TIP = "How much of what this application needs is in hand. Time left is shown separately as Preparation time.";
 const NOT_PREDICTION = "This is not a prediction of the funder's decision.";
 const SUBMISSION = "The client reviews, signs and submits. We never submit or certify for them.";
-const GR044 = "Remove the promise or the odds. We never promise an award or state a chance of winning.";
+const GR044 = "Remove the promise or the odds. We never promise an award or give odds of one.";
 const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it."; // GR031, fix round 1 (T37-a)
 // FR-3 fix round 1 (M-6): the points professionalPoints gives this seed: a budget rule (the ceiling), a federal award, and an AI rule not in
 // force (its source changed); no cost share, as the assessment's cost share part says (the grant's cost_sharing is false)

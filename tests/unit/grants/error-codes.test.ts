@@ -48,7 +48,7 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR041: "Reviewer comments are kept but not read. Reading them needs the client's signed permission and is not switched on yet.",
     GR042: "This page may not be checked automatically (its robots file or terms say so). Check it by hand.",
     GR043: "This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not.",
-    GR044: "Remove the promise or the odds. We never promise an award or state a chance of winning.",
+    GR044: "Remove the promise or the odds. We never promise an award or give odds of one.",
     GR045: "This item was reported by another site. Check it on the official page before it is used.",
     GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
     GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
