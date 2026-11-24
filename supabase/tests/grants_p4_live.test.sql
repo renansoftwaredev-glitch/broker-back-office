@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(152);
+select plan(153);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -667,6 +667,13 @@ where id = (select brief from fx);
 update grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = (select encouraged from ai);
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.', array[required])), true,
   'a stale rule''s wording stays out of the join') from ai;
+-- sync S3c: the same change, for a brief that kept no rule (one saved before 20261115005210): Phase 3's trigger stales it, so the input is
+-- not current
+update grant_ai_use_rules set source_changed_at = null, source_changed_reason = null where id = (select encouraged from ai);
+update grant_strategy_briefs set ai_rule = null where id = (select brief from fx);
+update grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = (select encouraged from ai);
+select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.', array[required])), false,
+  'the same change, for a brief that kept no rule: the brief goes stale, so the input is not current') from ai;
 select pg_temp.restore();
 delete from grant_knowledge_items where title = 'Licensed funder notice';
 
@@ -679,12 +686,17 @@ select is(pg_temp.current(), false, 'a guidance section whose item a newer one s
 update grant_knowledge_items set superseded_by = null where id = pg_temp.k();
 select pg_temp.restore();
 select is(pg_temp.current(), true, 'the item in force again: current');
+-- sync S3c: from 00:00 to 10:00 UTC the client's day at UTC+14 is the database's day, so the licence that ended the day before has ended for
+-- Phase 3's text guard too (current_date, 20261115000500), which clears the item's section text; the text is put back after
+create temp table k_text as select id, text from grant_knowledge_sections where item_id = pg_temp.k();
 update clients set timezone = 'Pacific/Kiritimati' where id = (select client_id from grant_applications where id = (select app from fx));
 update grant_knowledge_items set licence_expires_on = (now() at time zone 'Pacific/Kiritimati')::date where id = pg_temp.k();
 select is(pg_temp.current(), true, 'a licence that ends on the client''s day (UTC+14): still in term');
 update grant_knowledge_items set licence_expires_on = (now() at time zone 'Pacific/Kiritimati')::date - 1 where id = pg_temp.k();
 select is(pg_temp.current(), false, 'a licence that ended the day before the client''s day: not current');
 update grant_knowledge_items set licence_expires_on = null where id = pg_temp.k();
+update grant_knowledge_sections s set text = t.text from k_text t where s.id = t.id and s.text is distinct from t.text;
+update grant_knowledge_versions set text_stored = true where item_id = pg_temp.k() and not text_stored;
 update clients set timezone = 'UTC' where id = (select client_id from grant_applications where id = (select app from fx));
 select is(pg_temp.current(), true, 'every row as it was: current');
 

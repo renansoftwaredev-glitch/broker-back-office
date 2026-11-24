@@ -3,7 +3,8 @@
 //   Plan (no key, no network, nothing spent): npm run eval:grants-writer:live -- --run WL1 --plan   (or WL2)
 //   Live (spends on Trifecta's key; only with the owner's yes):
 //     GRANT_EVAL_LIVE=1 npx tsx --require ./scripts/server-only-preload.cjs --env-file=.env.local scripts/grants-writer-eval-live.ts --run WL1 --budget <cents>
-// (sync S3b: Phase 3's guard module, imported for guardLiveRun, does not load under --conditions=react-server; the preload is its own)
+// (sync S3b: Phase 3's guard module, imported for guardLiveRun, does not load under --conditions=react-server: alone it stops with
+// "TypeError: _react.default.createContext is not a function" in next/navigation, run in sync S3c; the preload is Phase 3's own)
 // The guard refuses a run without GRANT_EVAL_LIVE=1, without --budget, or with a budget under the plan's estimate, and then no request is
 // made; during a run, a call whose most would take the spend past the budget is not made and the run stops.
 // WL1 (the first live recording of plan, draft, edits, budget and review, spec §19.5), one model call per job as the writer's jobs make it,

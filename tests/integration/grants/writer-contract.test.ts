@@ -631,8 +631,17 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
     seed(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed'
       where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
     expect(await currency(row), "a stale rule").toEqual({ sql: true, ts: true });
+    // sync S3c: the same change, for a brief that kept no rule (one saved before 20261115005210): Phase 3's trigger stales it, so the input
+    // is not current both ways
+    seed(`update public.grant_ai_use_rules set source_changed_at = null, source_changed_reason = null
+      where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
+    briefSet("ai_rule = null");
+    seed(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed'
+      where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
+    expect(await currency(row), "a stale rule, for a brief that kept none").toEqual({ sql: false, ts: false });
   } finally {
     seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
+    briefSet(`ai_rule = (select jsonb_build_object('id', s.rule_id, 'rule', s.rule) from public.grant_ai_drafting_scope(${id.app}) s)`);
     restoreBrief();
   }
   for (const [what, change, undo] of states) {
