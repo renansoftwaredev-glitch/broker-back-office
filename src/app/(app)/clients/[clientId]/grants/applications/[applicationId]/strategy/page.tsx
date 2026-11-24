@@ -17,6 +17,7 @@ import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, humanize } from "@/lib/format";
@@ -48,6 +49,9 @@ const FAILED: Readonly<Record<string, string>> = {
   inputs_changed: "The brief could not be built: its facts or research changed while it was being built. Build it again.",
   save_refused: "The brief could not be built: a statement did not fit its sources. Build it again.",
   job_failed: "The brief could not be built. Build it again.",
+  // FR-5 (merge review M-1): AI, or its Grants job, off for the client: who can turn it back on
+  ai_off: `The brief could not be built. ${CODE_MESSAGES.AI001}`,
+  ai_job_off: `The brief could not be built. ${JOB_OFF_WORDS.AI_JOB_OFF_GRANTS}`,
 };
 
 // Fix round 1 (task-37-review.md I-4; spec §15.1): before a grant has any research, the most its first research may cost, for owners and

@@ -299,7 +299,8 @@ const FUNDING_FALSE: Record<string, string> = {
   "src/lib/demo/context.ts": "a typed demo's system prompt: a demo prospect's line, never a funding client's",
   // the merge with the grant desk (Phase 3): a funder's research is read word for word, so its quotes match the official page; a customer's
   // own documents and the strategy brief (its customer facts) pass funding: true, and get the grant strip, which keeps dates (GRANT_STRIP)
-  "src/lib/grants/jobs/extract-section.ts": "a section of a funder's official public document (grant research), never a client's or a customer's data",
+  // FR-5 (merge review M-3): any knowledge version whose license allows model reading, agency playbooks too, not only public documents
+  "src/lib/grants/jobs/extract-section.ts": "the knowledge store's official, licensed or agency-written text, which never holds customer material (spec §4.8)",
   "src/lib/grants/jobs/infer-profile.ts": "a funder's profile from its research statements only (public official documents), never a client's or a customer's data",
 };
 // Ruling FR-aw (merge review I-1): the kinds whose funding strip is grantSafe, each with its reason; every other kind gets fundingSafe

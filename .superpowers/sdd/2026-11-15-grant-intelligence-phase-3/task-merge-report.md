@@ -63,7 +63,7 @@ trial merge found. If the controller wanted d02bc7c exactly, `18db06b80` is the 
     extract-section and infer-profile), `grant_brief` ("Grant strategy briefs"); all under a new job `grants` ("Grants", shown to funding
     clients), so an owner can switch the grant desk's AI off on Settings, AI, and AI off for the client stops it (`AI_OFF`, fail closed;
     the jobs end the document or section with that code and do not retry);
-  - `private.ai_job_known` gains `'grants'` (migration `20261124900000`);
+  - `private.ai_job_known` gains `'grants'` (migration `20261124000209`);
   - `funding: true` for a customer's own documents (extract-document) and the strategy brief (its customer facts): EN970's strip runs first;
   - `funding: false`, listed in `funding-input.test.ts` with its reason, for funder research (extract-section, infer-profile): public official
     documents, never a client's or a customer's data;
@@ -84,8 +84,8 @@ seconds from 00:00:01 (`000001` to `000208`, every stamp a valid time), in the s
 reference to an old stamp in `src`, `tests`, `scripts`, `supabase` and `docs` (561 references in 155 files, 103 of them grant migrations that name each other; among the rest `brief-sql-lists.test.ts`,
 `knowledge-seed.test.ts`, `ai-rule-checking.test.ts`, the pgTAP files that name a migration, `scripts/grants-smoke.ts` and
 `docs/grants/merge-notes.md`, whose short forms were fixed by hand and which now has a re-stamp note) names the new file. The build ledger
-(`.superpowers`) keeps its history as written. After them come `20261124900000_grants_merge_shared_functions.sql` and
-`20261124900001_grants_license_words.sql`.
+(`.superpowers`) keeps its history as written. After them come `20261124000209_grants_merge_shared_functions.sql` and
+`20261124000210_grants_license_words.sql` (FR-5, merge review M-4: renamed from `20261124900000` and `20261124900001`).
 
 | Old stamp | New stamp | Name |
 | --- | --- | --- |
@@ -235,12 +235,12 @@ by both lines.
 - `tasks.description` (ours, guarded by `reject_sensitive`): origin/main's new task inserts do not set it.
 - One function changes for the merge itself: `private.ai_job_known` (origin/main's newest body, `20261123080644`) gains `'grants'`.
 
-`20261124900000_grants_merge_shared_functions.sql` records the comparison and holds that one function, with its language, volatility,
+`20261124000209_grants_merge_shared_functions.sql` records the comparison and holds that one function, with its language, volatility,
 `search_path ''` and revoke as before.
 
 ## "License" in SQL-made words (step 4b)
 
-`20261124900001_grants_license_words.sql` re-creates the nine functions of task-license-report.md, each whole from its newest body after the
+`20261124000210_grants_license_words.sql` re-creates the nine functions of task-license-report.md, each whole from its newest body after the
 re-stamp, with its security setting, `search_path ''` and its newest revoke and grant lines. A build script asserted each replacement's
 count and a diff showed only these lines changed:
 
@@ -330,8 +330,8 @@ Neither worktree was touched; this is read from their branch refs only.
 **Phase 4** (`claude/grant-writer-p4`, `c1aaf6bbe`, merge-base with BASE `91d9248b2`): it holds all 128 Phase 1 to 3 migrations under the old
 names (`20261114000100` to `20261115005310`) and its own 23 migrations `20261120000100` to `20261120003400`.
 1. Take this branch (merge, as this gate did). The renames come with it; keep no copy under an old name, or every grant migration runs twice.
-2. Re-stamp its own migrations after `20261124900001`, keeping their order, and before Phase 5's first (`20261125000100`) if Phase 5 is to
-   build on Phase 4, for example `20261124910001` upward. Update every reference to the old stamps (grep each one).
+2. Re-stamp its own migrations after `20261124000211` (FR-5's last), keeping their order, and before Phase 5's first (`20261125000100`) if Phase 5 is to
+   build on Phase 4, for example `20261124000300` upward. Update every reference to the old stamps (grep each one).
 3. FR-1's migrations are now `20261124000205` and `20261124000206` (were `20261115005200`, `005210`); the security fixes `000207`, `000208`.
 4. origin/main's AIO-1 now binds every model call: a writer call through `runAiStructured` needs `run: aiRun(db, "<door>")` with a door
    added to `AI_DOORS` and `AI_DOOR_JOBS` under the `grants` job, and `funding: true` when its input holds customer facts (a literal false
@@ -347,7 +347,7 @@ names (`20261114000100` to `20261115005310`) and its own 23 migrations `20261120
 **Phase 5** (`claude/grant-operations-p5`, `a5380691e`, merge-base with BASE `94131345c`): it holds only the 27 Phase 1 and 2 migrations
 under old names (through `20261114002800_grants_residual.sql`) and its own 25 migrations `20261125000100` to `20261125002000`.
 1. When it takes Phases 3 and 4, take this branch's names; keep no old-name copy.
-2. Its own stamps (`20261125*`) already run after `20261124900001`, and after Phase 4 if Phase 4 re-stamps into `20261124*` as above.
+2. Its own stamps (`20261125*`) already run after `20261124000211`, and after Phase 4 if Phase 4 re-stamps into `20261124*` as above.
    If Phase 4 lands later than `20261125000100`, Phase 5 moves its migrations after Phase 4's.
 3. Points 4 to 7 of Phase 4 apply to it too (AIO-1 runs for any model call, the function allow list, `openMenu`, the nav cookie mock).
 4. P5's two demo-safety unit tests stay red on any stack whose API port is not 54321 (ruling P5-b).

@@ -30,9 +30,11 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
 - **Re-stamped after origin/main (merge gate, 2026-11-23).** The branch took in origin/main (55646c6, release 10.20), whose newest migration is
   `20261123155836`. Every grant migration (`20261114000100` to `20261115005310`, 128 files) now runs after it as `20261124000001` to
   `20261124000208`, in the same order and with the same names after the stamp; the map is in the Phase 3 ledger's `task-merge-report.md`.
-  `20261124900000_grants_merge_shared_functions.sql` re-creates the functions both lines changed, and `20261124900001_grants_license_words.sql`
-  the grant functions' "license" words. A branch that still holds the old names (Phases 4 and 5) must take the new names and move its own
-  migrations after `20261124900001`.
+  `20261124000209_grants_merge_shared_functions.sql` re-creates `private.ai_job_known` to add the `grants` job (no function was changed by
+  both lines), `20261124000210_grants_license_words.sql` the grant functions' "license" words, and `20261124000211_grants_ai_off_words.sql`
+  the words for a document read or brief stopped while AI is off (FR-5). The first two were stamped `20261124900000` and `20261124900001`
+  until FR-5 (merge review M-4), a time later than any real one. A branch that still holds the old names (Phases 4 and 5) must take the new
+  names and move its own migrations after `20261124000211`.
 
 - **Grant work uses its own funding strip (ruling FR-aw, merge review I-1).** A funding client's grant documents (`grant_facts`) and strategy briefs (`grant_brief`) pass `funding: true`, and `runAiStructured` strips them with `grantSafe` (`src/lib/ai/funding-input.ts`; the kinds are `GRANT_STRIP_KINDS` in `step.ts`), not origin's `fundingSafe`. Grant documents are business records whose dates decide eligibility (Phase 1 spec `founded_on` and `min_years`; Phase 3 spec §19, 3A), so unlabelled dates, year and fiscal-year ranges, year columns, award and opportunity numbers and amounts reach the model as written. People's numbers (labelled IDs and accounts, SSNs, ITINs, cards, any other long number), labelled birth dates, statement and transaction lines and number words are still removed. Every other funding kind keeps `fundingSafe` unchanged. The shared cases are `tests/fixtures/grants/strip-cases.json`.
 

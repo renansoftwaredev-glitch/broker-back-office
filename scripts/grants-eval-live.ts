@@ -38,8 +38,9 @@ const SCHEMAS: Record<CallKind, z.ZodType<unknown>> = {
 };
 /** The real request: runAiStructured on the step's model, which reads ANTHROPIC_API_KEY from the environment. */
 const liveRequest: LiveRequest = async ({ kind, system, input, effort }) =>
-  // the eval sets' fixtures, no client: scriptRun (no ledger row) and no funding strip
-  runAiStructured({ kind, system, input, schema: SCHEMAS[kind], effort, timeoutMs: GRANT_RESEARCH_TIMEOUT_MS[kind], funding: false, run: scriptRun() });
+  // the eval sets' fixtures, no client: scriptRun (no ledger row). FR-5 (merge review M-5): a brief passes the funding strip as production's
+  // build_brief does (grantSafe, ruling FR-aw); the research kinds read official text with none, as extract_section and infer_profile do
+  runAiStructured({ kind, system, input, schema: SCHEMAS[kind], effort, timeoutMs: GRANT_RESEARCH_TIMEOUT_MS[kind], funding: kind === "grant_brief", run: scriptRun() });
 
 /** Writes a new file, creating its folders, and refuses when the file exists (flag "wx"), so a recorded fixture is never overwritten. */
 export function writeNew(path: string, text: string): void {

@@ -30,7 +30,7 @@ it("says the license ended when every rule needing checking has a cited item who
   expect(checkingWords([{ licenceEnded: true }])).toBe("Needs checking: its source document's license has ended");
   expect(checkingWords([{ licenceEnded: false }])).toBe("Needs checking: its source document changed");
   expect(checkingWords([{ licenceEnded: true }, { licenceEnded: false }])).toBe(CHECKING_WORDS.source_changed);
-  const notice = readFileSync("supabase/migrations/20261124900001_grants_license_words.sql", "utf8").replaceAll("''", "'"); // SQL doubles the apostrophe
+  const notice = readFileSync("supabase/migrations/20261124000210_grants_license_words.sql", "utf8").replaceAll("''", "'"); // SQL doubles the apostrophe
   expect(notice).toContain("An AI rule needs checking: its source document's license has ended.");
   expect(`An AI rule ${CHECKING_WORDS.licence_ended.replace("Needs", "needs")}.`).toBe("An AI rule needs checking: its source document's license has ended.");
 });

@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { aiLimitWords, pausedWords, reserveCents, spendWords } from "@/components/grants/ai-limit-notice";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 
 // Phase 3 Task 16 (spec §6.7, §14, §16.2): what a person reads when research would pass the client account's monthly AI limit. Dollar figures
 // and the Raise limit link are for owners and admins only; staff are told to ask one, with no figure.
@@ -59,4 +62,14 @@ test("research paused at the limit: owners and admins get the next step and the 
     });
   }
   expect(pausedWords("staff", 7)).toEqual({ text: "Research paused at this client account's monthly AI limit. Ask an owner or admin to raise it.", link: null });
+});
+
+// FR-5 (merge review M-1): a document read or a brief stopped while AI, or its Grants job, is off says so in the app's own words, which name
+// who can turn it back on (CODE_MESSAGES.AI001, JOB_OFF_WORDS); the database writes the same sentences
+test("the database's AI-off notices are the app's words", () => {
+  const sql = readFileSync("supabase/migrations/20261124000211_grants_ai_off_words.sql", "utf8").replaceAll("''", "'");
+  for (const words of [CODE_MESSAGES.AI001, JOB_OFF_WORDS.AI_JOB_OFF_GRANTS]) {
+    expect(sql).toContain(`' was not read. ${words}'`); // grant_extraction_status
+    expect(sql).toContain(`'. ${words}'`); // grant_brief_fail
+  }
 });
