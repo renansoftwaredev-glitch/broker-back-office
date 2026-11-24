@@ -84,6 +84,35 @@ describe("buildSkeleton", () => {
     const s = buildSkeleton(withParts([["Plan", "Describe the need and the plan."], ["Team", "Describe the team."]], "Need: why it matters"));
     expect(s.sections.map((x) => x.criterionRefKeys)).toEqual([["item:-9100"], []]);
   });
+  // ruling M-j: every criterion no section answers is listed for staff, each once, so none is dropped silently
+  const rubricOf = (i: WriterInputV1, rows: [number, string, number | null][]) => {
+    const tpl = (load("no-parts").packet.rubric as { criteria: CriterionView[] }).criteria[0]!;
+    i.packet.rubric = { published: true, criteria: rows.map(([id, text, parent]) => ({ ...tpl, id, text, value: { ...tpl.value!, parent_item_id: parent } })) };
+    return i;
+  };
+  it("M-j: the sub-criteria of a criterion the plan cannot place are listed with it, at any depth, in the rubric's order", () => {
+    const i = rubricOf(withParts([["Plan", "Describe the plan."], ["Team", "Describe the team."]], "x"), [
+      [-9100, "Capacity: what the applicant can do", null], [-9101, "Capacity a", -9100], [-9102, "Team: who does the work", null], [-9103, "Team a", -9102],
+      [-9104, "Capacity a (2)", -9101]]);
+    const s = buildSkeleton(i);
+    expect(s.sections.map((x) => x.criterionRefKeys)).toEqual([[], ["item:-9102", "item:-9103"]]);
+    expect(s.unplacedCriteria).toEqual(["item:-9100", "item:-9101", "item:-9104"]);
+  });
+  it("M-j: a sub-criterion whose parent the rubric does not hold is listed, with parts and without", () => {
+    const rows: [number, string, number | null][] = [[-9100, "Team: who does the work", null], [-9105, "Budget realism", -9999]];
+    const parts = buildSkeleton(rubricOf(withParts([["Plan", "Describe the plan."], ["Team", "Describe the team."]], "x"), rows));
+    expect([parts.sections.flatMap((x) => x.criterionRefKeys), parts.unplacedCriteria]).toEqual([["item:-9100"], ["item:-9105"]]);
+    const none = buildSkeleton(rubricOf(load("no-parts"), rows));
+    expect([none.sections.flatMap((x) => x.criterionRefKeys), none.unplacedCriteria]).toEqual([["item:-9100"], ["item:-9105"]]);
+  });
+  it("M-j: on every fixture each criterion is in one section or listed, never both and never neither", () => {
+    for (const name of ["cost-share-indirect", "nih-review-only", "no-parts", "nsf-rubric-full", "state-no-rubric"]) {
+      const i = load(name);
+      const s = buildSkeleton(i);
+      const all = i.packet.rubric.published ? i.packet.rubric.criteria.map((c) => `item:${c.id}`) : [];
+      expect([...s.sections.flatMap((x) => x.criterionRefKeys), ...s.unplacedCriteria].sort(), name).toEqual([...all].sort());
+    }
+  });
   it("a criterion named by two instructions is unplaced, never in both", () => {
     const s = buildSkeleton(withParts([["Plan", "Show the need."], ["Team", "Say why the need is real."]], "Need: why it matters"));
     expect(s.sections.flatMap((x) => x.criterionRefKeys)).toEqual([]);
