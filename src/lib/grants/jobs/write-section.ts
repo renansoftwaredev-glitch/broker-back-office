@@ -229,7 +229,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
       throw new JobError(allowed.reason, false);
     }
   }
-  if (kept.paragraphs.length === 0) {
+  if (written.paragraphs.length === 0 || kept.paragraphs.length === 0) { // R-M2: asStored fills an empty answer with the sentences the strip hid
     await record(usage, "bad_output", "no_sentence", removed);
     await end("bad_output");
     throw new JobError("no_sentence", false);

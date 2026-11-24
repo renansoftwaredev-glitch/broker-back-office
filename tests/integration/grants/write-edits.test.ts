@@ -238,6 +238,20 @@ it("a strengthen answer that copies the text as it was shown, its hidden sentenc
   expect((edit.body as { paragraphs: { sentences: { text: string }[] }[] }).paragraphs.map((p) => p.sentences.map((x) => x.text))).toEqual([[lead, phone, fact]]);
 });
 
+// final merge fix round 2 (R-M2): with every sentence hidden, the stored text alone passed the edit and was saved as a model version
+it("an answer with no sentence on a section whose every sentence is hidden ends bad_output and saves nothing", async () => {
+  const target = await section(nsf.proposalId, "Project Summary");
+  session.client = staff.client;
+  const body = { paragraphs: [{ sentences: [{ id: 1, text: "The line 217-555-0199 is open all week.", kind: "framing" as const, cites: [] }] }] };
+  expect(await saveSection(clientId, target.id, body, (await versions(target.id)).at(-1)!.id)).toMatchObject({ ok: true });
+  const before = await versions(target.id);
+  claude.reply = reply({ paragraphs: [] });
+  expect(await ask(target.id, "improve_clarity")).toMatchObject({ ok: true });
+  await work();
+  expect(await versions(target.id)).toEqual(before);
+  expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "bad_output", error_code: "no_sentence" });
+});
+
 it("every edit under the review-only rule (nih-review-only) is refused GR043 before anything is queued, and no call is made", async () => {
   const target = await section(nih.proposalId, "Specific Aims");
   session.client = staff.client;

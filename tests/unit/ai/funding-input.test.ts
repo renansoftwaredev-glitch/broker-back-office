@@ -7,7 +7,7 @@
 // Fix round 2 (task-f2-p-rereview.md R1, R2, m1 to m8): a statement pasted into a collapsed thread line, numbers changed for nobody but
 // funding (mask joins only SSN and EIN shapes), the wider fold, more birth and last-four forms, transaction words only with an amount, the
 // receptionist's knowledge, JSON numbers, the doors' imports.
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { BaseAnthropic } from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
@@ -249,6 +249,37 @@ describe("grantSafe, the grant strip", () => {
     expect(createHash("sha256").update(rule).digest("hex")).toBe("967bd47e730de6f7864891e9030a37ae2aedf8b603eedc6a993520a51149b31f"); // origin/main 880d6335c's
     for (const line of ["The total request to NSF may not exceed $305,000.", "NSF 24-512 gives $275,000", "NSF fee $35.00", "nsf 35.00"]) expect(fundingSafe(line), line).toBe("[removed]");
     for (const line of ["We will buy a POS system for $3,200.", "ACH credit $1,200", "Deposit of $2,000 cleared today"]) expect(grantSafe(line), line).toBe("[removed]");
+  });
+  // final merge fix round 2 (R-I2): the mask joins an amount and the number after it into one run, so only a run that is one plain amount stays
+  it("keeps a plain amount after $, and never a number after an amount", () => {
+    const amounts = ["$500", "$500.00", "$1,250,000", "$ 305,000.00", "$27500000", "$2.5 million"];
+    for (const amount of [...amounts, "$ 27500000", "$12500000.00", "US$27500000", "($27500000)"]) expect(grantSafe(amount)).toBe(amount);
+    const numbers = [
+      "123-45-6789", "123 45 6789", "123456789", "912-70-1234", "12-3456789", "12 3456789", "021000021", "0001234567", "1234 5678 90",
+      "4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111", "3782 822463 10005", "4111111111111112",
+    ];
+    const digits = (text: string) => text.replace(/\D/g, "");
+    for (const amount of amounts)
+      for (const gap of [" ", "  ", "-", " - ", ".", " . ", "\t", ", ", "; ", " / ", "\n"])
+        for (const number of numbers) expect(digits(grantSafe(`Paid ${amount}${gap}${number}`)), `${amount}${gap}${number}`).not.toContain(digits(number));
+  });
+  it("a bank line still goes whole when the mask took its amount with the number after it", () => {
+    for (const line of ["Deposit $500 123456789 Acme", "02/14 ACME $500.00 123456789", "POS $35.00 4111 1111 1111 1111 SHELL", "Wire $500 123456789 to Acme"])
+      expect(grantSafe(`Rent\n${line}\nWages`), line).toBe("Rent\n[removed]\nWages");
+  });
+  // final merge fix round 2: the grant strip's own rules touch no other kind: 5,000 generated texts (bank and funder words, amounts, numbers,
+  // dates) read through fundingSafe as through main's. No year here becomes a birth year before 2041 (birthYear reads the clock).
+  it("fundingSafe is main's on a generated corpus, byte for byte", () => {
+    const parts = ["NSF", "nsf", "fee", "Returned item", "insufficient funds", "POS", "ACH credit", "wire", "overdraft", "deposit", "balance", "Check #1021", "debit card", "Ending balance",
+      "The total request to", "awarded", "Award", "Grant No.", "Owner Jane Doe", "President", "SSN", "EIN:", "account", "routing", "DOB", "born", "card", "FY", "in", "for", ".", ":",
+      "$35", "35.00", "$35.00", "$1,035.00", "1,204.11", "$305,000", "$ 305,000.00", "$27500000", "12500000.00", "$2.5 million", "02/14", "14 Feb", "Feb 14", "2026-02-14", "07/04/1969", "March 3, 1975",
+      "2026", "2003-2003041", "24-512", "123-45-6789", "123 45 6789", "12-3456789", "021000021", "000123456789", "4111 1111 1111 1111", "445566", "—", "½"];
+    const gaps = [" ", " ", " ", "  ", ", ", " - ", "-", "\t", "\n"];
+    let seed = 970;
+    const pick = (list: string[]) => list[(seed = (seed * 16807) % 2147483647) % list.length]!;
+    const texts = Array.from({ length: 5000 }, () => Array.from({ length: 3 + (seed % 7) }, () => pick(parts) + pick(gaps)).join(""));
+    expect(createHash("sha256").update(texts.map(fundingSafe).join("\n\n")).digest("hex")).toBe("458ce8e9057994cb6efd8eae2fe75af28ee3676408b12d570e7537aeca909f66"); // origin/main 880d6335c's
+    expect(texts.filter((text) => grantSafe(text) !== fundingSafe(text)).length).toBeGreaterThan(500); // it reaches what the two strips read differently
   });
   it("fundingSafeJson takes it for a JSON input", () => {
     expect(fundingSafeJson({ founded: "Incorporated 2004-03-15", owner: ["SSN 123-45-6789"] }, grantSafe)).toEqual({ founded: "Incorporated 2004-03-15", owner: ["SSN [removed]"] });
@@ -705,6 +736,10 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect(handed(STEP).sort()).toEqual([...errors, "betaZodOutputFormat"]);
     expect(handed(ANSWERS)).toEqual([]);
     for (const name of errors) expect(stepModule[name].prototype, name).toBeInstanceOf(Error);
+    // fix round 2 (R-M3): nor the client under a name of our own (a const, a class that extends it), which no export line shows
+    const clients = (module: object) => Object.entries(module).filter(([, v]) => typeof v === "function" && (v === BaseAnthropic || v.prototype instanceof BaseAnthropic)).map(([name]) => name);
+    expect(clients(stepModule)).toEqual([]);
+    expect(clients({ Sdk: Anthropic, Own: class extends BaseAnthropic {}, APIError: stepModule.APIError })).toEqual(["Sdk", "Own"]);
     expect(sdkHandedOn({ file: STEP, text: `export { default as Sdk } from "@anthropic-ai/sdk";` })).toEqual(["default"]);
     expect(sdkHandedOn({ file: STEP, text: `import Claude from "@anthropic-ai/sdk";\nexport { Claude as Sdk };` })).toEqual(["Claude"]);
     expect(sdkHandedOn({ file: STEP, text: `export * from "@anthropic-ai/sdk/client";` })).toEqual(["*"]);
