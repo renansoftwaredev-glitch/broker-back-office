@@ -7,7 +7,7 @@ import type { SectionBody } from "../body";
 import type { CriterionAnswer } from "../edits";
 import { editSystem, writeAnswerSchema } from "./write";
 
-export const ALIGN_PROMPT_VERSION = "align-3"; // ruling T11-h: a new number whenever the text changes (final merge: the section writer's rules)
+export const ALIGN_PROMPT_VERSION = "align-4"; // ruling T11-h: a new number whenever the text changes (final merge fix round 1: a hidden sentence is left out)
 export const ALIGN_SYSTEM = editSystem([
   "Revise the current version so each of the section's criteria is answered: group and order its sentences in paragraphs by criterion, and add framing sentences that restate a criterion where that helps.",
   "Change no fact of the current version. Keep each of its fact and plan sentences as one sentence of the same kind, with the same sources and every word as it is except a, an, the, of, that, which, who, whom and whose: you may move it, reorder its words and add, drop or change only those nine words. Keep each gap sentence with its need, numbers, names and time words.",

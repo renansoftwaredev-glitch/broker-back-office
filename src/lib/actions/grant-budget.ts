@@ -11,6 +11,7 @@ import { BUDGET_REFUSALS } from "@/lib/grants/writer/budget/refusals";
 import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requiredText, type Supabase } from "./common";
+import { requireAiOn } from "./grant-ai-on";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 14 (spec §5.3, §12): the budget's writers. Anyone who reaches the workspace may (row-level security here, and
@@ -157,6 +158,7 @@ export async function requestBudgetProposal(clientId: number, budgetId: number):
   return attempt(async () => {
     const { data, supabase } = await begin(budgetIdSchema, { client_id: clientId, budget_id: budgetId });
     const id = await budgetOf(supabase, data.client_id, data.budget_id);
+    await requireAiOn(data.client_id); // ruling M-g: a switch that is off is named, and nothing is queued
     const { error } = await supabase.rpc("grant_budget_proposal_request", { p_budget_id: id });
     if (error?.code === "55000") throw fail(PROPOSING);
     refused(error, "ask for a proposed budget structure");

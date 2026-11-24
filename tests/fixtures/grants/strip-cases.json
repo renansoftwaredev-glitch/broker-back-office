@@ -20,7 +20,9 @@
     "Director appointed 2001-05-01",
     "Owner-operated since June 1, 2004",
     "Applicant Bakery LLC 03/15/2004",
-    "Member of the chamber of commerce, 2004-03-15"
+    "Member of the chamber of commerce, 2004-03-15",
+    "The total request to NSF may not exceed $305,000.",
+    "We request $305,000 from NSF for a 12-month Phase I project."
   ],
   "removed": [
     ["SSN 123-45-6789", "SSN [removed]"],
@@ -51,6 +53,11 @@
     ["Date of Birth .......................................... 07/04/1969", "Date of Birth .......................................... [removed]"],
     ["Owner: Jane Doe, 07/04/1969", "Owner: Jane Doe, [removed]"],
     ["Owner Jane Doe, 1969-07-04", "Owner Jane Doe, [removed]"],
-    ["Jane Doe, President, July 4, 1969", "Jane Doe, President, [removed]"]
+    ["Jane Doe, President, July 4, 1969", "Jane Doe, President, [removed]"],
+    ["NSF fee $35.00", "[removed]"],
+    ["Returned item NSF $35.00", "[removed]"],
+    ["NSF charge 35.00", "[removed]"],
+    ["NSF returned item $35.00", "[removed]"],
+    ["Returned NSF $35.00", "[removed]"]
   ]
 }

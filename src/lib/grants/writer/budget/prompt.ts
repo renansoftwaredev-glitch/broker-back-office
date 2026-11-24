@@ -68,7 +68,8 @@ export function buildBudgetInput(input: WriterInputV1, periods: number, sections
     costSharing: input.opportunity.costSharing,
     periods,
     categories: BUDGET_CATEGORIES,
-    budgetRules: p.requirements.budgetRules.map((r) => ({ ...item(r), value: r.value })),
+    // fix round 1 (review M-1): a rule's amount in dollars too
+    budgetRules: p.requirements.budgetRules.map((r) => ({ ...item(r), value: r.value && { ...r.value, amount_cents: undefined, amount: moneyOf(r.value.amount_cents) } })),
     restrictions: p.funder.restrictions.map(item),
     facts: p.client.facts.map((f) => ({ key: `fact:${f.id}`, kind: "fact", fieldKey: f.fieldKey, text: cut(f.claim) })),
     strategy: [...p.strategy.sections.budget, ...p.strategy.sections.objectives].map((c) => ({ key: `claim:${c.id}`, text: c.text })),

@@ -11,6 +11,7 @@ import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { AI_OFF_WORDS, JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
@@ -41,6 +42,8 @@ export async function generateMetadata({ params }: Props) {
 // Global constraints and spec §13.3, §18: fixed words
 const CHANGED = "The research changed. Take the new research to go on.";
 const NOT_NOW = "A review runs only while the application is at drafting or internal review, on the platform.";
+// final merge fix round 1 (ruling M-g): a round an AI switch stopped, in the words that name the switch and who turns it back on
+const AI_OFF: Readonly<Record<string, string>> = { AI_OFF: AI_OFF_WORDS, ...JOB_OFF_WORDS };
 const RUNNING = "A review is running. Its findings appear here when it is done, and you are told.";
 const LEVEL: Readonly<Record<string, { words: string; tone: ChipTone }>> = {
   meets: { words: "Meets", tone: "success" },
@@ -170,7 +173,7 @@ export default async function ReviewPage({ params }: Props) {
     : latest.error === "cap_reached" ? capWords : latest.error === "stale" ? CHANGED
     : latest.error === "input_too_large" // FW-f-d
       ? `Round ${latest.round_no} was not finished: the research and text for one criterion are too large to send in one piece, so a person should judge that criterion by reading it.`
-    : `Round ${latest.round_no} could not be finished. Ask for a new review.`;
+    : `Round ${latest.round_no} could not be finished. ${AI_OFF[latest.error ?? ""] ?? "Ask for a new review."}`;
 
   const titleOf = (id: number | null) => sections.find((s) => s.id === id)?.title ?? "A section";
   // where a finding points: its section and the sentence it names, numbered and worded as reviewed

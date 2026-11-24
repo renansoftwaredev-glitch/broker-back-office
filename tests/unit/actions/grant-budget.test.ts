@@ -8,6 +8,11 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// final merge fix round 1 (ruling M-g): the AI switches are read with the service role (grant-ai-on.test.ts); here the same fake, both on
+vi.mock("@/lib/supabase/admin", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createAdminSupabase: () => fake.client() };
+});
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { type BudgetLineInput, confirmBudget, newBudget, requestBudgetProposal, saveBudgetLine, setBudgetLinks } from "@/lib/actions/grant-budget";

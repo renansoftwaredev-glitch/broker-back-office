@@ -154,7 +154,7 @@ it("a good strengthen answer saves a version on top of the draft with its new ci
   expect(sent.messages[0]!.content).toContain("draft"); // the current version goes in with the request
   const [draft, edit] = await versions(target.id);
   const run = (await runs(target.id)).at(-1)!;
-  expect(run).toMatchObject({ workflow: "section_edit", prompt_version: "evidence-2", outcome: "ok", error_code: null, dropped: 0 });
+  expect(run).toMatchObject({ workflow: "section_edit", prompt_version: "evidence-3", outcome: "ok", error_code: null, dropped: 0 });
   expect(edit).toMatchObject({ version_no: 2, action: "strengthen_evidence", author_kind: "model", ai_derived: true, run_id: run.id, parent_version_id: draft!.id, dropped: 0 });
   expect(await cites(edit!.id)).toEqual([...await cites(draft!.id), "fact:-1105"].sort());
   expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: edit!.id, write_requested_at: null, write_error: null });
@@ -174,7 +174,7 @@ it("a clarity answer that changes a number saves no version and ends edit_refuse
   expect(await versions(target.id)).toEqual(before);
   // the check dropped the sentence with twelve (claim:-1507 says twenty), so the old plan sentence has nothing left to have become
   // (ruling T11-f: sentence_lost)
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-3", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-4", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
   // ruling T11-c: the run stays bad_output; the section says edit_refused and why, for the editor
   expect(await section(nsf.proposalId, "Project Description"))
     .toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "edit_refused", write_error_reason: "sentence_lost" });
@@ -193,7 +193,7 @@ it("an align answer that maps every criterion to a paragraph, keeping every fact
   expect(await ask(target.id, "align_criteria")).toMatchObject({ ok: true });
   await work();
   expect(sentText().system).toMatch(/In answers, give each paragraph/);
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-3", outcome: "ok", dropped: 0 });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-4", outcome: "ok", dropped: 0 });
   const edit = (await versions(target.id)).at(-1)!;
   expect(edit).toMatchObject({ action: "align_criteria", parent_version_id: target.current_version_id });
   expect((edit.body as { paragraphs: unknown[] }).paragraphs).toHaveLength(2);
@@ -211,6 +211,31 @@ it("an align answer that leaves a criterion unanswered saves nothing and says so
   expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "bad_output", error_code: "criterion_unanswered" });
   expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ write_error: "edit_refused", write_error_reason: "criterion_unanswered" });
   expect(await told(target.id)).toEqual(["Section Project Description: This edit left a criterion unanswered, so it was not saved. Your text is unchanged."]);
+});
+
+// final merge fix round 1 (ruling M-f): the model reads the staff's text through the grant strip, which folds its dashes and hides its phone number
+it("a strengthen answer that copies the text as it was shown, its hidden sentence left out, saves the staff's own text and the new sentence", async () => {
+  const target = await section(nsf.proposalId, "Project Summary");
+  session.client = staff.client;
+  const [lead, phone] = ["This part \u2014 the summary \u2014 describes the work.", "The line 217-555-0199 is open all week."];
+  const sentence = (id: number, text: string) => ({ id, text, kind: "framing" as const, cites: [] });
+  expect(await saveSection(clientId, target.id, { paragraphs: [{ sentences: [sentence(1, lead!), sentence(2, phone!)] }] }, null)).toMatchObject({ ok: true });
+  const staffVersion = (await versions(target.id)).at(-1)!;
+  expect(staffVersion.flags).not.toEqual([]); // a framing sentence with digits is flagged
+
+  const fact = "Quillfeather Robotics LLC designs and builds field sensors for agriculture.";
+  claude.reply = reply({ paragraphs: [{ sentences: [
+    { text: lead!.replaceAll("\u2014", "-"), kind: "framing", cites: [], gap: null }, { text: fact, kind: "fact", cites: ["fact:-1106"], gap: null },
+  ] }] });
+  expect(await ask(target.id, "strengthen_evidence")).toMatchObject({ ok: true });
+  await work();
+  const sent = sentText().messages[0]!.content;
+  expect(sent).toContain("This part - the summary - describes the work.");
+  expect(sent).not.toContain("555-0199");
+  expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "ok", error_code: null, dropped: 0 });
+  const edit = (await versions(target.id)).at(-1)!;
+  expect(edit).toMatchObject({ action: "strengthen_evidence", author_kind: "model", parent_version_id: staffVersion.id, dropped: 0, flags: (staffVersion.flags as { sentenceId: number }[]).map((f) => ({ ...f, sentenceId: expect.any(Number) })) });
+  expect((edit.body as { paragraphs: { sentences: { text: string }[] }[] }).paragraphs.map((p) => p.sentences.map((x) => x.text))).toEqual([[lead, phone, fact]]);
 });
 
 it("every edit under the review-only rule (nih-review-only) is refused GR043 before anything is queued, and no call is made", async () => {

@@ -652,7 +652,7 @@ select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_dr
             e'Say which software helped write the application.\n\nName each software tool in…')), true,
   'two fresh rules: their wordings in id order, the licensed one cut to its five words, joined by a blank line') from ai;
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.')), false,
-  'the gate''s own rule''s wording alone (what 3200 compared) is not current') from ai;
+  'the gate''s own rule''s wording alone (what 20261124100500 compared) is not current') from ai;
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting',
             e'Say which software helped write the application.\n\nName each software tool in the budget justification as well, with its maker.')), false,
   'the licensed rule''s wording whole, past its licence''s words, is not current') from ai;

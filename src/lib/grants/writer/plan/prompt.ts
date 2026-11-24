@@ -5,8 +5,9 @@
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { formatMoney } from "@/lib/money";
 import type { WriterInputV1 } from "../contract/packet-v1";
-import { refsOf } from "../contract/refs";
+import { type Ref, refsOf } from "../contract/refs";
 import type { SkeletonSection } from "./skeleton";
 
 export const PLAN_PROMPT_VERSION = "plan-2"; // final merge: the grant strip's [removed] (ruling T11-h: changed text, new version)
@@ -43,7 +44,15 @@ export const PLAN_SYSTEM = [
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
-export const cut = (text: string) => (text.length > REF_TEXT_MAX ? `${Array.from(text).slice(0, REF_TEXT_MAX).join("")} [cut]` : text);
+// final merge fix round 1 (security M3): the cut comes before the grant strip, so a number it may have split goes whole (the strip would keep
+// up to 7 of its digits)
+export const cut = (text: string) =>
+  (text.length > REF_TEXT_MAX ? `${Array.from(text).slice(0, REF_TEXT_MAX).join("").replace(/\s*\p{Nd}[\p{Nd}\p{Pd}\s.,/]*$/u, "")} [cut]` : text);
+/** A ref's text as the model reads it (final merge fix round 1, review I-2): an award's amount, which refsOf keeps in cents on its own line,
+ *  in dollars after "$", which the grant strip keeps; as cents (8 digits from $100,000) it read as an account number. The stored text, its
+ *  hash and its SQL twin stay as they are. */
+export const refTextOf = (r: Ref) =>
+  cut(r.kind === "award" ? r.text.replace(/(?<=^|\n)-?\d+(?=(?:\n\d{4}-\d{2}-\d{2})?$)/, (cents) => formatMoney(Number(cents))) : r.text);
 
 /** The data the model plans one section from: JSON with every "<" in it escaped. Final merge: JSON alone, so the grant strip reads each of
  *  its strings alone (runAiStructured's safeJson); in <packet> tags the whole input was one line to the strip's line rules. */
@@ -70,7 +79,7 @@ export function buildPlanInput(input: WriterInputV1, section: SkeletonSection): 
     },
     rubricPublished: p.rubric.published,
     // customer documents and examples are read for structure only, never cited (spec §8): they stay out
-    sources: refs.filter((r) => r.usableFor !== "document").map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: cut(r.text) })),
+    sources: refs.filter((r) => r.usableFor !== "document").map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: refTextOf(r) })),
   };
   return JSON.stringify(data).replace(/</g, "\\u003c");
 }

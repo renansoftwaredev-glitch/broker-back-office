@@ -4,6 +4,7 @@
 // gives points (score.ts works them out). Code checks every id and key, drops a finding with a promise, odds, a tool's name or an ID number,
 // and drops replacement text where the funder's AI rule does not allow it. Pure.
 import { z } from "zod";
+import { REMOVED_MARKER } from "@/lib/grants/extract/quote-check";
 import { SENTENCE_MAX_CHARS, type SectionBody } from "../draft/body";
 import { sayable } from "../plan/notes";
 import { FINDING_TEXT_MAX } from "./compliance";
@@ -58,7 +59,8 @@ export const REVIEW_SYSTEM = [
 /**
  * The post-check of an answer. `sections`: the sections the input gave, in its order (the model names section n + 1 for sections[n]);
  * `keys`: the input's ref keys and its current budget's line keys (budget:<id>); `suggestions`: whether replacement text is allowed (the
- * round's scope is full_drafting). A reason with a promise, odds, a tool's name or an ID number, or out of bounds, is no result (null). A
+ * round's scope is full_drafting). A reason with a promise, odds, a tool's name or an ID number, or out of bounds, is no result (null); one
+ * that names the strip's "[removed]" has "(hidden)" in its place (final merge fix round 1, review M-3: the whole round hangs on the reason). A
  * finding on a section, sentence or source the data does not hold, or whose words fail the same rule, is dropped and counted. Replacement
  * text is kept only where allowed, for a finding on exactly one sentence, within a sentence's length and free of those words.
  */
@@ -76,7 +78,7 @@ export function checkReview(answer: ReviewAnswer, ctx: { sections: { id: number;
     const suggestedText = ctx.suggestions && sentenceIds.length === 1 && sayable(suggestion, SENTENCE_MAX_CHARS) ? suggestion : null;
     findings.push({ ...f, sectionId: section.id, sentenceIds, evidenceRefKeys, text: f.text.trim(), advice: f.advice.trim(), suggestedText });
   }
-  const reason = answer.reason.trim();
+  const reason = answer.reason.trim().replace(new RegExp(REMOVED_MARKER, "gi"), "(hidden)");
   return { reason: sayable(reason, FINDING_TEXT_MAX) ? reason : null, findings, dropped: answer.findings.length - findings.length };
 }
 

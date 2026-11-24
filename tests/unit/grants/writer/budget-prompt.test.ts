@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { fundingSafeJson, grantSafe } from "@/lib/ai/funding-input";
 import { BUDGET_CATEGORIES } from "@/lib/grants/writer/budget/lines";
 import {
   type BudgetAnswer, budgetAnswerSchema, BUDGET_PROMPT_VERSION, BUDGET_SYSTEM, buildBudgetInput, checkProposal, LINE_LINKS_MAX, PROPOSAL_LINES_MAX,
@@ -91,6 +92,14 @@ describe("the prompt and its input", () => {
     expect(BUDGET_SYSTEM).toMatch(/never write an amount/i);
     expect(BUDGET_SYSTEM).toMatch(/never promise/i);
     expect(BUDGET_SYSTEM).toMatch(/never name an AI tool/i);
+  });
+
+  // final merge fix round 1 (review M-1): a rule's typed amount in dollars too, never cents
+  it("gives a budget rule's amount in dollars, which the grant strip keeps, or null", () => {
+    const rules = (name: string) => (JSON.parse(buildBudgetInput(load(name), 1, [])) as { budgetRules: { value: unknown }[] }).budgetRules.map((r) => r.value);
+    expect(fundingSafeJson(rules("nsf-rubric-full"), grantSafe)).toEqual([{ kind: "cap", amount: "$305,000.00", pct: null }]);
+    expect(rules("cost-share-indirect")).toEqual([{ kind: "cost_share", amount: null, pct: 25 }, { kind: "indirect_rate", amount: null, pct: 10 }]);
+    expect(buildBudgetInput(load("nsf-rubric-full"), 1, [])).not.toContain("cents");
   });
 
   it("holds this application's research and its sections numbered from 1 with their sentences, escaped, and no record ids", () => {

@@ -34,7 +34,7 @@ import { type InputRow, inputCurrent } from "../writer/contract/currency";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "../writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "../writer/draft/body";
-import { checkAnswer, EDIT_REFUSALS, type EditRefusal, editAllowed } from "../writer/draft/edits";
+import { asStored, checkAnswer, EDIT_REFUSALS, type EditRefusal, editAllowed } from "../writer/draft/edits";
 import { ALIGN_PROMPT_VERSION, ALIGN_SYSTEM, type AlignAnswer, alignAnswerSchema, answersIn } from "../writer/draft/prompts/align";
 import { CLARITY_PROMPT_VERSION, CLARITY_SYSTEM } from "../writer/draft/prompts/clarity";
 import { EVIDENCE_PROMPT_VERSION, EVIDENCE_SYSTEM } from "../writer/draft/prompts/evidence";
@@ -211,7 +211,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   const usage: AiUsage = { model: answered.model, tokens: answered.tokens, costMicrocents: answered.costMicrocents };
   await spend(usage); // the cost first, before the run or the version
 
-  const { body, dropped: unformed, paragraphIds } = bodyOf(answered.output);
+  const { body: written, dropped: unformed, paragraphIds } = bodyOf(answered.output);
+  const body = before === null ? written : asStored(written, before); // ruling M-f: the stored text, where the strip changed or hid it
   const { kept, dropped, trace } = checkAnswer(body, before, refsOf(parsed.input),
     { names: namesOf(parsed.input), ...budget, maxQuoteWords: quoteLimitsOf(parsed.input) });
   const removed = unformed + dropped;

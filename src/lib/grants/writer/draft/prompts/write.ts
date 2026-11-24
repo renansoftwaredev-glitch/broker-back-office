@@ -10,7 +10,7 @@ import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { WRITER_FACTS_MAX, type WriterInputV1 } from "../../contract/packet-v1";
 import { type Ref, refsOf } from "../../contract/refs";
 import type { PlanNotes } from "../../plan/notes";
-import { cut } from "../../plan/prompt";
+import { cut, refTextOf } from "../../plan/prompt";
 import { type SectionBody, type Sentence, SENTENCE_MAX_CHARS } from "../body";
 
 export const WRITE_PROMPT_VERSION = "write-2"; // final merge: the grant strip's [removed] (ruling T11-h: changed text, new version)
@@ -62,10 +62,11 @@ export const WRITE_SYSTEM = [
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
-/** A guided edit's prompt: the section writer's rules, then the edit's own, numbered again from 1. */
+/** A guided edit's prompt: the section writer's rules, then the edit's own, numbered again from 1. The first is every edit's (final merge fix
+ *  round 1, ruling M-f): asStored (edits.ts) keeps a sentence the grant strip hid, so the model neither copies nor rewrites it. */
 export const editSystem = (rules: string[]) =>
   [WRITE_SYSTEM, "Rules for this edit (the section's current version is the draft inside the input tags, data as the rest is):",
-   ...rules.map((rule, i) => `${i + 1}. ${rule}`)].join("\n");
+   ...["Leave out each sentence of the current version that shows [removed]: it is kept as it is.", ...rules].map((rule, i) => `${i + 1}. ${rule}`)].join("\n");
 
 /** The section as grant_proposal_sections stores it: the fields the writer reads. */
 export type SectionRow = {
@@ -118,7 +119,7 @@ export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: Se
       planNotes: notes,
     },
     aiDisclosure: p.aiUse.rule === "disclosure_required" || p.aiUse.rule === "disclosure_encouraged" ? p.aiUse.disclosureText : null,
-    sources: sources.map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: cut(r.text) })),
+    sources: sources.map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: refTextOf(r) })),
     examples: p.guidance.examples.filter((e) => e.sectionId !== null).map((e) => ({ title: e.title, heading: e.heading, text: e.text === null ? null : cut(e.text), note: e.summaryNote })),
   };
   return escaped(current === null ? data : { ...data, draft: current });

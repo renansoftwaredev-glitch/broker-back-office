@@ -33,6 +33,7 @@ import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { practiceScore } from "@/lib/grants/writer/review/score";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
+import { switchesOf, whileOff } from "./ai-switches";
 
 const admin = localAdmin();
 type Answers = { recorded: string; answers: Record<string, unknown> };
@@ -297,6 +298,25 @@ it("with no published rubric: one job per section with text, each judged against
   // the funder's rule is not recorded (not_stated): review runs, replacement text does not
   expect(await review(reviewId)).toMatchObject({ status: "done", scope: "strategy_outline_review_only", points: null, points_possible: null });
   expect((await findings(reviewId)).filter((f) => f.origin === "model").map((f) => f.suggested_text)).toEqual([null, null]);
+});
+
+// final merge fix round 1 (review I-4, M-7; ruling M-g)
+it("AI off or the Grants job off: the request names the switch and starts no round; turned off after it, no call is made, the run and the round name the switch", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const rounds = async () => ok(await admin.from("grant_reviews").select("id").eq("proposal_id", state.proposalId), "read the rounds").length;
+  for (const off of switchesOf(clientId)) {
+    const { code, words } = off;
+    const before = await rounds();
+    expect(await whileOff(off, () => as(staff, () => requestReview(clientId, state.applicationId)))).toEqual({ ok: false, error: words });
+    expect(await rounds()).toBe(before);
+    const reviewId = await ask(state.applicationId);
+    await whileOff(off, work);
+    expect(claude.requests, code).toEqual([]);
+    // the first job's end fails the round, so the other finds it over
+    expect((await runs(reviewId)).map((r) => [r.outcome, r.error_code, r.cost_microcents])).toEqual([["http_error", code, 0]]);
+    expect((await jobs(reviewId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", code], ["done", null]]);
+    expect(await review(reviewId)).toMatchObject({ status: "failed", error: code });
+  }
 });
 
 it("cap reached: no call reaches the model, the round fails and the requester is told", async () => {

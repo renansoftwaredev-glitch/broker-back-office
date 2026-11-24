@@ -10,7 +10,7 @@ import type { Ref } from "../contract/refs";
 import type { BudgetLine } from "../budget/lines";
 import { moneyOf } from "../budget/prompt";
 import type { SectionBody } from "../draft/body";
-import { cut } from "../plan/prompt";
+import { refTextOf } from "../plan/prompt";
 
 export type ReviewInputArgs = {
   criterion: CriterionView | null;
@@ -54,7 +54,7 @@ export function buildReviewInput(args: ReviewInputArgs): string {
       if (r === undefined) return []; // a budget line (below), or a key the input does not hold
       const citable = r.usableFor === "fact" || r.usableFor === "plan";
       // never Ref.label: for a brief claim it is the claim's own text
-      return [{ key: r.key, kind: r.kind, claimType: r.claimType, usableFor: r.usableFor, text: citable ? cut(r.text) : null }];
+      return [{ key: r.key, kind: r.kind, claimType: r.claimType, usableFor: r.usableFor, text: citable ? refTextOf(r) : null }];
     }),
     budgetLines: (args.budgetLines ?? []).filter((l) => cited.includes(`budget:${l.id}`)).map((l) => ({
       // final merge: the amount in dollars after "$", which the grant strip keeps (budget/prompt.ts moneyOf)

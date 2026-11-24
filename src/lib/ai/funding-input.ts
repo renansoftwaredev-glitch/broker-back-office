@@ -12,7 +12,8 @@ import { foldNumbers, mask, maskKeeping } from "@/lib/calls/transcript-text";
 
 const REMOVED = "[removed]";
 // fix round 2 (re-review R2, m1): funding only: so the digit runs below see a number whole however it was spaced
-const fundingFold = (text: string) =>
+// (exported for the grant writer, ruling M-f: an edit's sentence is compared with the stored one through this fold only, never the strip)
+export const fundingFold = (text: string): string =>
   foldNumbers(text)
     .replace(/(\d)[ \t]*-[ \t]*(?=\d)/g, "$1-")
     .replace(/(\d)[ \t]+\.[ \t]+(?=\d)/g, "$1.")
@@ -48,6 +49,13 @@ const SHORT_DATE = new RegExp(`\\b(?:\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|${MON
 const DATED_LINE = new RegExp(`^(?:(?:contact|team):\\s*)?\\W*(?:\\d{1,2}[/-]\\d{1,2}\\b|${MONTH}\\s+\\d{1,2}\\b).*\\d[\\d,]*\\.\\d{2}\\b.*$`, "gim");
 const TRANSACTION_LINE = new RegExp(
   `^(?:.*(?:\\b(?:debit card|total (?:deposits|withdrawals)|ending balance)\\b|\\bcheck ?#)|(?=.*${AMOUNT}).*\\b(?:pos|ach|wires?|nsf|overdrafts?|deposits?|withdrawals?)\\b).*$`,
+  "gim",
+);
+// Grant writer Phase 4 final merge fix round 1 (ruling M-e): grant work only: "NSF" beside an amount is the National Science Foundation, so it
+// counts only as a bank's fee ("NSF fee", "NSF returned item", "Returned item NSF"); every other word of the rule above stays.
+// shortcut: those shapes only; a line "NSF 35.00" with no fee word and no date is kept. Widen it if a statement writes one so.
+const GRANT_TRANSACTION_LINE = new RegExp(
+  TRANSACTION_LINE.source.replace("|nsf|", "|nsf[ \\t]+(?:fees?|charges?|checks?|items?|returned)|returned[ \\t]+(?:(?:items?|checks?)[ \\t]+)?nsf|"),
   "gim",
 );
 
@@ -120,7 +128,7 @@ function strip(text: string, grant: boolean): string {
   return (grant ? personDates(labelled) : labelled.replace(ANY_DATE, (date) => (birthYear(date) ? REMOVED : date)))
     .replace(STATEMENT_LINE, REMOVED)
     .replace(DATED_LINE, REMOVED)
-    .replace(TRANSACTION_LINE, REMOVED);
+    .replace(grant ? GRANT_TRANSACTION_LINE : TRANSACTION_LINE, REMOVED);
 }
 
 export const fundingSafe = (text: string): string => strip(text, false);

@@ -25,6 +25,7 @@ import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { writeOutline } from "@/lib/grants/jobs/write-outline";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
+import { switchesOf, whileOff } from "./ai-switches";
 
 const admin = localAdmin();
 const ANSWER = (JSON.parse(readFileSync("tests/fixtures/grants/writer/model/outline-nsf.json", "utf8")) as { recorded: string; answer: Record<string, unknown> });
@@ -211,6 +212,28 @@ it("cap reached: no call reaches the model, each run is cap_reached and no notes
   expect((await runs()).map((r) => [r.outcome, r.error_code, r.model, r.cost_microcents])).toEqual(Array(3).fill(["cap_reached", "cap_reached", null, 0]));
   for (const s of await sections()) expect(s).toMatchObject({ plan_notes: null, notes_error: "cap_reached" });
   expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual(Array(3).fill(["failed", "cap_reached"]));
+});
+
+// final merge fix round 1 (review I-4, M-7; ruling M-g)
+it("AI off or the Grants job off: the request names the switch and queues nothing; turned off after it, each job makes no call, its run names the switch and it ends http_error", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const before = await used();
+  for (const off of switchesOf(clientId)) {
+    const { code, words } = off;
+    session.client = staff.client;
+    const ids = (await sections()).map((s) => s.id);
+    const queued = (await jobs()).length;
+    expect(await whileOff(off, () => requestPlanNotes(clientId, applicationId, ids))).toEqual({ ok: false, error: words });
+    expect((await jobs()).length).toBe(queued);
+    expect((await sections()).map((s) => s.notes_requested_at)).toEqual([null, null, null]);
+    await askAll();
+    await whileOff(off, work);
+    expect(claude.requests, code).toEqual([]);
+    expect((await runs()).slice(-3).map((r) => [r.outcome, r.error_code, r.cost_microcents])).toEqual(Array(3).fill(["http_error", code, 0]));
+    for (const s of await sections()) expect(s).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "http_error" });
+    expect((await jobs()).slice(-3).map((j) => [j.status, j.last_error_code])).toEqual(Array(3).fill(["failed", code]));
+  }
+  expect(await used()).toBe(before);
 });
 
 // fix round 1 (I1, T7-m): the three ways a job fails before it can end its request, each ended by the job's failure

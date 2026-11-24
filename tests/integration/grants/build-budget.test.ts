@@ -29,6 +29,7 @@ import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
+import { switchesOf, whileOff } from "./ai-switches";
 
 const admin = localAdmin();
 const ANSWER = JSON.parse(readFileSync("tests/fixtures/grants/writer/model/budget-cost-share.json", "utf8")) as { recorded: string; answer: Record<string, unknown> };
@@ -205,6 +206,26 @@ it("cap reached: no call reaches the model, the run is cap_reached, nothing is s
   expect(await lines(budgetId)).toEqual([]);
   expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "cap_reached" });
   expect((await told(budgetId)).map((n) => n.text)).toEqual(["A budget structure could not be proposed: this month's AI allowance is used up. An owner or admin can raise it."]);
+});
+
+// final merge fix round 1 (review I-4, M-7; ruling M-g)
+it("AI off or the Grants job off: the request names the switch and queues nothing; turned off after it, the job makes no call, its run names the switch and it ends http_error", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const before = await used();
+  for (const off of switchesOf(clientId)) {
+    const { code, words } = off;
+    const budgetId = await start();
+    expect(await whileOff(off, () => as(() => requestBudgetProposal(clientId, budgetId)))).toEqual({ ok: false, error: words });
+    expect(await jobs(budgetId)).toEqual([]);
+    expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+    await whileOff(off, work);
+    expect(claude.requests, code).toEqual([]);
+    expect((await runs()).at(-1)).toMatchObject({ outcome: "http_error", error_code: code, cost_microcents: 0 });
+    expect(await lines(budgetId)).toEqual([]);
+    expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "http_error" });
+    expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", code]]);
+  }
+  expect(await used()).toBe(before);
 });
 
 // Task FW-f: the API's own reason is kept on the run, scrubbed; an input over the kind's limit is refused before any call

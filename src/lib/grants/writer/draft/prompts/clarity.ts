@@ -1,9 +1,9 @@
 // Grant writer Phase 4 Task 11 (spec §11): the improve-clarity edit's prompt, the section writer's rules (write.ts) and its own. The
-// current version goes in the input's draft block; editAllowed (edits.ts) refuses, whole, an answer that changes or adds a fact, or that
+// current version is the input's draft key; editAllowed (edits.ts) refuses, whole, an answer that changes or adds a fact, or that
 // changes a content word of a fact or plan sentence (ruling T11-f). Pure.
 import { editSystem } from "./write";
 
-export const CLARITY_PROMPT_VERSION = "clarity-3"; // ruling T11-h: a new number whenever the text changes (final merge: the section writer's rules)
+export const CLARITY_PROMPT_VERSION = "clarity-4"; // ruling T11-h: a new number whenever the text changes (final merge fix round 1: a hidden sentence is left out)
 export const CLARITY_SYSTEM = editSystem([
   "Rewrite the current version for plain, direct reading. Framing sentences you may rewrite freely.",
   "In each fact and plan sentence, keep every word exactly as it is except a, an, the, of, that, which, who, whom and whose. You may only reorder its words and add, drop or change those nine words. Changing any other word of a fact or plan sentence is for a person to do by hand.",

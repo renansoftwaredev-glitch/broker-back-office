@@ -74,6 +74,13 @@ describe("buildWriteInput", () => {
     expect(packetOf(buildWriteInput({ packet: nsf }, { ...description, plan_notes: null }, "draft", null)).sources.map((s) => s.key)).toEqual(facts);
   });
 
+  // final merge fix round 1 (review I-2)
+  it("gives a named award's amount in dollars", () => {
+    const named = { ...description, plan_notes: { ...notes("Show the awards."), evidence: ["award:-1601"] } };
+    expect((packetOf(buildWriteInput({ packet: nsf }, named, "draft", null)).sources as unknown as { key: string; text: string }[]).find((s) => s.key === "award:-1601")!.text)
+      .toBe("Phase I: low-power soil moisture sensor array\nFixture Recipient Alpha LLC\n$275,000.00\n2025-08-14");
+  });
+
   it(`caps the facts at WRITER_FACTS_MAX (${WRITER_FACTS_MAX})`, () => {
     const base = nsf.packet.client.facts[1]!;
     const many = Array.from({ length: WRITER_FACTS_MAX + 50 }, (_, i) => ({ ...base, id: -900_000 - i, fieldKey: null }));

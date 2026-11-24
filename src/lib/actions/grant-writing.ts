@@ -22,6 +22,7 @@ import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
+import { requireAiOn } from "./grant-ai-on";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 4 (spec §16.1; ruling P7): start the writing for an application, or send its text back to drafting. Anyone who
@@ -309,6 +310,7 @@ export async function requestPlanNotes(clientId: number, applicationId: number, 
   return attempt(async () => {
     const { data, supabase } = await begin(notesRequestSchema, { client_id: clientId, application_id: applicationId, section_ids: sectionIds });
     const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    await requireAiOn(data.client_id); // ruling M-g: a switch that is off is named, and nothing is queued
     await requireCurrent(supabase, proposal.input_id);
     const { data: asked, error } = await supabase.rpc("grant_plan_notes_request", { p_proposal_id: proposal.id, p_section_ids: data.section_ids });
     if (error?.code === "42501") throw fail(NOT_FOUND);
@@ -453,6 +455,7 @@ export async function requestSectionWrite(clientId: number, sectionId: number, a
     const { data, supabase } = await begin(writeSchema, { client_id: clientId, section_id: sectionId, action });
     const section = await sectionOf(supabase, data.client_id, data.section_id);
     await proposalOf(supabase, data.client_id, section.application_id); // off drafting or outside the platform, in words
+    await requireAiOn(data.client_id); // ruling M-g
     await requireCurrent(supabase, section.input_id);
     const { error } = await supabase.rpc("grant_section_write_request", { p_section_id: section.id, p_action: data.action });
     if (error?.code === "42501") throw fail(NOT_FOUND);

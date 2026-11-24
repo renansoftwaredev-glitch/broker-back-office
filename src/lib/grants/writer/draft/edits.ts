@@ -1,5 +1,6 @@
-// Grant writer Phase 4 Task 11 (spec §11): what a guided edit may change. The write_section job checks the answer with checkAnswer and
-// then runs editAllowed on what is kept against the version the edit started from; a refusal saves nothing (edit_refused). Pure.
+// Grant writer Phase 4 Task 11 (spec §11): what a guided edit may change. The write_section job puts the stored text back into the answer
+// (asStored: the model read it through the grant strip), checks it with checkAnswer and then runs editAllowed on what is kept against the
+// version the edit started from; a refusal saves nothing (edit_refused). Pure.
 // Rulings T11-e and T11-f: every fact and plan sentence has a key: its kind, its cite set, its negation and relation words, and its
 // content words: every word (case-folded, punctuation and possessive 's stripped, numbers in their typed form from the check's own
 // reader, numbers.ts, with their qualifiers) except FUNCTION_WORDS. A gap sentence's key is its kind, cites, typed numbers, relation
@@ -17,6 +18,7 @@
 // LIMIT: clarity cannot reword a fact or plan sentence beyond its articles, "of" and relativizers (a person edits the rest by hand); word
 // order inside a sentence is free, so a sentence whose words trade places ("dental care instead of eye care" against "eye care instead of
 // dental care") keeps its key. The independent reviewer and staff own that and the numbers.ts LIMITS.
+import { fundingFold, grantSafe } from "@/lib/ai/funding-input";
 import { REMOVED_MARKER } from "@/lib/grants/extract/quote-check";
 import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
@@ -104,6 +106,41 @@ function reasonOf(action: EditAction, before: SectionBody, after: SectionBody): 
   if (citesCmp.lost) return "cite_lost";
   if (action === "improve_clarity" && (numbersCmp.added || namesCmp.added || citesCmp.added || gapsCmp.added)) return "fact_added";
   return "fact_changed";
+}
+
+/**
+ * An edit's answer with the stored text put back (final merge fix round 1, ruling M-f). The model read the stored version through the grant
+ * strip, which folds dashes, ellipses and fractions and hides numbers as "[removed]". A sentence the answer repeats as it was shown (its text
+ * and need through the strip's fold only, its kind and cites) is the stored one. A stored sentence the strip hides is never lost: it takes
+ * the place of an answer's sentence that holds the marker with its kind, cites and need, else it goes back beside the stored sentences of its
+ * paragraph that the answer kept (after the nearest earlier one, else before the first later one), else at its own number in the paragraph
+ * of its number, else as a paragraph of its own there. It is put back whole, so a stored number and "[removed]" are never compared.
+ */
+export function asStored(answer: SectionBody, before: SectionBody): SectionBody {
+  const shape = (s: Sentence) => JSON.stringify([s.kind, [...s.cites].sort(), fundingFold(gapKey(s))]);
+  const seen = (s: Sentence) => spaced(fundingFold(s.text));
+  const stored = before.paragraphs.flatMap((p, para) => p.sentences.map((s, place) => ({
+    s, para, place, shape: shape(s), seen: seen(s), hidden: [s.text, s.gap?.other ?? ""].some((text) => REMOVED_MARKER.test(grantSafe(text))), id: null as number | null,
+  })));
+  const paragraphs = answer.paragraphs.map((p) => ({ sentences: p.sentences.map((s) => {
+    const [form, text] = [shape(s), seen(s)];
+    const free = stored.filter((x) => x.id === null && x.shape === form);
+    const was = free.find((x) => x.seen === text) ?? (REMOVED_MARKER.test(s.text) ? free.find((x) => x.hidden) : undefined);
+    if (was === undefined) return s;
+    was.id = s.id;
+    return { ...was.s, id: s.id };
+  }) }));
+  let last = Math.max(0, ...sentencesOf(answer).map((s) => s.id));
+  for (const x of stored.filter((y) => y.hidden && y.id === null)) {
+    const mates = stored.filter((y) => y.para === x.para && y.id !== null);
+    const near = mates.findLast((y) => y.place < x.place) ?? mates[0];
+    const row = { ...x.s, id: (x.id = ++last) };
+    const beside = paragraphs.find((p) => p.sentences.some((s) => s.id === near?.id))?.sentences;
+    if (near && beside) beside.splice(beside.findIndex((s) => s.id === near.id) + (near.place < x.place ? 1 : 0), 0, row);
+    else if (answer.paragraphs.length === before.paragraphs.length) paragraphs[x.para]!.sentences.splice(x.place, 0, row);
+    else paragraphs.splice(x.para, 0, { sentences: [row] });
+  }
+  return { paragraphs };
 }
 
 /**

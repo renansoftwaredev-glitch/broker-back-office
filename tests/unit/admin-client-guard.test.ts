@@ -191,6 +191,10 @@ const ALLOWED = [
   // (reachable or proposalOf: row-level security, aal2, the grant desk) and Phase 3's packet (phase3Source.take); only then is the client
   // reached through scopedDb, for grant_writer_input_take (service role only), which checks the member's reach again and the packet
   "src/lib/actions/grant-writing.ts",
+  // Phase 4 final merge fix round 1 (ruling M-g): the AI switches before a request for model work. The member's own session reads the record
+  // first (row-level security, aal2, the grant desk); only then is ai_step_facts (service role only) read through scopedDb for that
+  // client; pinned below
+  "src/lib/actions/grant-ai-on.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -929,6 +933,21 @@ test("grant writing (Task 26c): the take runs through scopedDb after the member'
     expect(b.indexOf(first), name).toBeLessThan(b.indexOf("takeResearch("));
   }
 });
+
+// Phase 4 final merge fix round 1 (ruling M-g): the four actions that queue model work ask the AI switches once each, after the member's own
+// session reached the record and before anything is queued
+test("the grant writer's request actions ask the AI switches after the member's own reads and before they queue", () => {
+  expect(readFileSync("src/lib/actions/grant-ai-on.ts", "utf8")).toContain('scopedDb(createAdminSupabase(), clientId).rpc("ai_step_facts", {})');
+  const bodies = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/actions/grant-ai-on.ts")
+    .flatMap((f) => readFileSync(f, "utf8").split(/(?=^export async function )/m).filter((b) => b.includes("requireAiOn(")));
+  expect(bodies.map((b) => /^export async function (\w+)/.exec(b)?.[1]).sort()).toEqual(["requestBudgetProposal", "requestPlanNotes", "requestReview", "requestSectionWrite"]);
+  for (const b of bodies) {
+    const asked = b.indexOf("await requireAiOn(data.client_id)");
+    expect(b.search(/await (?:proposalOf|budgetOf)\(supabase, data\.client_id/)).toBeLessThan(asked);
+    expect(b.search(/await (?:proposalOf|budgetOf)\(supabase, data\.client_id/)).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(b.indexOf("await supabase.rpc("));
+  }
+}, 30_000);
 
 // Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's
 // noteGap, through the scopedDb its caller hands in (Auto-pilot's own client's; a call's session's, RXa-3b's driver); the definer checks the

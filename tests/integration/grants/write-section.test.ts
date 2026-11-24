@@ -28,6 +28,7 @@ import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { writeSection } from "@/lib/grants/jobs/write-section";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
+import { switchesOf, whileOff } from "./ai-switches";
 
 const admin = localAdmin();
 const ANSWER = JSON.parse(readFileSync("tests/fixtures/grants/writer/model/write-nsf-draft.json", "utf8")) as { recorded: string; answer: Record<string, unknown> };
@@ -270,22 +271,20 @@ it("an HTTP 400 keeps the API's error type and message on the run, a key in it t
   expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "AI_HTTP_400" });
 });
 
-// final merge (AIO-1): AI off, or its Grants job off: the door refuses before any call, nothing is spent, and the run keeps the switch's code
-it("AI off or the Grants job off: no call and no cost, the run names the switch and the request ends http_error without a retry", async () => {
+// final merge fix round 1 (review I-4, M-7; ruling M-g)
+it("AI off or the Grants job off: the request names the switch and queues nothing; turned off after it, the job makes no call, its run names the switch and it ends http_error", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const target = await section(nsf.proposalId, "Project Summary");
   const before = await used();
-  for (const [turnOff, turnOn, code] of [
-    [`insert into public.client_ai_off (client_id) values (${clientId})`, `delete from public.client_ai_off where client_id = ${clientId}`, "AI_OFF"],
-    [`insert into public.client_ai_jobs_off (client_id, job) values (${clientId}, 'grants')`, `delete from public.client_ai_jobs_off where client_id = ${clientId}`, "AI_JOB_OFF_GRANTS"],
-  ] as const) {
-    superuserExec(turnOff);
-    try {
-      expect(await ask(target.id, "draft")).toMatchObject({ ok: true });
-      await work();
-    } finally {
-      superuserExec(turnOn);
-    }
+  for (const off of switchesOf(clientId)) {
+    const { code, words } = off;
+    const queued = (await jobs(target.id)).length;
+    expect(await whileOff(off, () => ask(target.id, "draft"))).toEqual({ ok: false, error: words });
+    expect((await jobs(target.id)).length).toBe(queued);
+    expect((await section(nsf.proposalId, "Project Summary")).write_requested_at).toBeNull();
+    // AIO-1: the door asks again, before any call
+    expect(await ask(target.id, "draft")).toMatchObject({ ok: true });
+    await whileOff(off, work);
     expect(claude.requests, code).toEqual([]);
     expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "http_error", error_code: code, cost_microcents: 0 });
     expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "http_error" });

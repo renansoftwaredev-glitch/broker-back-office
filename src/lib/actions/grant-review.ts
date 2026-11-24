@@ -15,6 +15,7 @@ import { compliance } from "@/lib/grants/writer/review/compliance";
 import { REVIEW_NOT_FOUND, REVIEW_RESEARCH_CHANGED, reviewRequestRefusal } from "@/lib/grants/writer/review/refusals";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
+import { requireAiOn } from "./grant-ai-on";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 17 (spec §13): ask for an internal review round, resolve its findings, and "Use this wording". Anyone who reaches
@@ -63,6 +64,7 @@ export async function requestReview(clientId: number, applicationId: number): Pr
   return attempt(async () => {
     const { data, supabase } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
     const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    await requireAiOn(data.client_id); // ruling M-g: a switch that is off is named, and nothing is queued
     const input = await currentInput(supabase, proposal.input_id);
     const { data: client, error: clientError } = await supabase.from("clients").select("timezone").eq("id", data.client_id).single();
     if (clientError) throw dbFailure(clientError, "read the client");

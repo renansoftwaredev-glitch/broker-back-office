@@ -129,6 +129,12 @@ describe("buildReviewInput (W4 seed cases)", () => {
     expect(d.instructions).toEqual([{ key: "item:-3405", text: plan!.text }, { key: "item:-3406", text: benefit!.text }]);
   });
   // Task 17 fix round 1 (M10): the half-points rule is written once in SQL, in the twin
+  // final merge fix round 1 (review I-2): the reviewer reads a cited award's amount in dollars, so rule 4 can check it
+  it("gives a cited award's amount in dollars", () => {
+    const cites = body({ id: 1, text: "Fixture Recipient Alpha LLC received $275,000 on 2025-08-14.", kind: "fact", cites: ["award:-1601"] });
+    const d = JSON.parse(buildReviewInput({ ...args, sections: [{ id: 41, title: "Project Description", body: cites }] })) as { sources: { key: string; text: string }[] };
+    expect(d.sources.map((s) => s.text)).toEqual(["Phase I: low-power soil moisture sensor array\nFixture Recipient Alpha LLC\n$275,000.00\n2025-08-14"]);
+  });
   it("the reviews migration writes the half-points rule once, in private.grant_practice_score", () => {
     const sql = readFileSync("supabase/migrations/20261124100430_grants_writer_reviews.sql", "utf8").replace(/--.*$/gm, "");
     expect(sql.match(/floor\(/g)).toHaveLength(1);

@@ -6,10 +6,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { grantSafe } from "@/lib/ai/funding-input";
 import { parseWriterInput } from "@/lib/grants/writer/contract/packet-v1";
 import type { Ref } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody, Sentence } from "@/lib/grants/writer/draft/body";
-import { checkAnswer, editAllowed } from "@/lib/grants/writer/draft/edits";
+import { asStored, checkAnswer, editAllowed } from "@/lib/grants/writer/draft/edits";
 import { ALIGN_PROMPT_VERSION, ALIGN_SYSTEM, alignAnswerSchema, answersIn } from "@/lib/grants/writer/draft/prompts/align";
 import { CLARITY_PROMPT_VERSION, CLARITY_SYSTEM } from "@/lib/grants/writer/draft/prompts/clarity";
 import { EVIDENCE_PROMPT_VERSION, EVIDENCE_SYSTEM } from "@/lib/grants/writer/draft/prompts/evidence";
@@ -186,6 +187,84 @@ describe("checkAnswer (ruling T11-d)", () => {
     expect(editAllowed("improve_clarity", was, checked.kept)).toEqual({ ok: true });
     // without the budget the line is an unknown cite: the reworded sentence is dropped and the edit refused
     expect(editAllowed("improve_clarity", was, checkAnswer(answer, was, refs, ctx).kept)).toEqual({ ok: false, reason: "sentence_lost" });
+  });
+});
+
+// Final merge fix round 1 (ruling M-f): the model reads the stored text through the grant strip, which folds dashes, ellipses and fractions and
+// hides numbers. asStored puts the stored text back for a sentence the answer repeats as it was shown, and keeps each sentence the strip hid.
+describe("asStored (ruling M-f)", () => {
+  const ctx = { names: [], budgetLines: [], budgetTotals: [], maxQuoteWords: {} };
+  const ref = (key: string, text: string) => ({ key, kind: "fact", claimType: "verified_fact", label: key, text, textHash: "h", usableFor: "fact" }) as Ref;
+  const refs = [ref("fact:-1", "It runs 3 pantries."), ref("fact:-4", "The food bank opened in 2015.")];
+  const open = s("It runs 3 pantries.", ["fact:-1"]);
+  const close = s("This part ends here.", [], "framing");
+  const added = s("The food bank opened in 2015.", ["fact:-4"]);
+  // what the model is shown of a sentence, with an id of its own
+  const shown = (x: Sentence): Sentence => ({ ...x, id: ++next, text: grantSafe(x.text) });
+  const texts = (b: SectionBody) => b.paragraphs.map((p) => p.sentences.map((x) => x.text));
+  const job = (action: "improve_clarity" | "strengthen_evidence" | "align_criteria", stored: SectionBody, answer: SectionBody) => {
+    const checked = checkAnswer(asStored(answer, stored), stored, refs, ctx);
+    return { texts: texts(checked.kept), dropped: checked.dropped, trace: checked.trace, allowed: editAllowed(action, stored, checked.kept, { criterionRefKeys: [], answers: [] }) };
+  };
+
+  it.each([
+    ["an em dash", "The shop — open all week — serves families."], ["an en dash", "Families come Monday–Friday."], ["an ellipsis", "Costs rose… and rose again."],
+    ["a fraction", "It sits on 1½ acres."], ["a power", "It covers 10² plots."],
+  ])("every edit keeps a sentence with %s as it is stored", (_what, text) => {
+    const staff = s(text, ["fact:-1"]);
+    const stored = body([open, staff], [close]);
+    expect(shown(staff).text).not.toBe(text); // the strip changes it
+    for (const action of ["improve_clarity", "align_criteria"] as const)
+      expect(job(action, stored, body([shown(open), shown(staff)], [shown(close)])), action).toMatchObject({ texts: [[open.text, text], [close.text]], dropped: 0, allowed: { ok: true } });
+    expect(job("strengthen_evidence", stored, body([shown(open), added, shown(staff)], [shown(close)])))
+      .toMatchObject({ texts: [[open.text, added.text, text], [close.text]], dropped: 0, allowed: { ok: true } });
+  });
+
+  const hidden = [["a ZIP+4", "Write to the office in Springfield 62701-1234."], ["a hidden number", "The line 217-555-0199 is open all week."], ["a hidden line", "The ACH deposit was $3,200."]] as const;
+  it.each(hidden)("a sentence with %s stays in its place when the answer leaves it out, or writes the marker there", (_what, text) => {
+    const staff = s(text, ["fact:-1"]);
+    expect(grantSafe(text)).toContain("[removed]");
+    const stored = body([open, staff], [close]);
+    for (const answer of [body([shown(open), added], [shown(close)]), body([shown(open), shown(staff), added], [shown(close)])])
+      expect(job("strengthen_evidence", stored, answer)).toMatchObject({ texts: [[open.text, text, added.text], [close.text]], dropped: 0, allowed: { ok: true } });
+    for (const action of ["improve_clarity", "align_criteria"] as const)
+      expect(job(action, stored, body([shown(open)], [shown(close)])), action).toMatchObject({ texts: [[open.text, text], [close.text]], dropped: 0, allowed: { ok: true } });
+  });
+
+  it("keeps a hidden sentence's place: first of its paragraph, a paragraph of its own, two in a row, and beside reworded sentences", () => {
+    const [a, b] = [s("Call 217-555-0199 first.", ["fact:-1"]), s("Then write to 62701-1234.", ["fact:-1"])];
+    const edit = (stored: SectionBody, answer: SectionBody) => texts(asStored(answer, stored));
+    expect(edit(body([a, open], [close]), body([shown(open)], [shown(close)]))).toEqual([[a.text, open.text], [close.text]]);
+    expect(edit(body([open], [a, b], [close]), body([shown(open)], [shown(close)]))).toEqual([[open.text], [a.text, b.text], [close.text]]);
+    expect(edit(body([open, a, b]), body([shown(open)]))).toEqual([[open.text, a.text, b.text]]);
+    const reworded = { ...open, text: "The 3 pantries it runs." };
+    expect(edit(body([close], [open, a]), body([shown(close)], [reworded]))).toEqual([[close.text], [reworded.text, a.text]]); // the same paragraph and place
+    expect(edit(body([a]), body())).toEqual([[a.text]]); // everything was hidden, and the answer held nothing
+  });
+
+  it("a stored number and the marker are never the same sentence: another number, and a marker with other cites, are the model's own", () => {
+    const staff = s("The line 217-555-0199 is open all week.", ["fact:-1"]);
+    const stored = body([open, staff]);
+    const other = { ...staff, id: ++next, text: "The line 217-555-0100 is open all week." };
+    expect(job("strengthen_evidence", stored, body([shown(open), other]))).toMatchObject({ texts: [[open.text, staff.text]], dropped: 1, allowed: { ok: true } });
+    const marked = { ...shown(staff), cites: ["fact:-4"] };
+    expect(job("strengthen_evidence", stored, body([shown(open), marked]))).toMatchObject({ texts: [[open.text, staff.text]], dropped: 1, allowed: { ok: true } });
+  });
+
+  it("a hidden gap, and a hidden sentence's flag, come back too; a sentence the strip leaves alone is still lost when the answer drops it", () => {
+    const gap = s("Information needed: who answers 217-555-0199.", [], "gap", { other: "who answers the line" });
+    expect(job("strengthen_evidence", body([open, gap]), body([shown(open)]))).toMatchObject({ texts: [[open.text, gap.text]], allowed: { ok: true } });
+    const dashGap = s("Information needed: who answers.", [], "gap", { other: "who answers — by name" });
+    expect(job("improve_clarity", body([open, dashGap]), body([shown(open), { ...dashGap, id: ++next, gap: { other: "who answers - by name" } }]))).toMatchObject({ dropped: 0, allowed: { ok: true } });
+    const flagged = s("The line 217-555-0199 serves 2,000 clients.", ["fact:-1"]);
+    const out = job("improve_clarity", body([open, flagged]), body([shown(open)]));
+    expect(out.trace.map((f) => f.rule)).toContain("number_untraced"); // still blocks approval
+    expect(job("strengthen_evidence", body([open, close]), body([shown(open)])).allowed).toEqual({ ok: false, reason: "sentence_lost" });
+  });
+
+  it("checkAnswer itself compares word for word: a suggestion the fold reads as the stored sentence goes through the model check", () => {
+    const stored = body([s("It covers 102 plots.", ["fact:-1"])]);
+    expect(checkAnswer(body([{ ...stored.paragraphs[0]!.sentences[0]!, text: "It covers 10² plots." }]), stored, refs, ctx).dropped).toBe(1);
   });
 });
 
@@ -415,8 +494,9 @@ describe("the review probes (rulings T11-e, T11-f)", () => {
 
 describe("the edit prompts", () => {
   it("each holds the section writer's rules and its own, under a version, naming no vendor; align's answers are bounded", () => {
-    expect([CLARITY_PROMPT_VERSION, EVIDENCE_PROMPT_VERSION, ALIGN_PROMPT_VERSION]).toEqual(["clarity-3", "evidence-2", "align-3"]); // final merge: the section writer's rules changed
+    expect([CLARITY_PROMPT_VERSION, EVIDENCE_PROMPT_VERSION, ALIGN_PROMPT_VERSION]).toEqual(["clarity-4", "evidence-3", "align-4"]); // fix round 1: a hidden sentence is left out
     for (const system of [CLARITY_SYSTEM, EVIDENCE_SYSTEM, ALIGN_SYSTEM]) {
+      expect(system).toContain("Leave out each sentence of the current version that shows [removed]: it is kept as it is."); // asStored puts it back (ruling M-f)
       expect(system.startsWith(WRITE_SYSTEM)).toBe(true);
       expect(system).toMatch(/draft/);
       expect(system).not.toMatch(/claude|anthropic|openai|\bgpt/i);

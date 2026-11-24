@@ -25,7 +25,7 @@ vi.mock("@/lib/data/load", async (actual) => ({
 vi.mock("@/lib/actions/grant-writing", () => ({}));
 vi.mock("@/lib/actions/grant-budget", () => ({}));
 vi.mock("@/lib/actions/grant-review", () => ({}));
-const data = vi.hoisted(() => ({ found: null as unknown, packet: null as unknown }));
+const data = vi.hoisted(() => ({ found: null as unknown, packet: null as unknown, rounds: [] as unknown[] }));
 vi.mock("@/lib/grants/writer/data", async (actual) => ({
   ...(await actual<typeof import("@/lib/grants/writer/data")>()),
   getWriting: async () => data.found,
@@ -34,7 +34,7 @@ vi.mock("@/lib/grants/writer/data", async (actual) => ({
   loadBudget: async () => null,
   loadVersionsOf: async () => [],
   loadVersionTexts: async () => new Map(),
-  loadReviews: async () => ({ rounds: [], shown: null, results: [], findings: [] }),
+  loadReviews: async () => ({ rounds: data.rounds, shown: null, results: [], findings: [] }),
 }));
 
 import BudgetPage from "@/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/budget/page";
@@ -53,6 +53,7 @@ const VERSION = {
   body: { paragraphs: [{ sentences: [{ id: 1, text: "This section sets out the work.", kind: "framing", cites: [] }] }] },
 };
 beforeEach(() => {
+  data.rounds = [];
   data.packet = parsed.input;
   data.found = {
     app: { id: 5, client_id: 7, workspace_id: 9, stage: "drafting" },
@@ -95,6 +96,21 @@ describe.each([
     expect(textOf(html)).not.toContain(CHANGED);
     expect(buttons(html).map(([n]) => n)).not.toContain("Take the new research");
   });
+});
+
+// Final merge fix round 1 (review I-4, ruling M-g): a round stopped by an AI switch names the switch and who turns it back on
+it.each([
+  ["AI_OFF", "AI is off for this client. An owner or admin can turn it back on in Settings, AI."],
+  ["AI_JOB_OFF_GRANTS", 'The AI job "Grants" is off for this client. An owner or admin can turn it back on in Settings, AI.'],
+])("the review page words a round that ended %s, and any other failure as before", async (error, words) => {
+  currency.current = true;
+  const round = { id: 4, round_no: 2, status: "failed", error, created_at: "2026-11-20T10:00:00Z", done_at: null, scope: "full_drafting", version_ids: [31], input_id: 21, plan_hash: null, points: null, points_possible: null, not_judged_points: null, open_critical_major: null };
+  data.rounds = [round];
+  const html = textOf(await render(ReviewPage as never));
+  expect(html).toContain(`Round 2 could not be finished. ${words}`);
+  expect(html).not.toContain("Ask for a new review.");
+  data.rounds = [{ ...round, error: "AI_HTTP_500" }];
+  expect(textOf(await render(ReviewPage as never))).toContain("Round 2 could not be finished. Ask for a new review.");
 });
 
 it("the plan page draws Confirm plan and Write plan notes as unusable on stale research, the reason in words", async () => {

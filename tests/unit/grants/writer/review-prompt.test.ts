@@ -72,11 +72,18 @@ describe("checkReview", () => {
     expect(out).toMatchObject({ dropped: 6, findings: [] });
   });
   // final merge (FR-5, as Phase 3's checks): the grant strip's "[removed]" written back is never saved in a finding, a reason or a suggestion
-  it("drops a finding, a reason and a suggestion that write the strip's [removed]", () => {
+  it("drops a finding and a suggestion that write the strip's [removed]", () => {
     const out = checkReview(answer([
       finding({ text: "Sentence 1 names [removed] as the owner." }), finding({ advice: "Replace [ Removed ] with the account." }), finding({ suggestedText: "The [removed] owner leads it." }),
-    ], { reason: "The owner [REMOVED] is not named." }), ctx);
-    expect(out).toMatchObject({ reason: null, dropped: 2, findings: [{ suggestedText: null }] });
+    ]), ctx);
+    expect(out).toMatchObject({ dropped: 2, findings: [{ suggestedText: null }] });
+  });
+  // final merge fix round 1 (review M-3): a reason has no round without it, so a reason that names the marker keeps its other words
+  it("a reason that writes the strip's [removed] is kept with (hidden) in its place, never the marker, and fails no round", () => {
+    const out = checkReview(answer([finding()], { reason: "The cited source shows [removed], and [ REMOVED ] again, so the amount cannot be checked." }), ctx);
+    expect(out).toMatchObject({ reason: "The cited source shows (hidden), and (hidden) again, so the amount cannot be checked.", dropped: 0 });
+    expect(checkReview(answer([], { reason: `${"x".repeat(591)}[removed]` }), ctx).reason).toHaveLength(599); // never longer than it was
+    expect(checkReview(answer([], { reason: "The [removed] owner is guaranteed the award." }), ctx).reason).toBeNull(); // the other rules still hold
   });
   it("gives no result for a reason with a promise or out of bounds", () => {
     expect(checkReview(answer([], { reason: "It is likely to win." }), ctx).reason).toBeNull();
