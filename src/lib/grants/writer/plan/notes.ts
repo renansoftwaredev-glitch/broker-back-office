@@ -4,6 +4,7 @@
 // counted. private.grant_plan_notes_check (migration grants_writer_plan) checks the same form and keys again. Pure.
 import { findSensitive } from "@/lib/funding/sensitive";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { REMOVED_MARKER } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import type { Ref } from "../contract/refs";
 import { bannedIn } from "../draft/words";
@@ -17,7 +18,9 @@ export const NOTES_LIST_MAX = 50;
 
 // what private.grant_reject_sensitive refuses: an SSN or card number (findSensitive, the twin of private.sensitive_kind) or an EIN
 const holdsId = (text: string) => findSensitive(text) !== null || /\b\d{2}[- ]\d{7}\b/.test(text);
-export const sayable = (text: string, max: number) => text.trim() !== "" && text.length <= max && bannedIn(text) === null && !holdsId(text);
+// final merge (FR-5, as Phase 3's checks): a model's text that writes back the grant strip's "[removed]" is dropped, never saved
+export const sayable = (text: string, max: number) =>
+  text.trim() !== "" && text.length <= max && bannedIn(text) === null && !holdsId(text) && !REMOVED_MARKER.test(text);
 const DOC_KINDS: readonly string[] = GRANT_DOC_KINDS;
 
 // one need, of a known kind; a gap sentence of a section body (draft/check.ts rule 7) names its need the same way

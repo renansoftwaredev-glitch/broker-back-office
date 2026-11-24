@@ -39,9 +39,9 @@ test("an emoji-only note is counted in characters, as SQL counts it, before anyt
 // fix round 1 (M4): a failed read of the account is never taken as "no name": the release stops in the not-signed-in words
 test("a failed read of the signed-in account refuses the release before anything is built", async () => {
   const real = FakeSupabase.prototype.client.call(fake);
-  const getUser = vi.fn().mockResolvedValueOnce({ data: { user: { id: "user-1" } }, error: null }) // begin's read
-    .mockResolvedValueOnce({ data: { user: null }, error: { message: "Auth session missing!", status: 400 } });
-  vi.spyOn(fake, "client").mockImplementationOnce(() => ({ ...real, auth: { getUser } }));
+  // final merge: begin reads the session with getClaims now (origin/main), so the release's own getUser is the first, and it fails
+  const getUser = vi.fn().mockResolvedValueOnce({ data: { user: null }, error: { message: "Auth session missing!", status: 400 } });
+  vi.spyOn(fake, "client").mockImplementationOnce(() => ({ ...real, auth: { ...real.auth, getUser } }));
   expect(await releaseToClient(7, 5, "Released after the internal review.")).toEqual({ ok: false, error: "Sign in to continue." });
   expect(built()).toEqual([]);
 });

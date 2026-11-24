@@ -31,6 +31,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { z } from "zod";
+import { scriptRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import { formatMoney } from "@/lib/money";
 import { sectionsToJudge } from "@/lib/grants/writer/review/sections";
@@ -262,7 +263,9 @@ const MAX_BUDGET_CENTS = 5_000;
 
 /** Plans the run, then with --plan stops; else runs WL1 only past the guard. 0 done, 1 refused or stopped, 2 bad arguments. */
 export async function main(argv: string[], deps: Partial<Deps> = {}): Promise<number> {
-  const d: Deps = { env: { GRANT_EVAL_LIVE: process.env.GRANT_EVAL_LIVE }, call: runAiStructured, out: RECORDED, now: () => new Date(), log: (line) => console.log(line), ...deps };
+  // the eval's fixture packets, no client: scriptRun (no ledger row); the grant strip as the writer's jobs pass it (funding)
+  const call: Call = (step) => runAiStructured({ ...step, funding: true, run: scriptRun() });
+  const d: Deps = { env: { GRANT_EVAL_LIVE: process.env.GRANT_EVAL_LIVE }, call, out: RECORDED, now: () => new Date(), log: (line) => console.log(line), ...deps };
   let values: { run?: string; budget?: string; plan?: boolean };
   try {
     ({ values } = parseArgs({ args: argv, options: { run: { type: "string" }, budget: { type: "string" }, plan: { type: "boolean" } }, strict: true }));

@@ -10,7 +10,7 @@ import { FINDING_TEXT_MAX } from "./compliance";
 import type { ReviewLevel } from "./score";
 
 // fix round 1 (ruling T11-h): rule 3 names sentences by id, never quotes them (M9: and every instruction of a section is judged)
-export const REVIEW_PROMPT_VERSION = "review-2";
+export const REVIEW_PROMPT_VERSION = "review-3"; // final merge: the grant strip's [removed]
 export const REVIEW_FINDINGS_MAX = 20; // [A] findings one answer holds; a 6,000-token answer holds about this many
 const LIST_MAX = 20;
 export const REVIEW_LEVELS = ["meets", "partly", "does_not_meet", "cannot_judge"] as const satisfies readonly ReviewLevel[];
@@ -50,6 +50,8 @@ export const REVIEW_SYSTEM = [
     "Never promise an award or any result, and never write a chance, odds, a probability or a share of success or approval.",
     "Never write an ID number (Social Security, EIN, UEI, account or card number).",
     "Never name an AI tool, a vendor or a model.",
+    // final merge (FR-5, as Phase 3's prompts): the grant strip's marker
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 

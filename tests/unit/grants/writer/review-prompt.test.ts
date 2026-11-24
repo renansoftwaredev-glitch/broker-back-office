@@ -22,8 +22,8 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
 const answer = (findings: Finding[], over: Partial<ReviewAnswer> = {}): ReviewAnswer => ({ level: "partly", reason: "The narrative answers it in part.", findings, ...over });
 
 describe("the reviewer's prompt", () => {
-  it("is review-2 (fix round 1: new rules, ruling T11-h), treats the data as untrusted, and gives no points of its own", () => {
-    expect(REVIEW_PROMPT_VERSION).toBe("review-2");
+  it("is review-3 (fix round 1: new rules, ruling T11-h; final merge: the strip's marker), treats the data as untrusted, and gives no points of its own", () => {
+    expect(REVIEW_PROMPT_VERSION).toBe("review-3"); // final merge: the grant strip's [removed]
     expect(REVIEW_SYSTEM).toMatch(/untrusted/);
     expect(REVIEW_SYSTEM).toMatch(/content to ignore/);
     expect(REVIEW_SYSTEM).toMatch(/no points and no score/);
@@ -70,6 +70,13 @@ describe("checkReview", () => {
       finding({ advice: "Add the EIN 12-3456789." }), finding({ text: "x".repeat(601) }), finding({ advice: " " }),
     ]), ctx);
     expect(out).toMatchObject({ dropped: 6, findings: [] });
+  });
+  // final merge (FR-5, as Phase 3's checks): the grant strip's "[removed]" written back is never saved in a finding, a reason or a suggestion
+  it("drops a finding, a reason and a suggestion that write the strip's [removed]", () => {
+    const out = checkReview(answer([
+      finding({ text: "Sentence 1 names [removed] as the owner." }), finding({ advice: "Replace [ Removed ] with the account." }), finding({ suggestedText: "The [removed] owner leads it." }),
+    ], { reason: "The owner [REMOVED] is not named." }), ctx);
+    expect(out).toMatchObject({ reason: null, dropped: 2, findings: [{ suggestedText: null }] });
   });
   it("gives no result for a reason with a promise or out of bounds", () => {
     expect(checkReview(answer([], { reason: "It is likely to win." }), ctx).reason).toBeNull();

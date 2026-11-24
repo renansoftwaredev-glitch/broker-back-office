@@ -5,6 +5,7 @@
 // the client to provide. The research is untrusted data: it goes in as the input (runAiStructured's input tags), never as instructions,
 // with every "<" escaped. The input holds one application's own research and sections, numbered from 1 (no record id), nothing else. Pure.
 import { z } from "zod";
+import { formatMoney } from "@/lib/money";
 import type { WriterInputV1 } from "../contract/packet-v1";
 import type { Ref } from "../contract/refs";
 import type { SectionBody } from "../draft/body";
@@ -13,7 +14,7 @@ import { cut } from "../plan/prompt";
 import { sayable } from "../plan/notes";
 import { BUDGET_CATEGORIES, BUDGET_PERIODS_MAX, LINE_DESCRIPTION_MAX, LINE_JUSTIFICATION_MAX } from "./lines";
 
-export const BUDGET_PROMPT_VERSION = "budget-2"; // fix round 1 (T15-a): the prompt asks for no quantity (T11-h: changed text, new version)
+export const BUDGET_PROMPT_VERSION = "budget-3"; // fix round 1 (T15-a): the prompt asks for no quantity; final merge: the grant strip's [removed] (T11-h: changed text, new version)
 export const PROPOSAL_LINES_MAX = 60; // [A] lines a proposal holds; an 8,000-token answer holds about this many
 export const LINE_LINKS_MAX = 10; // [A] narrative sentences a proposed line names
 const QUANTITY_UNIT_MAX = 100;
@@ -46,18 +47,24 @@ export const BUDGET_SYSTEM = [
     "Never promise an award or any result, and never write a chance, odds, a probability or a share of success or approval.",
     "Never write an ID number (Social Security, EIN, UEI, account or card number).",
     "Never name an AI tool, a vendor or a model.",
+    // final merge (FR-5, as Phase 3's prompts): the grant strip's marker
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
 type SectionText = { id: number; title: string; body: SectionBody };
+/** An amount in the model's input: "$250,000.00", or null for none. */
+export const moneyOf = (cents: number | null): string | null => (cents === null ? null : formatMoney(cents));
 
-/** The data the model proposes a budget from, inside <packet> delimiters, with every "<" in it escaped. Sections are numbered from 1. */
+/** The data the model proposes a budget from: JSON with every "<" in it escaped (final merge: JSON alone, as plan/prompt.ts says).
+ *  Sections are numbered from 1. */
 export function buildBudgetInput(input: WriterInputV1, periods: number, sections: SectionText[]): string {
   const p = input.packet;
   const item = (i: { id: number; text: string }) => ({ key: `item:${i.id}`, text: cut(i.text) });
   const data = {
     grant: { title: input.opportunity.title, funder: input.opportunity.funderName },
-    awardRange: { floorCents: input.opportunity.awardFloorCents, ceilingCents: input.opportunity.awardCeilingCents },
+    // final merge: in dollars after "$", which the grant strip keeps; as cents (8 digits from $100,000) it read as an account number
+    awardRange: { floor: moneyOf(input.opportunity.awardFloorCents), ceiling: moneyOf(input.opportunity.awardCeilingCents) },
     costSharing: input.opportunity.costSharing,
     periods,
     categories: BUDGET_CATEGORIES,
@@ -69,7 +76,7 @@ export function buildBudgetInput(input: WriterInputV1, periods: number, sections
       id: i + 1, title: s.title, sentences: s.body.paragraphs.flatMap((para) => para.sentences.map((x) => ({ id: x.id, text: x.text }))),
     })),
   };
-  return `<packet>\n${JSON.stringify(data).replace(/</g, "\\u003c")}\n</packet>`;
+  return JSON.stringify(data).replace(/</g, "\\u003c");
 }
 
 // fix round 1 (M2): the money pattern grant_budget_proposal_save refuses (its SQL ~* twin), so no answer this check passes is refused there

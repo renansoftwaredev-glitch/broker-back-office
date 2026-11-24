@@ -9,12 +9,13 @@
 // words the system prompt or the data holds (8 characters or more: two words or more, or one with a capital letter or a digit, so the
 // API's own lowercase words stay), each compared with its whitespace made single and JSON's escapes undone; then anything that looks like
 // a credential, a header's or cookie's value, an email address, a phone number or an ID number (EIN, SSN, card) goes. Cut to 500. Pure.
+import { stripSensitive } from "@/lib/funding/sensitive";
+import { EMAIL, PHONE } from "./link-like";
+// final merge (AIO-1): the SDK's error classes come from step.ts, the one file that loads the SDK
 import {
   APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError, AuthenticationError, BadRequestError, ConflictError,
   InternalServerError, NotFoundError, PermissionDeniedError, RateLimitError, UnprocessableEntityError,
-} from "@anthropic-ai/sdk";
-import { stripSensitive } from "@/lib/funding/sensitive";
-import { EMAIL, PHONE } from "./link-like";
+} from "./step";
 
 export type RunErrorDetail = { type: string; message: string | null };
 export const ERROR_TYPE_MAX = 100; // the run's column checks, counted in code points as SQL's char_length counts

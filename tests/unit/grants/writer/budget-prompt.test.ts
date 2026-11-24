@@ -86,7 +86,7 @@ describe("the answer schema", () => {
 
 describe("the prompt and its input", () => {
   it("has a version, says the data is untrusted, forbids amounts, promises, odds and tool names", () => {
-    expect(BUDGET_PROMPT_VERSION).toBe("budget-2");
+    expect(BUDGET_PROMPT_VERSION).toBe("budget-3"); // final merge: the grant strip's [removed]
     expect(BUDGET_SYSTEM).toMatch(/untrusted/i);
     expect(BUDGET_SYSTEM).toMatch(/never write an amount/i);
     expect(BUDGET_SYSTEM).toMatch(/never promise/i);
@@ -95,16 +95,15 @@ describe("the prompt and its input", () => {
 
   it("holds this application's research and its sections numbered from 1 with their sentences, escaped, and no record ids", () => {
     const text = buildBudgetInput(input, 2, [...sections, { id: 503, title: "Budget <Justification>", body: body("A <b> sentence.") }]);
-    expect(text.startsWith("<packet>\n") && text.endsWith("\n</packet>")).toBe(true);
-    const inner = text.slice("<packet>\n".length, -"\n</packet>".length);
+    const inner = text; // final merge: JSON alone, no packet tags
     expect(inner).not.toContain("<");
     const data = JSON.parse(inner) as {
-      periods: number; categories: string[]; awardRange: { floorCents: number | null; ceilingCents: number | null }; costSharing: boolean | null;
+      periods: number; categories: string[]; awardRange: { floor: string | null; ceiling: string | null }; costSharing: boolean | null;
       facts: { key: string }[]; budgetRules: { key: string }[]; sections: { id: number; title: string; sentences: { id: number; text: string }[] }[];
     };
     expect(data.periods).toBe(2);
     expect(data.categories).toEqual([...BUDGET_CATEGORIES]);
-    expect(data.awardRange).toEqual({ floorCents: 10_000_000, ceilingCents: 50_000_000 });
+    expect(data.awardRange).toEqual({ floor: "$100,000.00", ceiling: "$500,000.00" }); // final merge: dollars after "$", which the grant strip keeps
     expect(data.costSharing).toBe(true);
     expect(data.facts.map((f) => f.key)).toContain("fact:-4108");
     expect(data.budgetRules.map((r) => r.key)).toEqual(["item:-4407", "item:-4420"]);
@@ -127,6 +126,14 @@ describe("checkProposal", () => {
       line({ amountFrom: { factKey: "item:-4407" } }), // a rule, not a client fact
     ]);
     expect(lines.map((l) => l.amountFrom)).toEqual([{ factKey: "fact:-4108" }, "client_to_provide", "client_to_provide"]);
+  });
+
+  // final merge (FR-5, as Phase 3's checks): the grant strip's "[removed]" written back is never saved in a budget line
+  it("drops and counts a line whose description, unit or justification writes the strip's [removed]", () => {
+    const { lines, dropped } = check([
+      line(), line({ description: "Engineer [removed]" }), line({ quantityUnit: "[ Removed ] months" }), line({ justification: "The [REMOVED] account pays it." }),
+    ]);
+    expect({ lines, dropped }).toEqual({ lines: [line()], dropped: 3 });
   });
 
   it("drops and counts a line whose words hold a money amount, a promise or odds, an ID number, or that is out of bounds", () => {

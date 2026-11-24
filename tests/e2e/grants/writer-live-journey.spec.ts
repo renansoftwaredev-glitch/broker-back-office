@@ -102,8 +102,9 @@ async function work() {
   }, { timeout: 150_000, intervals: [500, 1_000, 2_000] }).toBe(0);
 }
 
-// The Claude stand-in. The write call gets the draft from the sources it sends: the data is inside the input's packet tags, its "<" escaped.
-const dataOf = (content: string) => JSON.parse(/\\u003cpacket>\n([\s\S]*)\n\\u003c\/packet>/.exec(content)?.[1] ?? "{}") as {
+// The Claude stand-in. The write call gets the draft from the sources it sends: the data is the input's JSON (final merge: no packet tags),
+// its "<" escaped.
+const dataOf = (content: string) => JSON.parse(/^<input>\n([\s\S]*)\n<\/input>$/.exec(content)?.[1] ?? "{}") as {
   section?: { criteria?: { key: string; text: string }[] }; sources?: { key: string; text: string }[];
 };
 function answer(body: Record<string, unknown>) {

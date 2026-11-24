@@ -38,7 +38,7 @@ test("a platform_export row reads \"Package made here\" and offers neither Try a
     for (const policy of ["ask", "block", "allow"] as const) {
       const view = documentView({
         id: 5, vault_document_id: 50, kind: PLATFORM_EXPORT_KIND, text_status, scan_status: "unscanned", unscanned_ack_at: null, pages: null,
-        created_at: "2026-11-19T15:00:00Z", file_name: "client-package.zip", vault_status: "stored", facts: 0, consent: null,
+        created_at: "2026-11-19T15:00:00Z", file_name: "client-package.zip", vault_status: "stored", facts: 0, consent: null, last_code: null,
       }, { policy, archived: false, timeZone: "America/Chicago" });
       expect(view, `${text_status} ${policy}`).toMatchObject({ kind: "Client package", status: { words: "Package made here" }, actions: [], canOpen: true, consent: null });
       // fix wave FW-e M7: a package whose release then failed is stored too, so the tab never says it was released; the Release page says which

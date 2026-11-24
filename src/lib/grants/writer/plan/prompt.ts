@@ -9,7 +9,7 @@ import type { WriterInputV1 } from "../contract/packet-v1";
 import { refsOf } from "../contract/refs";
 import type { SkeletonSection } from "./skeleton";
 
-export const PLAN_PROMPT_VERSION = "plan-1";
+export const PLAN_PROMPT_VERSION = "plan-2"; // final merge: the grant strip's [removed] (ruling T11-h: changed text, new version)
 const REF_TEXT_MAX = 1_500; // characters of a ref's text in the input [A]: a guidance section can hold 60,000
 const FACT_KEYS = Object.keys(FACT_CATALOGUE) as [FactKey, ...FactKey[]];
 
@@ -38,12 +38,15 @@ export const PLAN_SYSTEM = [
     "Never promise an award or any result, and never write a chance, odds, a probability or a share of success or approval.",
     "Never write an ID number (Social Security, EIN, UEI, account or card number).",
     "Never name an AI tool, a vendor or a model.",
+    // final merge (FR-5, as Phase 3's prompts): the grant strip's marker
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
 export const cut = (text: string) => (text.length > REF_TEXT_MAX ? `${Array.from(text).slice(0, REF_TEXT_MAX).join("")} [cut]` : text);
 
-/** The data the model plans one section from, inside <packet> delimiters, with every "<" in it escaped. */
+/** The data the model plans one section from: JSON with every "<" in it escaped. Final merge: JSON alone, so the grant strip reads each of
+ *  its strings alone (runAiStructured's safeJson); in <packet> tags the whole input was one line to the strip's line rules. */
 export function buildPlanInput(input: WriterInputV1, section: SkeletonSection): string {
   const p = input.packet;
   const refs = refsOf(input);
@@ -69,5 +72,5 @@ export function buildPlanInput(input: WriterInputV1, section: SkeletonSection): 
     // customer documents and examples are read for structure only, never cited (spec §8): they stay out
     sources: refs.filter((r) => r.usableFor !== "document").map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: cut(r.text) })),
   };
-  return `<packet>\n${JSON.stringify(data).replace(/</g, "\\u003c")}\n</packet>`;
+  return JSON.stringify(data).replace(/</g, "\\u003c");
 }

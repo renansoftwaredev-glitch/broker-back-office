@@ -162,7 +162,7 @@ it("proposes a budget structure: one medium-effort call and one run, every line 
 
   const [run, ...more] = await runs();
   expect(more).toEqual([]);
-  expect(run).toMatchObject({ workflow: "budget", prompt_version: "budget-2", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500,
+  expect(run).toMatchObject({ workflow: "budget", prompt_version: "budget-3", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500,
                               cost_microcents: COST, outcome: "ok", error_code: null, dropped: 1, section_id: null });
   const saved = await lines(budgetId);
   expect(saved.map((l) => [l.category, l.description, l.quantity_unit, l.quantity_hundredths, l.unit_cost_cents, l.amount_cents, l.funding_source, l.basis_kind, l.basis_ref_key])).toEqual([

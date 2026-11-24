@@ -222,9 +222,9 @@ it("a round over the criteria: one high-effort call each, results and findings s
 
   const made = await runs(reviewId);
   expect(made.map((r) => [r.criterion_ref_key, r.workflow, r.prompt_version, r.model, r.input_tokens, r.output_tokens, r.cost_microcents, r.outcome, r.dropped])).toEqual([
-    ["item:-1408", "review", "review-2", "claude-opus-5-5", 4_000, 900, COST, "ok", 1],
-    ["item:-1409", "review", "review-2", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
-    ["item:-1410", "review", "review-2", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
+    ["item:-1408", "review", "review-3", "claude-opus-5-5", 4_000, 900, COST, "ok", 1],
+    ["item:-1409", "review", "review-3", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
+    ["item:-1410", "review", "review-3", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
   ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
   const saved = await results(reviewId);
   expect(saved.map((r) => [r.criterion_ref_key, r.weight_points, r.level, r.points])).toEqual([

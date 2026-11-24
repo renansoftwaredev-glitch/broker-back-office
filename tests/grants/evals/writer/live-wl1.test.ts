@@ -80,7 +80,7 @@ describe("WL1: the recorded run", () => {
     }
     // the rebuilt review inputs hold the text the reviewer judged: each of its 343 findings names a section and sentences they give
     const findings = built.filter((b) => b.call.step === "review").flatMap((b) => {
-      const { sections } = JSON.parse(b.call.input.slice("<packet>\n".length, -"\n</packet>".length)) as { sections: { body: SectionBody }[] };
+      const { sections } = JSON.parse(b.call.input) as { sections: { body: SectionBody }[] };
       return (b.answer as ReviewAnswer).findings.map((f) => ({ call: b.call.name, f, ids: sections[f.sectionId - 1]?.body.paragraphs.flatMap((p) => p.sentences.map((s) => s.id)) ?? [] }));
     });
     expect(findings.length).toBe(343);

@@ -26,6 +26,12 @@ import { AI_RUN } from "./run-brand";
 // AIO-1 fix round 2 (security L1): only this file and the audit's answers.ts load the SDK's code; the statement reader takes its format
 // helper from here (tests/unit/ai/funding-input.test.ts)
 export { betaZodOutputFormat };
+// Phase 4 (final merge): the SDK's error classes the writer's run detail names a failure by (error-detail.ts), from here, so no other file
+// loads the SDK (AIO-1 fix round 2, security L1)
+export {
+  APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError, AuthenticationError, BadRequestError, ConflictError,
+  InternalServerError, NotFoundError, PermissionDeniedError, RateLimitError, UnprocessableEntityError,
+} from "@anthropic-ai/sdk";
 
 // Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
 // verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the masked transcript only.
@@ -317,7 +323,9 @@ function safeJson(input: string, safe: (text: string) => string): string {
 }
 /** Ruling FR-aw (merge review I-1): the kinds whose funding strip keeps dates, years and award numbers (grantSafe): a customer's grant
  *  documents and the strategy brief, business records whose dates decide eligibility. Every other kind gets fundingSafe. */
-export const GRANT_STRIP_KINDS: ReadonlySet<string> = new Set(["grant_facts", "grant_brief"]);
+export const GRANT_STRIP_KINDS: ReadonlySet<string> = new Set(["grant_facts", "grant_brief",
+  // Phase 4: the writer's four kinds read the same customer facts, brief claims and requirements (the frozen writer input)
+  "grant_outline", "grant_write", "grant_budget", "grant_review"]);
 
 /** Whether a call can be made at all: a client handed in (tests), else Trifecta's key (Task 92 C84: checked before a written reply is taken). */
 export const aiConfigured = (client?: Anthropic) => !!client || !!process.env.ANTHROPIC_API_KEY?.trim();

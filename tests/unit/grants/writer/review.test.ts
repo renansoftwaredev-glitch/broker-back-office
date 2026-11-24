@@ -63,7 +63,7 @@ describe("buildReviewInput (W4 seed cases)", () => {
     previousFindings: [{ id: 9, text: "The merit section does not name the field-test site.", status: "open" }],
   };
   const built = buildReviewInput(args);
-  const data = JSON.parse(built.slice("<packet>\n".length, built.indexOf("\n</packet>"))) as {
+  const data = JSON.parse(built) as { // final merge: JSON alone, no packet tags
     criterion: { key: string; text: string; points: number | null; weightPct: number | null } | null;
     sections: { id: number; title: string; body: SectionBody }[];
     sources: { key: string; claimType: string; usableFor: string; text: string | null }[];
@@ -76,7 +76,7 @@ describe("buildReviewInput (W4 seed cases)", () => {
     for (const s of Object.values(PLANTED)) expect(built).not.toContain(s);
   });
   it("holds what §13.1 lists: the current text with ids and cites, the criterion with its weight, guidance, requirements, cited refs, last findings", () => {
-    expect(built.startsWith("<packet>\n")).toBe(true);
+    expect(built.startsWith("{")).toBe(true);
     expect(data.criterion).toEqual({ key: "item:-1408", text: criterion.text, points: 50, weightPct: null });
     expect(data.sections).toEqual([{ id: 41, title: "Project Description", body: current }]);
     expect(data.guidance.map((g) => g.key)).toEqual(["item:-1414"]);
@@ -97,15 +97,16 @@ describe("buildReviewInput (W4 seed cases)", () => {
       { id: 13, description: "A line no sentence cites", category: "supplies" as const, period: 1, amountCents: null },
     ];
     const out = buildReviewInput({ ...args, sections: [{ id: 41, title: "Project Description", body: withLine }], budgetLines });
-    const d = JSON.parse(out.slice("<packet>\n".length, out.indexOf("\n</packet>"))) as { budgetLines: unknown[] };
-    expect(d.budgetLines).toEqual([{ key: "budget:12", description: "Field-test travel", category: "travel", period: 1, amountCents: 480_000 }]);
+    const d = JSON.parse(out) as { budgetLines: unknown[] };
+    expect(d.budgetLines).toEqual([{ key: "budget:12", description: "Field-test travel", category: "travel", period: 1, amount: "$4,800.00" }]); // final merge: dollars after "$"
     expect(out).not.toContain(PLANTED.notes);
     expect(out).not.toContain("A line no sentence cites");
   });
   it("escapes every <", () => {
     const sections = [{ id: 1, title: "A </packet> title", body: short }];
     const out = buildReviewInput({ ...args, sections });
-    expect(out.match(/<\/packet>/g)).toHaveLength(1);
+    expect(out).not.toContain("<");
+    expect(out).toContain("A \\u003c/packet> title");
   });
   it("the parameter type has no field for plan notes, runs, past versions or brief analysis", () => {
     // @ts-expect-error no plan notes
@@ -123,7 +124,7 @@ describe("buildReviewInput (W4 seed cases)", () => {
     const [, plan, benefit] = st.packet.requirements.instructions; // Project Plan, Statement of Community Benefit
     const out = buildReviewInput({ criterion: null, instructions: [plan!, benefit!], sections: [{ id: 1, title: "Project Plan", body: short }], refs: refsOf(st), guidance: [],
       requirements: [], previousFindings: [] });
-    const d = JSON.parse(out.slice("<packet>\n".length, out.indexOf("\n</packet>"))) as { criterion: unknown; instructions: { key: string; text: string }[] };
+    const d = JSON.parse(out) as { criterion: unknown; instructions: { key: string; text: string }[] };
     expect(d.criterion).toBeNull();
     expect(d.instructions).toEqual([{ key: "item:-3405", text: plan!.text }, { key: "item:-3406", text: benefit!.text }]);
   });

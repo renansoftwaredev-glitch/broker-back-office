@@ -20,10 +20,12 @@ import "server-only";
 // Logs and codes carry no text.
 import { errorDetailOf, type RunErrorDetail } from "@/lib/ai/error-detail";
 import { aiCostMicrocents } from "@/lib/ai/prices";
+import { aiRun } from "@/lib/ai/run";
 import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_INPUT_MAX, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { capAllows, capCentsOf } from "../research/reserve";
 import type { BudgetCategory } from "../writer/budget/lines";
 import { type InputRow, inputCurrent } from "../writer/contract/currency";
 import { parseWriterInput } from "../writer/contract/packet-v1";
@@ -199,8 +201,9 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
   const most: AiUsage = { model: AI_MODELS.grant_review, tokens, costMicrocents: aiCostMicrocents(AI_MODELS.grant_review, tokens) };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
   if (factsError) throw dbError("read the AI limit", factsError);
-  const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-  if ((limit?.used_microcents ?? 0) + most.costMicrocents > (limit?.cap_cents ?? 0) * 1_000_000) {
+  // final merge: a null cap is none (our own agency's clients, EN970), as Phase 3's jobs read it
+  const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+  if (!capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most.costMicrocents)) {
     await record(null, "cap_reached", "cap_reached");
     throw new JobError("cap_reached", false);
   }
@@ -209,7 +212,8 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
 
   let answered;
   try {
-    answered = await runAiStructured({ kind: "grant_review", system: REVIEW_SYSTEM, input, schema: reviewAnswerSchema, effort: "high", timeoutMs: TIMEOUT_MS });
+    // the customer's facts are a funding client's input, so the grant strip takes people's and bank numbers out first (funding)
+    answered = await runAiStructured({ kind: "grant_review", system: REVIEW_SYSTEM, input, schema: reviewAnswerSchema, effort: "high", timeoutMs: TIMEOUT_MS, funding: true, run: aiRun(db, "grant_review") });
   } catch (caught) {
     if (!(caught instanceof AiError)) throw caught;
     const blind = caught.code === "AI_NO_ANSWER" && !neverOpened(caught.cause);

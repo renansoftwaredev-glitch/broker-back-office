@@ -12,10 +12,10 @@ import { PLAN_SYSTEM } from "@/lib/grants/writer/plan/prompt";
 const apiError = (status: number, type: unknown, message: unknown) =>
   APIError.generate(status, { type: "error", error: { type, message }, request_id: "req_011" }, undefined, new Headers({ "request-id": "req_011" }));
 const SYSTEM = PLAN_SYSTEM;
-// the data as a job builds it: JSON with every "<" escaped, inside <packet> tags (runAiStructured escapes the tags again)
-const INPUT = `<packet>\n${JSON.stringify({ grant: { title: "Brownfields Cleanup Grants" }, sources: [
+// the data as a job builds it: JSON with every "<" escaped (final merge: JSON alone, no packet tags)
+const INPUT = JSON.stringify({ grant: { title: "Brownfields Cleanup Grants" }, sources: [
   { key: "fact:1", text: "Mill Co LLC owns the Riverside Mill parcel since 2019." }, { key: "fact:2", text: "EIN 12-3456789" },
-] }).replace(/</g, "\\u003c")}\n</packet>`;
+] }).replace(/</g, "\\u003c");
 const SENT = [SYSTEM, INPUT];
 const message = (text: string) => errorDetailOf(apiError(400, "invalid_request_error", text), SENT)!.message!;
 const LIMIT = "You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.";

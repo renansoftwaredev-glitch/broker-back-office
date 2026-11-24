@@ -140,7 +140,7 @@ it("writes the notes of each section: one high-effort call and one run each, the
   expect(sent.map((s) => [s.output_config.effort, s.max_tokens])).toEqual([["high", 8_000], ["high", 8_000], ["high", 8_000]]);
   expect(sent[0]!.system).toMatch(/untrusted/i);
   // one section a call (in the order the jobs were claimed)
-  expect(sent.map((s) => JSON.parse(s.messages[0]!.content.replace(/^<input>\n\\u003cpacket>\n/, "").replace(/\n\\u003c\/packet>\n<\/input>$/, "")).section.title).sort())
+  expect(sent.map((s) => JSON.parse(s.messages[0]!.content.replace(/^<input>\n/, "").replace(/\n<\/input>$/, "")).section.title).sort())
     .toEqual(["Commercialization Plan", "Project Description", "Project Summary"]);
 
   const rows = await sections();
@@ -148,7 +148,7 @@ it("writes the notes of each section: one high-effort call and one run each, the
   const made = await runs();
   expect(made.map((r) => r.section_id).sort()).toEqual(rows.map((s) => s.id).sort());
   for (const r of made)
-    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-1", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
+    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-2", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
   expect(await used()).toBe(before + 3 * COST);
   // per section: the cost, then the run, then the notes
   const order = calls.mock.calls.map((c) => c[0]).filter((name) => ["ai_usage_add", "grant_writing_run_add", "grant_plan_notes_save"].includes(name));

@@ -22,6 +22,11 @@ export const AI_DOORS = {
   grant_documents: "Grant document reading",
   grant_research: "Grant funder research",
   grant_brief: "Grant strategy briefs",
+  // Phase 4: the writer's model calls, one door each, under the Grants job
+  grant_outline: "Grant application plans",
+  grant_write: "Grant section drafts",
+  grant_budget: "Grant budget proposals",
+  grant_review: "Grant internal reviews",
 } as const;
 export type AiDoor = keyof typeof AI_DOORS;
 
@@ -39,7 +44,7 @@ export const AI_JOBS = {
   audit: { name: "Business audit", sentence: "Asks the industry's questions the way a customer would, to see whether an audited business is named.", shown: "audits" },
   outreach: { name: "Outreach checks", sentence: "Writes prospecting emails, checks each one against its facts, and sorts the replies.", shown: "prospecting" },
   demo_line: { name: "Demo line", sentence: "Answers a prospect's typed demo and reads their website for the setup form.", shown: "demo" },
-  grants: { name: "Grants", sentence: "Reads a customer's grant documents and funders' official documents, and drafts strategy briefs for staff to check.", shown: "funding" },
+  grants: { name: "Grants", sentence: "Reads a customer's grant documents and funders' official documents, drafts strategy briefs, application text and budgets, and reviews that text, for staff to check.", shown: "funding" },
 } as const satisfies Record<string, { name: string; sentence: string; shown: "every" | "funding" | "audits" | "prospecting" | "demo" }>;
 export type AiJob = keyof typeof AI_JOBS;
 
@@ -62,6 +67,10 @@ export const AI_DOOR_JOBS: Record<AiDoor, AiJob> = {
   grant_documents: "grants",
   grant_research: "grants",
   grant_brief: "grants",
+  grant_outline: "grants", // Phase 4
+  grant_write: "grants",
+  grant_budget: "grants",
+  grant_review: "grants",
 };
 
 /** A job off is its own code (ai_run_begin's AI002 as the door's AiError, aiBlocked's early answer), so the words can name the job. */

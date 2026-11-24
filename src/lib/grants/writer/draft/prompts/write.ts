@@ -13,7 +13,7 @@ import type { PlanNotes } from "../../plan/notes";
 import { cut } from "../../plan/prompt";
 import { type SectionBody, type Sentence, SENTENCE_MAX_CHARS } from "../body";
 
-export const WRITE_PROMPT_VERSION = "write-1";
+export const WRITE_PROMPT_VERSION = "write-2"; // final merge: the grant strip's [removed] (ruling T11-h: changed text, new version)
 export const WRITE_ACTIONS = ["draft", "regenerate", "improve_clarity", "strengthen_evidence", "align_criteria"] as const;
 export type WriteAction = (typeof WRITE_ACTIONS)[number]; // the last three are the guided edits (Task 11: edits.ts, clarity, evidence, align)
 const TASKS: Record<WriteAction, string> = {
@@ -57,6 +57,8 @@ export const WRITE_SYSTEM = [
     "Never call an award record a winning application, a successful proposal or an example to copy.",
     "Never write an ID number (Social Security, EIN, UEI, account or card number).",
     "Never name an AI tool, a vendor or a model.",
+    // final merge (FR-5, as Phase 3's prompts): the grant strip's marker
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
@@ -83,7 +85,8 @@ const escaped = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 export const criteriaOf = (input: WriterInputV1, section: SectionRow) =>
   (input.packet.rubric.published ? input.packet.rubric.criteria : []).filter((c) => section.criterion_ref_keys.includes(`item:${c.id}`));
 
-/** The data the model writes one section from, inside <packet> delimiters (and the current version inside <draft>), every "<" escaped. */
+/** The data the model writes one section from, and the current version as its draft: JSON with every "<" escaped. Final merge: JSON alone,
+ *  as plan/prompt.ts says (the draft was a second <draft> block). */
 export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: SectionRow, action: WriteAction, current: SectionBody | null): string {
   const input = inputRow.packet;
   const p = input.packet;
@@ -118,7 +121,7 @@ export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: Se
     sources: sources.map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: cut(r.text) })),
     examples: p.guidance.examples.filter((e) => e.sectionId !== null).map((e) => ({ title: e.title, heading: e.heading, text: e.text === null ? null : cut(e.text), note: e.summaryNote })),
   };
-  return `<packet>\n${escaped(data)}\n</packet>${current === null ? "" : `\n<draft>\n${escaped(current)}\n</draft>`}`;
+  return escaped(current === null ? data : { ...data, draft: current });
 }
 
 /** The answer as a section body: sentences numbered in order, a cite once, a gap only with the need it names. A sentence that is blank,

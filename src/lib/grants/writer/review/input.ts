@@ -8,6 +8,7 @@
 import type { CriterionView, ProfileItemView } from "../contract/packet-v1";
 import type { Ref } from "../contract/refs";
 import type { BudgetLine } from "../budget/lines";
+import { moneyOf } from "../budget/prompt";
 import type { SectionBody } from "../draft/body";
 import { cut } from "../plan/prompt";
 
@@ -31,7 +32,7 @@ const escaped = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 const official = (items: ProfileItemView[]) =>
   items.filter((i) => i.claim_type === "official_requirement").map((i) => ({ key: `item:${i.id}`, text: i.text }));
 
-/** The data one review job judges, inside <packet> delimiters, every "<" escaped. */
+/** The data one review job judges: JSON with every "<" escaped (final merge: JSON alone, as plan/prompt.ts says). */
 export function buildReviewInput(args: ReviewInputArgs): string {
   const sections = args.sections.map((s) => ({
     id: s.id,
@@ -56,10 +57,11 @@ export function buildReviewInput(args: ReviewInputArgs): string {
       return [{ key: r.key, kind: r.kind, claimType: r.claimType, usableFor: r.usableFor, text: citable ? cut(r.text) : null }];
     }),
     budgetLines: (args.budgetLines ?? []).filter((l) => cited.includes(`budget:${l.id}`)).map((l) => ({
-      key: `budget:${l.id}`, description: l.description, category: l.category, period: l.period, amountCents: l.amountCents,
+      // final merge: the amount in dollars after "$", which the grant strip keeps (budget/prompt.ts moneyOf)
+      key: `budget:${l.id}`, description: l.description, category: l.category, period: l.period, amount: moneyOf(l.amountCents),
     })),
     previousFindings: args.previousFindings.map((f) => ({ id: f.id, text: f.text, status: f.status })),
     replacementText: args.suggestions === true ? "allowed" : "not allowed",
   };
-  return `<packet>\n${escaped(data)}\n</packet>`;
+  return escaped(data);
 }

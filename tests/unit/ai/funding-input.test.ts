@@ -19,6 +19,10 @@ import { aiBlocked, type AiFacts, GRANT_STRIP_KINDS, receptionistSystem, runAiSt
 import { statementReaderBlocked } from "@/lib/ai/statement";
 import { mask } from "@/lib/calls/transcript-text";
 import { replyInput } from "@/lib/conversations/suggest";
+import { BUDGET_SYSTEM } from "@/lib/grants/writer/budget/prompt";
+import { WRITE_SYSTEM } from "@/lib/grants/writer/draft/prompts/write";
+import { PLAN_SYSTEM } from "@/lib/grants/writer/plan/prompt";
+import { REVIEW_SYSTEM } from "@/lib/grants/writer/review/prompt";
 import { fakeClaude } from "../receptionist/fixtures";
 import { TEST_RUN } from "./run-fixture";
 
@@ -239,7 +243,7 @@ describe("grantSafe, the grant strip", () => {
   });
   it("runAiStructured uses it for grant_facts and grant_brief, and the full strip for every other kind", async () => {
     const input = "Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041. SSN 123-45-6789";
-    for (const kind of ["grant_facts", "grant_brief"] as const) {
+    for (const kind of ["grant_facts", "grant_brief", "grant_outline", "grant_write", "grant_budget", "grant_review"] as const) { // Phase 4: the writer's kinds
       const { client, create } = fake(JSON.stringify({ ok: true }));
       await runAiStructured({ run: TEST_RUN, kind, system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
       expect(sentData(create), kind).toContain("Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041. SSN [removed]");
@@ -247,6 +251,26 @@ describe("grantSafe, the grant strip", () => {
     const other = fake(JSON.stringify({ ok: true }));
     await runAiStructured({ run: TEST_RUN, kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client: other.client });
     expect(sentData(other.create)).toContain("Incorporated [removed]. Award NOAA-OAR-CPO-[removed]. SSN [removed]");
+  });
+  // Phase 4 (final merge): the writer's inputs are JSON (its builders give no tags), so the strip reads each string alone: a statement line
+  // takes its own source's text only. In the old one-line <packet> input the line rules took every source at once.
+  it("runAiStructured strips a writer input string by string, its dates and award numbers kept", async () => {
+    const sources = (second: string, third: string) => [
+      { key: "fact:1", text: "Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041." }, { key: "fact:2", text: second }, { key: "fact:3", text: third }];
+    // a budget line's amount goes in as dollars after "$" (review/input.ts), which the strip keeps; as cents (25000000) it would go
+    const input = JSON.stringify({ grant: { title: "Brownfields Cleanup Grants" }, sources: sources("Ending balance 4,210.55", "Owner SSN 123-45-6789"), budgetLines: [{ amount: "$250,000.00" }] });
+    for (const kind of ["grant_outline", "grant_write", "grant_budget", "grant_review"] as const) {
+      const { client, create } = fake(JSON.stringify({ ok: true }));
+      await runAiStructured({ run: TEST_RUN, kind, system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
+      expect(JSON.parse(sentData(create).replace(/^<input>\n|\n<\/input>$/g, "").replace(/\\u003c/g, "<")), kind)
+        .toEqual({ grant: { title: "Brownfields Cleanup Grants" }, sources: sources("[removed]", "Owner SSN [removed]"), budgetLines: [{ amount: "$250,000.00" }] });
+    }
+    expect(grantSafe(`<packet>\n${input}\n</packet>`)).toBe("<packet>\n[removed]\n</packet>"); // why the tags went
+    expect(fundingSafeJson({ amountCents: 25_000_000 }, grantSafe)).toEqual({ amountCents: "[removed]" }); // why the amounts are dollars
+  });
+  it("the writer's prompts say what the strip's [removed] is, as Phase 3's do", () => {
+    for (const system of [PLAN_SYSTEM, WRITE_SYSTEM, BUDGET_SYSTEM, REVIEW_SYSTEM])
+      expect(system).toContain("Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.");
   });
 });
 
@@ -314,6 +338,12 @@ const FUNDING_FALSE: Record<string, string> = {
 const GRANT_STRIP: Record<string, string> = {
   grant_facts: "a customer's grant documents: business records whose dates decide eligibility (founded_on, min_years, fiscal years, expiry dates); people's numbers, labelled birth dates and statement lines are still removed",
   grant_brief: "the strategy brief: those customer facts beside public requirements and award records, whose dates and award numbers it cites as written; people's numbers, labelled birth dates and statement lines are still removed",
+  // Phase 4 (final merge): the writer reads the frozen writer input, the same customer facts, brief claims and requirements, and its
+  // sentences trace each date and award number to a source as written (draft/check.ts rule 3)
+  grant_outline: "a section's plan: the writer input's customer facts, brief claims and requirements, whose dates decide what the section must show; people's numbers, labelled birth dates and statement lines are still removed",
+  grant_write: "a section's text: every date, year and award number it writes must trace to a cited source as written; people's numbers, labelled birth dates and statement lines are still removed",
+  grant_budget: "a budget's structure: the customer's facts and the funder's budget rules, whose dates and periods it reads; people's numbers, labelled birth dates and statement lines are still removed",
+  grant_review: "an internal review: it checks every date and number of the text against its cited sources as written; people's numbers, labelled birth dates and statement lines are still removed",
 };
 // fix round 2 (m7): the one file that may name Anthropic's API host (who takes the client factory: CLIENTS, below)
 const API_HOST_NAMED = { "src/lib/connectors/test-override.ts": "the real origin an override is checked against, never fetched" };
@@ -666,7 +696,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect([...SRC, ...SCRIPTS].filter((s) => loads(s).some((l) => l.from === BRAND)).map((s) => s.file).sort()).toEqual([RUN, STEP]);
     expect(text(STEP)).toMatch(/export type AiRun = \{ readonly \[AI_RUN\]: true; readonly begin: \(model: string\) => /);
     for (const check of [brandTaken, scriptRunInSrc, runCasts, beginMembers]) expect([...SRC, ...SCRIPTS].flatMap(check), check.name).toEqual([]);
-    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/grants-eval-live.ts", "scripts/statement-eval.ts"]);
+    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/grants-eval-live.ts", "scripts/grants-writer-eval-live.ts", "scripts/statement-eval.ts"]);
   });
   it("every call of runAiStep names the client's time zone, and the audit's answers take the run last", () => {
     expect(SRC.flatMap((s) => callsOf(s.text, "runAiStep").filter((args) => !/\btimeZone\s*[:,}]/.test(args)).map(() => s.file))).toEqual([]);

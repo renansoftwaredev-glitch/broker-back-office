@@ -169,7 +169,7 @@ it("drafts a section: one high-effort call and one run, the traced sentences kep
 
   const [run, ...more] = await runs(target.id);
   expect(more).toEqual([]);
-  expect(run).toMatchObject({ workflow: "section_write", prompt_version: "write-1", model: "claude-opus-5-5", input_tokens: 6_000, output_tokens: 2_000,
+  expect(run).toMatchObject({ workflow: "section_write", prompt_version: "write-2", model: "claude-opus-5-5", input_tokens: 6_000, output_tokens: 2_000,
                               cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
   const [version] = await versions(target.id);
   expect(version).toMatchObject({ version_no: 1, action: "draft", author_kind: "model", ai_derived: true, run_id: run!.id, parent_version_id: null, created_by: staff.id, dropped: 2, flags: [], body: KEPT });

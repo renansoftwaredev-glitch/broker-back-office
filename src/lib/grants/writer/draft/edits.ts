@@ -17,6 +17,7 @@
 // LIMIT: clarity cannot reword a fact or plan sentence beyond its articles, "of" and relativizers (a person edits the rest by hand); word
 // order inside a sentence is free, so a sentence whose words trade places ("dental care instead of eye care" against "eye care instead of
 // dental care") keeps its key. The independent reviewer and staff own that and the numbers.ts LIMITS.
+import { REMOVED_MARKER } from "@/lib/grants/extract/quote-check";
 import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
 import type { SectionBody, Sentence } from "./body";
@@ -122,7 +123,9 @@ export function checkAnswer(answer: SectionBody, before: SectionBody | null, ref
   }
   const { flags } = checkDraft(answer, refs, { ...ctx, mode: "staff" });
   const failed = new Set(flags.map((f) => f.sentenceId));
-  const keep = (s: Sentence) => unchanged.has(s.id) || !failed.has(s.id);
+  // final merge (FR-5): a new or changed sentence that writes back the grant strip's "[removed]" is dropped, never saved (a gap's words
+  // too: gapOk refuses them, draft/check.ts rule 7)
+  const keep = (s: Sentence) => unchanged.has(s.id) || (!failed.has(s.id) && !REMOVED_MARKER.test(s.text));
   return {
     kept: { paragraphs: answer.paragraphs.map((p) => ({ sentences: p.sentences.filter(keep) })).filter((p) => p.sentences.length > 0) },
     dropped: sentencesOf(answer).filter((s) => !keep(s)).length,

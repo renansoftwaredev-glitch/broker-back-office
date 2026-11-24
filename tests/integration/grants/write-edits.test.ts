@@ -154,7 +154,7 @@ it("a good strengthen answer saves a version on top of the draft with its new ci
   expect(sent.messages[0]!.content).toContain("draft"); // the current version goes in with the request
   const [draft, edit] = await versions(target.id);
   const run = (await runs(target.id)).at(-1)!;
-  expect(run).toMatchObject({ workflow: "section_edit", prompt_version: "evidence-1", outcome: "ok", error_code: null, dropped: 0 });
+  expect(run).toMatchObject({ workflow: "section_edit", prompt_version: "evidence-2", outcome: "ok", error_code: null, dropped: 0 });
   expect(edit).toMatchObject({ version_no: 2, action: "strengthen_evidence", author_kind: "model", ai_derived: true, run_id: run.id, parent_version_id: draft!.id, dropped: 0 });
   expect(await cites(edit!.id)).toEqual([...await cites(draft!.id), "fact:-1105"].sort());
   expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: edit!.id, write_requested_at: null, write_error: null });
@@ -174,7 +174,7 @@ it("a clarity answer that changes a number saves no version and ends edit_refuse
   expect(await versions(target.id)).toEqual(before);
   // the check dropped the sentence with twelve (claim:-1507 says twenty), so the old plan sentence has nothing left to have become
   // (ruling T11-f: sentence_lost)
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-2", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-3", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
   // ruling T11-c: the run stays bad_output; the section says edit_refused and why, for the editor
   expect(await section(nsf.proposalId, "Project Description"))
     .toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "edit_refused", write_error_reason: "sentence_lost" });
@@ -193,7 +193,7 @@ it("an align answer that maps every criterion to a paragraph, keeping every fact
   expect(await ask(target.id, "align_criteria")).toMatchObject({ ok: true });
   await work();
   expect(sentText().system).toMatch(/In answers, give each paragraph/);
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-2", outcome: "ok", dropped: 0 });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-3", outcome: "ok", dropped: 0 });
   const edit = (await versions(target.id)).at(-1)!;
   expect(edit).toMatchObject({ action: "align_criteria", parent_version_id: target.current_version_id });
   expect((edit.body as { paragraphs: unknown[] }).paragraphs).toHaveLength(2);

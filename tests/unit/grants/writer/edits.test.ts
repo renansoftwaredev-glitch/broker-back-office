@@ -166,6 +166,15 @@ describe("checkAnswer (ruling T11-d)", () => {
     expect(checkAnswer(current, null, refs, ctx)).toEqual({ kept: body([intro]), dropped: 1, trace: [] });
   });
 
+  // final merge (FR-5): the model saw the grant strip's "[removed]"; a new or changed sentence (or a gap's words) that writes it back is
+  // dropped, never saved
+  it("drops a new or changed sentence, and a gap, that write the strip's [removed]", () => {
+    const marked = s("This section names [ Removed ] as the lead.", [], "framing");
+    const gap = { ...s("Information needed: the owner's record.", [], "gap"), gap: { other: "the [removed] record" } };
+    expect(checkAnswer(body([intro, marked, gap]), current, refs, ctx)).toEqual({ kept: body([intro]), dropped: 2, trace: [] });
+    expect(checkAnswer(body([intro, { ...marked, text: "This section describes the need [removed]." }]), null, refs, ctx)).toMatchObject({ kept: body([intro]), dropped: 1 });
+  });
+
   // ruling T14-a: the job passes the proposal's current budget, so a staff sentence citing a line survives a clarity edit's model check
   it("a clarity edit of a staff sentence citing a budget line is allowed, not refused as sentence_lost", () => {
     const request = s("We request $50,000 for the outreach staff.", ["budget:71"]);
@@ -406,7 +415,7 @@ describe("the review probes (rulings T11-e, T11-f)", () => {
 
 describe("the edit prompts", () => {
   it("each holds the section writer's rules and its own, under a version, naming no vendor; align's answers are bounded", () => {
-    expect([CLARITY_PROMPT_VERSION, EVIDENCE_PROMPT_VERSION, ALIGN_PROMPT_VERSION]).toEqual(["clarity-2", "evidence-1", "align-2"]);
+    expect([CLARITY_PROMPT_VERSION, EVIDENCE_PROMPT_VERSION, ALIGN_PROMPT_VERSION]).toEqual(["clarity-3", "evidence-2", "align-3"]); // final merge: the section writer's rules changed
     for (const system of [CLARITY_SYSTEM, EVIDENCE_SYSTEM, ALIGN_SYSTEM]) {
       expect(system.startsWith(WRITE_SYSTEM)).toBe(true);
       expect(system).toMatch(/draft/);
@@ -423,8 +432,9 @@ describe("the edit prompts", () => {
     const row: SectionRow = { title: "Project Description", required: true, source_ref_keys: [], criterion_ref_keys: [], limit_kind: null, limit_value: null, word_budget: null, plan_notes: null };
     const tasks = (["improve_clarity", "strengthen_evidence", "align_criteria"] as const).map((action) => {
       const built = buildWriteInput({ packet: parsed.input }, row, action, before);
-      expect(built).toContain(`<draft>\n${JSON.stringify(before)}\n</draft>`);
-      return (JSON.parse(built.slice("<packet>\n".length, built.indexOf("\n</packet>"))) as { task: string }).task;
+      const data = JSON.parse(built) as { task: string; draft: unknown }; // final merge: JSON alone, the draft a key of it
+      expect(data.draft).toEqual(before);
+      return data.task;
     });
     expect(tasks).toEqual([expect.stringMatching(/clarity/i), expect.stringMatching(/evidence/i), expect.stringMatching(/criteria/i)]);
   });
