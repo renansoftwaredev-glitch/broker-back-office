@@ -395,6 +395,7 @@ describe("checkBrief: rules for every claim", () => {
   // FR-5 (merge review I-2): the funding strip's marker is never saved, in a claim's text or its words of what is missing
   it("drops a claim that writes the strip's [removed] marker", () => {
     expect(verdict(claim({ text: "The customer asks for $205,000, awarded [removed]." }))).toBe("removed_marker");
+    expect(verdict(claim({ text: "The customer asks for $205,000, awarded [ Removed ]." }))).toBe("removed_marker"); // FR-5 fix round 1 (F-5)
     expect(verdict(claim({ claim_type: "missing_evidence", text: "The record of [removed] is needed.", refs: [ref("requirement", 20)], needed_other: "the [removed] record" }))).toBe("removed_marker");
   });
 });

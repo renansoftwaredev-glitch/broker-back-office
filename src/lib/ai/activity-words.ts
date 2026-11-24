@@ -73,6 +73,8 @@ export const jobOffWords = (job: AiJob): string =>
 export const JOB_OFF_WORDS: Record<AiJobOffCode, string> = Object.fromEntries(
   (Object.keys(AI_JOBS) as AiJob[]).map((job) => [jobOffCode(job), jobOffWords(job)]),
 ) as Record<AiJobOffCode, string>;
+/** All AI off for the client (AI001): CODE_MESSAGES' words, here so a client component can show them too (FR-5 fix round 1, F-6). */
+export const AI_OFF_WORDS = "AI is off for this client. An owner or admin can turn it back on in Settings, AI.";
 /** AI off for the client, or one of its jobs off. */
 export const aiOffCode = (code: string): boolean => code === "AI_OFF" || code.startsWith("AI_JOB_OFF_");
 

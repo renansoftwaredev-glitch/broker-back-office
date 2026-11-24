@@ -27,6 +27,8 @@ const VALUE_MAX = 16_000; // grant_facts.value is at most 16,384 bytes; well und
 // before "dollars" is an amount ($10000000), not an ID number (private.grant_sensitive_kind has no 8-digit rule, so nothing to mirror).
 const ID_NUMBER = [/\b\d{3}-\d{2}-\d{4}\b/, /\b\d{2}[- ]\d{7}\b/, /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{12}\b/, /(?<![\d$])\d{8,}(?!\d)(?!\s*dollars\b)/i];
 export const holdsId = (text: string) => ID_NUMBER.some((pattern) => pattern.test(text)) || findSensitive(text) !== null;
+/** FR-5 (merge review I-2, fix round 1 F-5): the funding strip's "[removed]" as a model may write it back ("[Removed]", "[ removed ]"). */
+export const REMOVED_MARKER = /\[\s*removed\s*\]/i;
 
 // Fix wave C (L4): a number, date or code value is kept only when the quote writes it, as the document writes it. Thousands separators
 // (commas, spaces) are read away; dates are read in ISO, US numeric (month first) and month-name forms. Amounts are cents written as dollars.
@@ -146,8 +148,8 @@ export function checkQuotes(facts: readonly Proposed[], pages: readonly PageText
     const claim = fact.claim.trim();
     const value = fact.field_key === null ? { ok: false as const } : typed(fact.field_key, fact.value);
     // what the model wrote and what would be saved (9 bare digits saved as a name's text are checked too); FR-5 (merge review I-2): and the
-    // funding strip's marker, where the model read a hidden number or date
-    if ([claim, quote, ...strings(asJson(fact.value)), ...(value.ok ? strings(value.value) : [])].some((text) => holdsId(text) || text.includes("[removed]"))) {
+    // funding strip's marker, where the model read a hidden number or date, in any case or spacing (FR-5 fix round 1, F-5)
+    if ([claim, quote, ...strings(asJson(fact.value)), ...(value.ok ? strings(value.value) : [])].some((text) => holdsId(text) || REMOVED_MARKER.test(text))) {
       withheld++;
       continue;
     }

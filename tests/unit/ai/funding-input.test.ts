@@ -226,6 +226,13 @@ describe("grantSafe, the grant strip", () => {
   });
   it("folds a range's dash as every strip does", () => {
     expect(grantSafe("FY 2026–2027")).toBe("FY 2026-2027");
+    // FR-5 fix round 1 (fr5-review.md F-4): a range of two full dates is kept, joined by the fold
+    expect(grantSafe("Project period 2024-01-01 - 2024-12-31")).toBe("Project period 2024-01-01-2024-12-31");
+    expect(grantSafe("Fiscal year 07-01-2024 - 06-30-2025")).toBe("Fiscal year 07-01-2024-06-30-2025");
+  });
+  // FR-5 fix round 1 (F-3): an unlabelled date after a person's role goes, the business's own date on the same line stays
+  it("removes the date after a person's role, and keeps a business event's", () => {
+    expect(grantSafe("Owner: Jane Doe, 07/04/1969; incorporated 03/15/2004")).toBe("Owner: Jane Doe, [removed]; incorporated 03/15/2004");
   });
   it("fundingSafeJson takes it for a JSON input", () => {
     expect(fundingSafeJson({ founded: "Incorporated 2004-03-15", owner: ["SSN 123-45-6789"] }, grantSafe)).toEqual({ founded: "Incorporated 2004-03-15", owner: ["SSN [removed]"] });

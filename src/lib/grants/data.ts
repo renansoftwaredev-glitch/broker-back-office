@@ -174,12 +174,12 @@ export async function loadFacts(supabase: Supabase, workspaceId: number): Promis
 
 // The workspace's linked documents, oldest first: the link, its vault row's name and status, and how many facts were read from it.
 export async function loadDocuments(supabase: Supabase, workspaceId: number): Promise<DocumentRecord[]> {
-  const [links, facts, consents] = await Promise.all([
+  const [links, facts, consents, runs] = await Promise.all([
     allRows(
       (from, to) =>
         supabase
           .from("grant_documents")
-          .select("id, vault_document_id, kind, text_status, scan_status, unscanned_ack_at, pages, created_at, vault_documents(file_name, status)")
+          .select("id, vault_document_id, kind, text_status, scan_status, unscanned_ack_at, pages, created_at, retried_at, vault_documents(file_name, status)")
           .eq("workspace_id", workspaceId)
           .order("id")
           .range(from, to),
@@ -197,18 +197,28 @@ export async function loadDocuments(supabase: Supabase, workspaceId: number): Pr
           .eq("workspace_id", workspaceId).is("revoked_at", null).order("id").range(from, to),
       "load the documents' permissions",
     ),
+    // FR-5 fix round 1 (F-6): each document's reading runs, oldest first, so the map below keeps its newest
+    allRows(
+      (from, to) => supabase.from("grant_ai_runs").select("document_id, error_code, created_at").eq("workspace_id", workspaceId).order("id").range(from, to),
+      "load the documents' reading runs",
+    ),
   ]);
+  const lastRun = new Map(runs.map((r) => [r.document_id, r]));
   const counts = new Map<number, number>();
   for (const f of facts) if (f.document_id !== null) counts.set(f.document_id, (counts.get(f.document_id) ?? 0) + 1);
   const consentOf = new Map(consents.map(({ document_id, ...c }) => [document_id, c as DocumentRecord["consent"]])); // scope: the table's check list
-  return links.map((g) => {
+  return links.map(({ retried_at, ...g }) => {
     const doc = one(g.vault_documents);
+    // only a run since staff last chose Try again says why the reading stands as it does
+    const run = lastRun.get(g.vault_document_id);
+    const current = run && (retried_at === null || Date.parse(run.created_at) > Date.parse(retried_at));
     return {
-      ...(g as Omit<DocumentRecord, "file_name" | "vault_status" | "facts" | "consent">), // text_status and scan_status: the table's own check lists
+      ...(g as Omit<DocumentRecord, "file_name" | "vault_status" | "facts" | "consent" | "last_code">), // text_status and scan_status: the table's own check lists
       file_name: doc?.file_name ?? "",
       vault_status: doc?.status ?? "disposed",
       facts: counts.get(g.vault_document_id) ?? 0,
       consent: consentOf.get(g.id) ?? null,
+      last_code: current ? run.error_code : null,
     };
   });
 }

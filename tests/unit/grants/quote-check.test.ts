@@ -132,6 +132,12 @@ describe("I-2: the strip's [removed] marker", () => {
   ])("withholds a fact with it in %s", (_where, proposed) => {
     expect(checkQuotes([proposed], page)).toMatchObject({ kept: [], withheld: 1, unsupported: 0 });
   });
+  // FR-5 fix round 1 (fr5-review.md F-5): in any case and with spaces inside
+  it("withholds it written [Removed] or [ removed ]", () => {
+    for (const marker of ["[Removed]", "[ removed ]"]) {
+      expect(checkQuotes([fact("Bakery LLC was founded on", { claim: `Bakery LLC was founded on ${marker} in Austin.` })], page)).toMatchObject({ kept: [], withheld: 1 });
+    }
+  });
   it("keeps the same fact written without it", () => {
     expect(checkQuotes([fact("Bakery LLC was founded on", { claim: "Bakery LLC was founded in Austin, Texas." })], page)).toMatchObject({ withheld: 0, unsupported: 0 });
   });

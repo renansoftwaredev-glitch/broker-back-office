@@ -7,7 +7,7 @@ import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
 import { PATTERN_MIN_AWARDS, type PatternNumbers, patternValue } from "@/lib/grants/awards/patterns";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, withoutDates } from "@/lib/grants/extract/quote-check";
+import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, REMOVED_MARKER, withoutDates } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 import {
@@ -182,7 +182,7 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
     if (banned !== null) return banned;
   }
   // FR-5 (merge review I-2): the funding strip's marker, where the model read a hidden number or date, is never saved
-  if ([c.text, c.needed_other ?? ""].some((words) => words.includes("[removed]"))) return "removed_marker";
+  if ([c.text, c.needed_other ?? ""].some((words) => REMOVED_MARKER.test(words))) return "removed_marker";
   if ([c.text, c.needed_other ?? ""].some(holdsId)) return "holds_id"; // the tables' sensitive-text triggers would refuse the save
   const needs = [c.needed_fact_key, c.needed_doc_kind, c.needed_other].filter((v) => v !== null);
   if (c.claim_type !== "missing_evidence" && needs.length > 0) return "needed_not_missing";

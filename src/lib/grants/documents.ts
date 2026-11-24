@@ -3,6 +3,7 @@
 // the workspace's, and it names one; never disposed; never a class that is not grant evidence), so the picker offers nothing the database
 // refuses. documentView says each linked document's real state in words: a file no scanner checked is "Not scanned for malware", and no
 // state ever says clean or scanned.
+import { AI_OFF_WORDS, JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { dayIn, dayWords, plural } from "@/lib/format";
 import { GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
 
@@ -85,6 +86,7 @@ export type DocumentRecord = {
   vault_status: string;
   facts: number;
   consent: ConsentRecord | null; // its newest permission not revoked
+  last_code: string | null; // FR-5 fix round 1 (F-6): its newest reading run's error code (grant_ai_runs), null for none or one that worked
 };
 export type DocAction = "read_anyway" | "retry" | "review" | "record_consent" | "revoke_consent";
 export type DocumentView = {
@@ -172,11 +174,14 @@ export function documentView(
       detail = "It may be a scan with no text in it. Try again, or enter its facts by hand.";
       actions = ["retry"];
       break;
-    case "failed":
+    case "failed": {
+      // FR-5 fix round 1 (F-6): stopped because AI, or its Grants job, is off: who can turn it back on, and no Try again, which fails again
+      const off = doc.last_code === "AI_OFF" ? AI_OFF_WORDS : doc.last_code !== null && Object.hasOwn(JOB_OFF_WORDS, doc.last_code) ? JOB_OFF_WORDS[doc.last_code as keyof typeof JOB_OFF_WORDS] : null;
       status = { words: "Could not read", tone: "danger" };
-      detail = "Try again, or enter its facts by hand.";
-      actions = ["retry"];
+      detail = off ?? "Try again, or enter its facts by hand.";
+      actions = off ? [] : ["retry"];
       break;
+    }
     case "blocked":
       status = BLOCKED;
       detail = blockedNow ? NOT_READ_HERE : "It was not read under your agency's earlier rule for files not scanned for malware.";

@@ -65,18 +65,45 @@ function datedAmounts(line: string): number {
   return rows;
 }
 
-// a full date in a year of birth: 1900 to 15 years ago
-const birthYear = (date: string, now = new Date().getUTCFullYear()) => (date.match(/\d{4}/g) ?? []).some((y) => Number(y) >= 1900 && Number(y) <= now - 15);
+// a full date in a year of birth: 1900 to `age` years ago (15 for fundingSafe's backstop)
+const birthYear = (date: string, age = 15, now = new Date().getUTCFullYear()) =>
+  (date.match(/\d{4}/g) ?? []).some((y) => Number(y) >= 1900 && Number(y) <= now - age);
 
-// Ruling FR-aw (merge review I-1): the long digit runs the grant strip leaves as written: years alone (a range, a fiscal year, a year
-// column), a full date with dashes or dots (ISO, or month first), an amount with cents or after "$", and an award or opportunity number
-// right after its capitals ("CPO-2012-2003041", "FY2025-2026"). Every other run (an unlabelled SSN, EIN or account number) is removed.
-// shortcut: shapes only; an award number after a space ("FAIN 12345678") or an amount with neither cents nor "$" is still removed, and a
-// capitals-and-dash label ("ACCT-0001234567") keeps its number. Widen or narrow the shapes if one is seen.
+// Ruling FR-aw (merge review I-1), FR-5 fix round 1 (fr5-review.md F-1, F-4; ruling FR-az): the long digit runs the grant strip leaves as
+// written: years alone (a range, a fiscal year, a year column), a full date with dashes or dots (ISO, or month first) and a range or column
+// of them, an amount with cents or after "$", and an award number (a year, a dash and more digits) right after capitals and a dash
+// ("CPO-2012-2003041") or after an award label ("Grant No. 2012-2003041"). None is kept within 24 characters after an ID, tax, account,
+// loan or card word ("SSN-123-45-6789", "ACCT-2012-1234567"). Every other run (an unlabelled SSN, EIN or account number) is removed.
+// shortcut: shapes only; an award number of another shape ("FAIN 12345678", "5R01CA123456-03"), a day-first date and an amount with neither
+// cents nor "$" are removed too (staff type them). Widen the shapes if one is needed.
 const YEAR = "(?:19|20)\\d\\d";
 const MD = "(?:0?[1-9]|1[0-2])[.-](?:0?[1-9]|[12]\\d|3[01])";
-const KEPT_RUN = new RegExp(`^(?:${YEAR}(?:[ .-]${YEAR})+|${YEAR}[.-]${MD}|${MD}[.-]${YEAR}|\\d+\\.\\d\\d)$`);
-const keptRun = (run: string, at: number, text: string) => KEPT_RUN.test(run) || /(?:\$\s?|[A-Z]-?)$/.test(text.slice(Math.max(0, at - 2), at));
+const DAY = `(?:${YEAR}[.-]${MD}|${MD}[.-]${YEAR})`;
+const KEPT_RUN = new RegExp(`^(?:${YEAR}(?:[ .-]${YEAR})+|${DAY}(?:[ -]${DAY})*|\\d+\\.\\d\\d)$`);
+const AWARD_RUN = new RegExp(`^${YEAR}-\\d{3,}(?:-\\d+)*$`);
+const AWARD_LABEL = /\b(?:award|grant|fain|agreement)(?:\s*(?:no\.?|number|#))?\s*:?\s*$/i;
+const SENSITIVE = /\b(?:ssn|ss#|itin|tin|ein|tax ?id|acct|account|a\/c|aba|routing|iban|checking|savings|loan|card)(?![a-z])/i;
+function keptRun(run: string, at: number, text: string): boolean {
+  const before = text.slice(Math.max(0, at - 24), at);
+  if (SENSITIVE.test(before)) return false;
+  return KEPT_RUN.test(run) || /\$\s?$/.test(before) || (AWARD_RUN.test(run) && (/[A-Z]{2,}-$/.test(before) || AWARD_LABEL.test(before)));
+}
+// FR-5 fix round 1 (F-2): with no full-date backstop in grant work, a birth label's date is found across one line break and a dotted leader
+// (80 characters), and past an age in brackets ("Birth (age 55): 07/04/1969"), as a form's text reads
+const GRANT_LABELLED_DATE = new RegExp(
+  `\\b(${BIRTH_LABEL}\\b(?:[^\\d\\n]|\\n(?!\\s*\\n)){0,80}?(?:\\(\\s*age\\s*\\d{1,3}\\s*\\)[^\\d\\n]{0,10})?)(?:${DATE}|\\d{6,8}\\b|\\d{1,2}\\s+\\d{1,2}\\s+\\d{2,4}\\b|${MONTH},?\\s+\\d{4}\\b)`,
+  "gi",
+);
+// FR-5 fix round 1 (F-3, ruling FR-az): grant work only: a full date in an adult's year of birth (1900 to 18 years ago) within 60 characters
+// after a person's role on its line, with no business event's word between them, is removed ("Owner: Jane Doe, 07/04/1969"); "Owner Jane
+// Doe founded the bakery on 03/15/2004" stays. "Applicant" and "member" name the business as often as a person, so they are not roles.
+// shortcut: English words only; an unworded founding date right after a role is removed too (fails closed: staff type it).
+const ROLE = "(?:co-owner|owner|president|ceo|cfo|partner|principal|officer|director|guarantor|spouse|signer|signatory|shareholder)";
+const EVENT =
+  /\b(?:found|incorporat|establish|form|organi[sz]|regist|charter|since|effective|expir|issu|appoint|elect|hire|join|start|open|began|begin|file|dated|sign|award|renew|certif|licen|operat)/i;
+const PERSON_DATE = new RegExp(`(\\b${ROLE}\\b)([^\\n]{0,60}?)\\b(${DATE})(?!\\d)`, "gi");
+const personDates = (text: string) =>
+  text.replace(PERSON_DATE, (whole: string, role: string, gap: string, date: string) => (!EVENT.test(gap) && birthYear(date, 18) ? `${role}${gap}${REMOVED}` : whole));
 
 function strip(text: string, grant: boolean): string {
   // re-review R1: the dated amounts are counted before the mask, whose digit runs can join an amount to the next row's date ("120.00 10-06")
@@ -84,9 +111,12 @@ function strip(text: string, grant: boolean): string {
     .split("\n")
     .map((line) => (datedAmounts(line) >= 2 ? REMOVED : line))
     .join("\n");
-  const labelled = (grant ? maskKeeping(rows, keptRun) : mask(rows)).replace(LABELLED_NUMBER, `$1${REMOVED}`).replace(LABELLED_DATE, `$1${REMOVED}`);
-  // FR-aw: an unlabelled full date stays in grant work (a founding date, an expiry); a labelled birth date went just above
-  return (grant ? labelled : labelled.replace(ANY_DATE, (date) => (birthYear(date) ? REMOVED : date)))
+  const labelled = (grant ? maskKeeping(rows, keptRun) : mask(rows))
+    .replace(LABELLED_NUMBER, `$1${REMOVED}`)
+    .replace(grant ? GRANT_LABELLED_DATE : LABELLED_DATE, `$1${REMOVED}`);
+  // FR-aw: an unlabelled full date stays in grant work (a founding date, an expiry) unless it follows a person's role (F-3); a labelled
+  // birth date went just above
+  return (grant ? personDates(labelled) : labelled.replace(ANY_DATE, (date) => (birthYear(date) ? REMOVED : date)))
     .replace(STATEMENT_LINE, REMOVED)
     .replace(DATED_LINE, REMOVED)
     .replace(TRANSACTION_LINE, REMOVED);
