@@ -775,3 +775,12 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - M5 is recorded as a known limit. M6, M9, M10, M11, M13 and M14 are deferred to the report's limits or the final merge.
   - Why: M1, M2 and M4 are what an operator sees on stale research; M3 makes S3-d true.
   - Cost if wrong: one more review round.
+- Delta fixes: implementer DONE_WITH_CONCERNS, commit f5324678 (migration 20261120003700, applied with `migration up --local`, no reset).
+  - Runs: typecheck and lint clean; unit 13,527 with the 2 baselines (the admin-client guard row was fixed, 37/37 alone); pgTAP 329 files with only the 3 WL2 stack baselines; eval 131; writer integration 99/99; writer e2e 17/17 (one B3 retry).
+  - Concerns accepted:
+    - The live journey integration test now runs the re-check the fact edit queues, in place of the `restoreBrief` shortcut, which M2 exposed.
+    - On M1, refused buttons are hidden on three pages, with the note giving the reason; the plan page draws them unusable, with the reason.
+    - New words at internal review: "Send the text back to drafting, then take the new research."
+    - The M3 fixture cases are pins, never red.
+  - Next's dev output asks to run `next upgrade --agent=security`. It was not run (house rule); it is passed to Renan, and the final merge brings origin/main's next 16.4.6.
+- Delta fixes re-review dispatched (sonnet).
