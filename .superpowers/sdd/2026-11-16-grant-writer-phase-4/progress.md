@@ -749,3 +749,7 @@ What is actually built and tested (F6). The spec and plan describe targets; this
     - The other three jobs still filter their re-run checks by prompt version (deferred to the final review; same class as M1).
     - The `too_large` words have no e2e case; W10 checks them.
 - FW-f re-review dispatched (sonnet), package `review-157facc53..23681f116.diff`.
+- FW-f: fix round 1/5 (7 addressed, 0 open: FW-f-e, guard sizing, FW-f-d, I3, M1, M3 to M6; commits 157facc5..23681f11). Re-review (sonnet, `task-fwf-rereview-1.md`): no new Critical or Important breakage. Minors, deferred to the final review: one short lowercase word of the request could survive the scrub; non-English text can exceed one token per character.
+- FW-f: complete apart from step 4 (one successful plan call), which waits for the Anthropic workspace usage limit (Renan, or the reset on 2026-12-01).
+- WL2: brief 246 approved ($4.08). The writer part waits on the same usage limit. The stack keeps WL2's data, so no database reset happens and the final-merge sync waits (M-b).
+- While that waits: a polish batch of Task 27 M1 (the empty "Research and AI rule" card heading on a live application waiting for Start writing) and M2 (each Phase 3 block gets its own words, not the brief's).
