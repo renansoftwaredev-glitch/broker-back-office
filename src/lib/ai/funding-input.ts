@@ -88,10 +88,11 @@ function keptRun(run: string, at: number, text: string): boolean {
   if (SENSITIVE.test(before)) return false;
   return KEPT_RUN.test(run) || /\$\s?$/.test(before) || (AWARD_RUN.test(run) && (/[A-Z]{2,}-$/.test(before) || AWARD_LABEL.test(before)));
 }
-// FR-5 fix round 1 (F-2): with no full-date backstop in grant work, a birth label's date is found across one line break and a dotted leader
-// (80 characters), and past an age in brackets ("Birth (age 55): 07/04/1969"), as a form's text reads
+// FR-5 fix round 1 (F-2): with no full-date backstop in grant work, a birth label's date is found across a dotted leader (80 characters a
+// line) and past an age in brackets ("Birth (age 55): 07/04/1969"), as a form's text reads; fix round 2 (ruling FR-bb): across up to two
+// line breaks, so a blank line between them ("Date of birth:\n\n07/04/1969") or an age on its own line splits nothing
 const GRANT_LABELLED_DATE = new RegExp(
-  `\\b(${BIRTH_LABEL}\\b(?:[^\\d\\n]|\\n(?!\\s*\\n)){0,80}?(?:\\(\\s*age\\s*\\d{1,3}\\s*\\)[^\\d\\n]{0,10})?)(?:${DATE}|\\d{6,8}\\b|\\d{1,2}\\s+\\d{1,2}\\s+\\d{2,4}\\b|${MONTH},?\\s+\\d{4}\\b)`,
+  `\\b(${BIRTH_LABEL}\\b[^\\d\\n]{0,80}?(?:\\n[^\\d\\n]{0,80}?){0,2}(?:\\(\\s*age\\s*\\d{1,3}\\s*\\)[^\\d]{0,10})?)(?:${DATE}|\\d{6,8}\\b|\\d{1,2}\\s+\\d{1,2}\\s+\\d{2,4}\\b|${MONTH},?\\s+\\d{4}\\b)`,
   "gi",
 );
 // FR-5 fix round 1 (F-3, ruling FR-az): grant work only: a full date in an adult's year of birth (1900 to 18 years ago) within 60 characters

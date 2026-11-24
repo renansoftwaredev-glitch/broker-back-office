@@ -175,11 +175,12 @@ export function documentView(
       actions = ["retry"];
       break;
     case "failed": {
-      // FR-5 fix round 1 (F-6): stopped because AI, or its Grants job, is off: who can turn it back on, and no Try again, which fails again
+      // FR-5 fix round 1 (F-6): stopped because AI, or its Grants job, is off: who can turn it back on. Fix round 2 (N-1, ruling FR-bb): Try
+      // again stays, since this row cannot tell that the switch is back on; a retry while it is off fails with the same words
       const off = doc.last_code === "AI_OFF" ? AI_OFF_WORDS : doc.last_code !== null && Object.hasOwn(JOB_OFF_WORDS, doc.last_code) ? JOB_OFF_WORDS[doc.last_code as keyof typeof JOB_OFF_WORDS] : null;
       status = { words: "Could not read", tone: "danger" };
       detail = off ?? "Try again, or enter its facts by hand.";
-      actions = off ? [] : ["retry"];
+      actions = ["retry"];
       break;
     }
     case "blocked":

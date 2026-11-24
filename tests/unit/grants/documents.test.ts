@@ -132,12 +132,12 @@ describe("documentView says the real state (T11-i)", () => {
     expect(view({ text_status: "failed" }).actions).toEqual(["read_anyway", "retry"]);
   });
 
-  // FR-5 fix round 1 (fr5-review.md F-6): a read stopped by AI off, or its Grants job off, says which switch and offers no Try again (it
-  // would fail again while the switch is off)
-  test("a read stopped by AI off names the switch and offers no Try again", () => {
+  // FR-5 fix round 1 (fr5-review.md F-6), fix round 2 (re-review N-1, ruling FR-bb): a read stopped by AI off, or its Grants job off, says
+  // which switch and still offers Try again: the row cannot tell that the switch is back on, and a retry while it is off fails with the same words
+  test("a read stopped by AI off names the switch and still offers Try again", () => {
     const acked = { unscanned_ack_at: "2026-11-14T15:01:00Z", text_status: "failed" as const };
-    expect(view({ ...acked, last_code: "AI_OFF" })).toMatchObject({ status: { words: "Could not read" }, detail: AI_OFF_WORDS, actions: [] });
-    expect(view({ ...acked, last_code: "AI_JOB_OFF_GRANTS" })).toMatchObject({ detail: JOB_OFF_WORDS.AI_JOB_OFF_GRANTS, actions: [] });
+    expect(view({ ...acked, last_code: "AI_OFF" })).toMatchObject({ status: { words: "Could not read" }, detail: AI_OFF_WORDS, actions: ["retry"] });
+    expect(view({ ...acked, last_code: "AI_JOB_OFF_GRANTS" })).toMatchObject({ detail: JOB_OFF_WORDS.AI_JOB_OFF_GRANTS, actions: ["retry"] });
     expect(view({ ...acked, last_code: "AI_REFUSED" })).toMatchObject({ detail: "Try again, or enter its facts by hand.", actions: ["retry"] });
     expect(AI_OFF_WORDS).toBe(CODE_MESSAGES.AI001); // one sentence for the panel and every other screen
   });
