@@ -64,7 +64,7 @@ describe("runReserve", () => {
   const none = { extract: [], support: [], infer: [] };
   it("adds every batch's calls and the analysis call, each at its own worst case", () => {
     const calls = { extract: [section, section], support: [section], infer: [{ systemChars: 0, inputChars: 0, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer }] };
-    expect(runReserve(calls, models)).toBe(3 * 40 * CENT + 24 * CENT); // three 20,000-character calls at 16,000 max tokens, and 12,000 output tokens
+    expect(runReserve(calls, models)).toBe(3 * 40 * CENT + 32 * CENT); // three 20,000-character calls at 16,000 max tokens, and 16,000 output tokens
   });
   it("is zero, and the words say it uses none, only when every call of the run is cached, the analysis included", () => {
     expect(runReserve(none, models)).toBe(0);

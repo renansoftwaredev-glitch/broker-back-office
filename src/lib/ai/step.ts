@@ -388,8 +388,10 @@ export const GRANT_FACTS_MAX_TOKENS = 20_000;
 // 8,000 output tokens after 56 s ($0.20). FR-4's linear estimate (about 800 + 0.19 tokens a character, about 4,600 at 20,000 characters) is at least
 // 1.75 times too low for dense sections, so the cap is 16,000. It stays under the SDK's non-streaming guard (21,333). A full 16,000-token answer in
 // the 240 s timeout needs 67 tokens a second; the measured speed was about 140 a second, but the slowest speed is unmeasured. 240 s still fits
-// CALL_ROOM_MS (255 s) and the worker route's 300 s
-export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 12_000, grant_brief: 12_000 } as const;
+// CALL_ROOM_MS (255 s) and the worker route's 300 s.
+// FR-ax (L1): infer `doe-de-foa-0003647-aspect` (258 items, 42,391 characters) failed with AI_BAD_OUTPUT at 12,000; the same call retried answered with
+// 7,738 output tokens, so answer length varies widely. Extract's largest real call wrote 11,464 tokens. Infer and brief get 16,000 too (same 240 s)
+export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 16_000 } as const;
 export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
