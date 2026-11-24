@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { AiError } from "@/lib/ai/step";
 import { goldHash } from "../../grants/evals/baseline";
 import { guardLiveRun, type LiveAnswer, main, planLiveRun, writeNew } from "../../../scripts/grants-eval-live";
 import { loadSets, plannedCalls } from "../../../scripts/grants-eval-live-plan";
@@ -156,6 +157,16 @@ describe("the live-run script's main", () => {
     });
   });
 
+  // FR-6 round 2: a failed call is billed too (AI_BAD_OUTPUT on a cut-off answer), so its cost goes into the total and the stop line
+  it("counts a failed call's billed cost and names it in the stop line", async () => {
+    const fails = vi.fn(async () => {
+      throw new AiError("AI_BAD_OUTPUT", null, null, { model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 7_000_000 });
+    });
+    out.mockClear();
+    expect(await main(["--run", "L1", "--budget", "100000"], ok, { ...deps, request: fails, exists: () => false })).toBe(1);
+    expect(out).toHaveBeenLastCalledWith(expect.stringMatching(/^Stopped at grant_extract .+: AI_BAD_OUTPUT, billed \$0\.07\. Spent \$0\.07 in all\./));
+  });
+
   it("stops before the next request once recorded spend passes the budget", async () => {
     const cents = planLiveRun("L1", sets).estimateCents;
     const spend = vi.fn(async () => ({ output: { items: [] }, model: "m", tokens: { input: 1, output: 1 }, costMicrocents: cents * 1_000_000 }));
@@ -174,6 +185,28 @@ describe("the live-run script's main", () => {
       const more = plannedCalls("L1", sets, ["e4", "sba-sbdc-kansas-2027#1"]).filter((c) => c.kind === "grant_extract").map((c) => c.key);
       expect(more.sort()).toEqual([...e4Keys, "sba-sbdc-kansas-2027#1"].sort());
       expect(planLiveRun("L1", sets, ["e4"]).estimateCents).toBeLessThan(planLiveRun("L1", sets).estimateCents);
+    });
+
+    // FR-6 round 2 (ruling FR-bd): a whole document's calls, infer included, so every extract-based bar can be rerun in batches; never a brief
+    it("a document's name selects all its sections, and infer runs on each document whose sections are all named", () => {
+      const usda = plannedCalls("L1", sets, ["usda-rcdi-2025"]);
+      expect(usda.filter((c) => c.kind === "grant_extract").map((c) => c.key).sort()).toEqual(["usda-rcdi-2025#1", "usda-rcdi-2025#2", "usda-rcdi-2025#3"]);
+      expect(usda.filter((c) => c.kind === "grant_infer").map((c) => c.key)).toEqual(["usda-rcdi-2025"]);
+      expect(plannedCalls("L1", sets, ["e10/P1"]).filter((c) => c.kind === "grant_infer").map((c) => c.key)).toEqual(["e10/P1"]);
+      expect(plannedCalls("L1", sets, ["usda-rcdi-2025#1", "usda-rcdi-2025#2"]).some((c) => c.kind === "grant_infer")).toBe(false);
+      // every set named: L1's extract, support and infer calls, and no brief
+      const all = plannedCalls("L1", sets, ["e1", "e3", "e4", "e10"]);
+      const l1 = plannedCalls("L1", sets).filter((c) => c.kind !== "grant_brief");
+      expect(all.map((c) => `${c.kind} ${c.key}`).sort()).toEqual(l1.map((c) => `${c.kind} ${c.key}`).sort());
+    });
+
+    it("main asks a whole document's infer call after its extract and support calls, and no brief", async () => {
+      const asked = vi.fn<(call: { kind: string; input: string }) => Promise<LiveAnswer>>(async (call) => ({
+        output: call.kind === "grant_extract" ? { items: [{ part: "eligibility", text: "t", quote: "q", value_json: null }] } : call.kind === "grant_support" ? { answers: [] } : { items: [] },
+        model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 5,
+      }));
+      expect(await main(["--run", "L1", "--budget", "100000", "--only", "e10/P1", "--tag", "t"], ok, { ...deps, request: asked, exists: () => false, write: () => {} })).toBe(0);
+      expect(asked.mock.calls.map((c) => c[0].kind)).toEqual(["grant_extract", "grant_support", "grant_infer"]);
     });
 
     it("refuses a name that selects no section, and a tag that is not a plain name, before any request", async () => {

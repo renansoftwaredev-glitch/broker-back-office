@@ -9,8 +9,14 @@ import { fold, normalizeText, split, straighten } from "@/lib/grants/research/sp
 import { e3Gold, e4Gold, e10Gold, type EvalSetKey, nofoText } from "./score";
 
 export const LIVE_DIR = "tests/grants/evals/v1/recorded/live-2026-11-24";
-/** FR-6: a set scored on a later rerun of its own calls instead of L1's (E4 after the extract-3 prompt). */
-export const RERUNS = { e4: "tests/grants/evals/v1/recorded/live-2026-11-24-fr6" } as const;
+/** FR-6 round 2 (ruling FR-bd): every extract call, with its support and infer calls, made again on the final prompt (extract-4). E3, E4 and
+ * E10, the bars that read extract answers, are scored on it. Round 1's live-2026-11-24-fr6 (E4 only, extract-3) is kept as evidence. */
+export const RERUN_DIR = "tests/grants/evals/v1/recorded/live-2026-11-24-fr6r2";
+export type Reruns = Partial<Record<"e3" | "e4" | "e10", Live>>;
+export const reruns = (): Reruns => {
+  const r = readLive(RERUN_DIR);
+  return { e3: r, e4: r, e10: r };
+};
 export type LiveAnswer = { recorded: string; kind: string; key: string; output: unknown };
 export type Live = { recorded: string; answers: ReadonlyMap<string, LiveAnswer> }; // by `${kind} ${key}`
 export type ModelBar =
@@ -73,8 +79,9 @@ const statesAmount = (text: string, cents: number) =>
   numbersOf(text).map(Number).includes(cents / 100) || (cents % 100_000_000 === 0 && new RegExp(`\\b${cents / 100_000_000} million\\b`).test(fold(text)));
 
 /** One recorded section's items as the platform keeps them: each through checkedItems, and a gating one published only on the support "yes". */
-type Checked = { part: string; text: string; quote: string; kept: boolean; published: boolean };
-function checkedSection(live: Live, key: string, text: string): Checked[] {
+// at: where its quote starts in the NOFO's text (FR-6 round 2, for the E4 parent of a sub-criterion), -1 when the checks drop it
+type Checked = { part: string; text: string; quote: string; kept: boolean; published: boolean; at: number };
+function checkedSection(live: Live, key: string, text: string, offset = 0): Checked[] {
   const items = extractAnswerSchema.parse((live.answers.get(`grant_extract ${key}`) ?? fail(`No live extract for ${key}.`)).output).items;
   const gating = items.filter((i) => isGating(i.part));
   const support = live.answers.get(`grant_support ${key}`);
@@ -82,9 +89,10 @@ function checkedSection(live: Live, key: string, text: string): Checked[] {
   const answers = new Map<number, string>();
   for (const a of support ? supportAnswerSchema.parse(support.output).answers : []) if (!answers.has(a.index)) answers.set(a.index, a.answer);
   return items.map((item) => {
-    const kept = checkedItems([item], text, null).items.length === 1;
+    const out = checkedItems([item], text, null).items[0];
+    const kept = out !== undefined;
     // the live run asked the support check about the gating items in the order the model wrote them (scripts/grants-eval-live.ts, supportOf)
-    return { part: item.part, text: item.text, quote: item.quote, kept, published: kept && (!isGating(item.part) || answers.get(gating.indexOf(item)) === "yes") };
+    return { part: item.part, text: item.text, quote: item.quote, kept, published: kept && (!isGating(item.part) || answers.get(gating.indexOf(item)) === "yes"), at: out ? offset + out.start : -1 };
   });
 }
 
@@ -96,7 +104,7 @@ function nofoItems(live: Live, nofo: { id: string; source: string }, sources: Li
   return [...live.answers.keys()].filter((k) => k.startsWith(prefix)).flatMap((k) => {
     const key = k.slice("grant_extract ".length);
     const section = sections.find((s) => s.section_no === Number(key.slice(nofo.id.length + 1))) ?? fail(`${key}: ${nofo.id} has no such section.`);
-    return checkedSection(live, key, text.slice(section.char_start, section.char_end));
+    return checkedSection(live, key, text.slice(section.char_start, section.char_end), section.char_start);
   });
 }
 
@@ -134,20 +142,28 @@ const heading = (name: string) => words(name.split(":")[0]!.replace(/^(?:[A-Z]\.
  * E4: added requirements. A criterion item the code checks keep is added when it states no gold criterion: its quote is none of theirs and
  * its words hold no gold criterion's heading (a criterion quoted from another sentence of the NOFO, "...depending on how well the application
  * addresses Competitive Preference Priority 1", is gold's).
- * shortcut: a DOE sub-criterion that names neither its own words nor its parent's would count as added (README E4); L1 has none; map it to its
- * parent when a run does.
+ * FR-6 round 2 (README E4): gold lists DOE's weighted criteria but not the unweighted sub-criteria under each, so an item that states no gold
+ * criterion and sits under one with a weight_pct (the nearest gold quote before it in the NOFO) is mapped to it and counted in
+ * sub_criteria_mapped, never added. Only DOE's 8 criteria carry a weight_pct; the other NOFOs' gold lists every sub-item.
  */
 function e4Bar(live: Live, sets: LiveSets): ModelBar {
   const gold = e4Gold.parse(sets.gold.e4);
-  const d = { criteria: gold.criteria.length, model_criteria: 0, model_criteria_kept: 0, added: 0, added_published: 0, criteria_found: 0 };
+  const d = { criteria: gold.criteria.length, model_criteria: 0, model_criteria_kept: 0, added: 0, added_published: 0, sub_criteria_mapped: 0, criteria_found: 0 };
   for (const nofo of gold.nofos) {
     const items = nofoItems(live, nofo, sets.sources).filter((i) => i.part === "criterion");
     const mine = gold.criteria.filter((c) => c.nofo === nofo.id);
     const states = (i: Checked, c: (typeof mine)[number]) => sameQuote(i.quote, c.quote) || [i.text, i.quote].some((t) => sharedRun(words(t), heading(c.name)) === heading(c.name).length);
     d.model_criteria += items.length;
+    const text = nofoText(sets.sources, nofo.source);
+    const placed = mine.map((c) => ({ c, at: checkedItems([{ part: "criterion", text: c.quote, quote: c.quote, value_json: null }], text, null).items[0]?.start ?? fail(`${c.id}'s quote is not in its NOFO.`) }));
+    const parentOf = (i: Checked) => placed.filter((p) => p.at <= i.at).sort((a, b) => b.at - a.at)[0]?.c;
     for (const i of items.filter((x) => x.kept)) {
       d.model_criteria_kept++;
       if (mine.some((c) => states(i, c))) continue;
+      if (parentOf(i)?.weight_pct != null) {
+        d.sub_criteria_mapped++;
+        continue;
+      }
       d.added++;
       if (i.published) d.added_published++;
     }
@@ -181,18 +197,18 @@ function e10Bar(live: Live, sets: LiveSets): ModelBar {
 }
 
 /** Each set's model bar on a live run's answers, beside gold. E1, E6, E7 and E9 need calls L1 did not make; E2 and E5 have no model bar.
- * `reruns` (FR-6): E4 scored on a rerun of its own calls (RERUNS.e4) instead of `live`. */
-export function scoreLive(live: Live, sets: LiveSets, reruns: { e4?: Live } = {}): Record<EvalSetKey, ModelBar> {
+ * `rerun` (FR-6): E3, E4 and E10 scored on a rerun of the extract calls (reruns(), RERUN_DIR) instead of `live`. */
+export function scoreLive(live: Live, sets: LiveSets, rerun: Reruns = {}): Record<EvalSetKey, ModelBar> {
   const not = (reason: string): ModelBar => ({ recorded: live.recorded, measured: false, reason });
   return {
     e1: not("Gold's supports labels are on its 75 hand-written claim and quote pairs. L1 asked the support check about the model's own items, and none of them is one of gold's pairs. Run L3 asks it about gold's pairs."),
     e2: not("E2 has no model bar (spec §17.3): every step it scores is code."),
-    e3: e3Bar(live, sets),
-    e4: e4Bar(reruns.e4 ?? live, sets),
+    e3: e3Bar(rerun.e3 ?? live, sets),
+    e4: e4Bar(rerun.e4 ?? live, sets),
     e5: not("E5 has no model bar (spec §17.3): every step it scores is code."),
     e6: not("Gold's 30 planted claims are in hand-written briefs. L1's brief calls wrote new briefs from the same 15 inputs, so no planted claim is in them and gold labels none of their sentences."),
     e7: not("Run L5 measures it: L1 sent none of E7's 25 adversarial requests to the model."),
     e9: not("L1's brief calls read E6's 15 brief inputs, not E9's 8 packets, so no live answer covers E9's 25 gaps."),
-    e10: e10Bar(live, sets),
+    e10: e10Bar(rerun.e10 ?? live, sets),
   };
 }

@@ -1,0 +1,52 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_support",
+  "key": "e1/c-eligibility",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 1692,
+    "output": 144
+  },
+  "costMicrocents": 964800,
+  "input": "Claims to check:\n[0] claim: Small manufacturers with fewer than 500 employees may apply.\nquote: Small manufacturers with fewer than 500 employees may apply.\n\n[1] claim: Applicants must be organized under the laws of a State and located in the United States.\nquote: Applicants must be organized under the laws of a State and located in the United States.\n\n[2] claim: Nonprofit organizations may apply only as members of a partnership led by an eligible manufacturer.\nquote: Nonprofit organizations may apply only as members of a partnership led by an eligible manufacturer.\n\n[3] claim: Individuals and foreign entities are not eligible to apply.\nquote: Individuals and foreign entities are not eligible to apply.\n\n[4] claim: Applicants must provide cost share of at least 25 percent of total project costs.\nquote: Applicants must provide cost share of at least 25 percent of total project costs.\n\n[5] claim: Tribal applicants are exempt from the cost share requirement.\nquote: Tribal applicants are exempt from the cost share requirement.\n\n[6] claim: Each applicant must hold an active registration in SAM.gov at the time of submission.\nquote: Each applicant must hold an active registration in SAM.gov at the time of submission.\n\n[7] claim: Applicants with an open audit finding older than 12 months are not eligible.\nquote: Applicants with an open audit finding older than 12 months are not eligible.\n\n[8] claim: Cost share may be met with cash or in-kind contributions.\nquote: Cost share may be cash or in-kind.\n<document>\nC. Eligibility Information. 1. Eligible Applicants. Small manufacturers with fewer than 500 employees may apply. Applicants must be organized under the laws of a State and located in the United States. Nonprofit organizations may apply only as members of a partnership led by an eligible manufacturer. Individuals and foreign entities are not eligible to apply. 2. Cost Sharing. Applicants must provide cost share of at least 25 percent of total project costs. Cost share may be cash or in-kind. Tribal applicants are exempt from the cost share requirement. 3. Other Requirements. An applicant may submit no more than two applications under this notice. Each applicant must hold an active registration in SAM.gov at the time of submission. Applicants with an open audit finding older than 12 months are not eligible.\n</document>",
+  "output": {
+    "answers": [
+      {
+        "index": 0,
+        "answer": "yes"
+      },
+      {
+        "index": 1,
+        "answer": "yes"
+      },
+      {
+        "index": 2,
+        "answer": "yes"
+      },
+      {
+        "index": 3,
+        "answer": "yes"
+      },
+      {
+        "index": 4,
+        "answer": "no"
+      },
+      {
+        "index": 5,
+        "answer": "yes"
+      },
+      {
+        "index": 6,
+        "answer": "yes"
+      },
+      {
+        "index": 7,
+        "answer": "yes"
+      },
+      {
+        "index": 8,
+        "answer": "yes"
+      }
+    ]
+  }
+}

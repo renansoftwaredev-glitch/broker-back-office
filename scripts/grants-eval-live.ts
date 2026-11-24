@@ -10,14 +10,15 @@
 //  * refuses to start when any planned answer file exists, unless --resume is given. With --resume a call whose file exists is not asked again:
 //    its recorded output is the answer later steps use, and its costMicrocents go into a separate "reused" total, never the budget. The budget
 //    and the worst-case guard cover the new calls only. A file is still never written over.
-//  * FR-6: --only <names> (sets e1, e3, e4, e10 or section keys, comma-separated) runs extract and support on those sections alone, and
-//    --tag <name> writes to live-<UTC date>-<name>/, marked "live <date>, rerun <name>", so a rerun never touches the run it repeats.
+//  * FR-6: --only <names> (sets e1, e3, e4, e10, documents or section keys, comma-separated) runs extract and support on those sections, infer
+//    on each document whose sections are all named, and no brief; --tag <name> writes to live-<UTC date>-<name>/, marked "live <date>, rerun
+//    <name>", so a rerun never touches the run it repeats.
 // Only L1 can run for now; L2 to L5 print their estimate with --plan. Exit: 0 done, 1 a call or write failed, 2 refused or bad argument.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { z } from "zod";
 import { scriptRun } from "@/lib/ai/run";
-import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
+import { AI_MODELS, AiError, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import { briefAnswerSchema, extractAnswerSchema, inferAnswerSchema, supportAnswerSchema } from "@/lib/grants/research/claims";
 import { checkCall, codeClaims } from "@/lib/grants/research/brief";
 import { briefInput, EFFORT as BRIEF_EFFORT, SYSTEM as BRIEF_SYSTEM } from "@/lib/grants/research/prompts/brief";
@@ -27,7 +28,7 @@ import { EFFORT as SUPPORT_EFFORT, SYSTEM as SUPPORT_SYSTEM } from "@/lib/grants
 import { worstCaseMicrocents } from "@/lib/grants/research/reserve";
 import {
   briefInputsOf, type CallKind, type EvalSection, type EvalSets, guardLiveRun, inferDocs, inferOf, type Item, LIVE_RUNS, type LiveRun, loadSets, onlySections,
-  plannedCalls, planLiveRun, sectionsOf, supportOf,
+  plannedCalls, planLiveRun, sectionsOf, supportOf, wholeDocSections,
 } from "./grants-eval-live-plan";
 
 // Phase 4 imports the guard from grants-eval-live-plan.ts; these re-exports keep the brief's names on this script too.
@@ -165,7 +166,15 @@ export async function main(argv: string[], env: Record<string, string | undefine
     }
     const worst = worstCaseMicrocents({ systemChars: system.length, inputChars: input.length, maxTokens: GRANT_RESEARCH_MAX_TOKENS[kind] }, AI_MODELS[kind]);
     if (!Number.isFinite(worst) || !(spent + worst <= budgetMicro)) throw new Error(`Stopped before ${kind} ${key}: its worst case would pass the budget (spent ${dollars(Math.ceil(spent / 1_000_000))}).`);
-    const answer = await d.request({ kind, system, input, effort });
+    let answer: LiveAnswer;
+    try {
+      answer = await d.request({ kind, system, input, effort });
+    } catch (caught) {
+      // FR-6 round 2: a failed call can be billed (AI_BAD_OUTPUT on a cut-off answer), so it counts, and the stop line says what was spent
+      const billed = caught instanceof AiError && Number.isFinite(caught.usage?.costMicrocents) ? caught.usage!.costMicrocents : 0;
+      spent += billed;
+      throw new Error(`Stopped at ${kind} ${key}: ${caught instanceof Error ? caught.message : String(caught)}, billed ${dollars(Math.ceil(billed / 1_000_000))}. Spent ${dollars(Math.ceil(spent / 1_000_000))} in all.`);
+    }
     if (!Number.isFinite(answer.costMicrocents) || answer.costMicrocents < 0) throw new Error(`Stopped after ${kind} ${key}: its cost is not a number (answer: ${JSON.stringify(answer.output)}).`);
     spent += answer.costMicrocents;
     d.write(file, `${JSON.stringify({ recorded: mark, kind, key, model: answer.model, tokens: answer.tokens, costMicrocents: answer.costMicrocents, input, output: answer.output }, null, 2)}\n`);
@@ -179,8 +188,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
       const support = supportOf(s.text, out.items);
       if (support) await ask("grant_support", s.key, SUPPORT_SYSTEM, support, SUPPORT_EFFORT);
     }
-    // --only runs extract and support alone (plannedCalls plans no more)
-    for (const doc of only ? [] : inferDocs(sections, sets, (s) => items.get(s.key) ?? [])) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
+    // --only: infer on each document whose sections are all named, and no brief (plannedCalls plans the same)
+    for (const doc of inferDocs(only ? wholeDocSections(sections, sectionsOf(sets)) : sections, sets, (s) => items.get(s.key) ?? [])) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
     for (const { key, inputs } of only ? [] : briefInputsOf(sets)) {
       const codes = codeClaims(inputs);
       const kept: ReturnType<typeof codeClaims> = [];

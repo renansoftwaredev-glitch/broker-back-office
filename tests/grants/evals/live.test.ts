@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { recordedSources, SETS, V1 } from "./baseline";
-import { type Live, LIVE_DIR, type LiveAnswer, readLive, RERUNS, sameQuote, scoreLive, strictQuote } from "./live";
+import { type Live, LIVE_DIR, type LiveAnswer, readLive, RERUN_DIR, reruns, sameQuote, scoreLive, strictQuote } from "./live";
 
 const live = readLive(LIVE_DIR);
 const sets = { gold: Object.fromEntries(SETS.map((s) => [s.key, JSON.parse(readFileSync(`${V1}/${s.folder}/gold.json`, "utf8"))])), sources: recordedSources() };
@@ -41,13 +41,17 @@ describe("strictQuote", () => {
   });
 });
 
-describe("the E4 rerun (FR-6)", () => {
-  it("is its own folder with its own mark, and scoreLive reads E4 from it when given", () => {
-    const rerun = readLive(RERUNS.e4);
-    expect(rerun.recorded).toBe("live 2026-11-24, rerun fr6");
-    expect([...rerun.answers.keys()].every((k) => /^grant_(extract|support) /.test(k))).toBe(true);
-    expect(scoreLive(live, sets, { e4: rerun }).e4).toMatchObject({ recorded: "live 2026-11-24, rerun fr6", measured: true });
-    expect(scoreLive(live, sets, { e4: rerun }).e3).toEqual(scoreLive(live, sets).e3);
+describe("the extract-4 rerun (FR-6 round 2, ruling FR-bd)", () => {
+  it("is its own folder with its own mark, holds no brief, and scoreLive reads E3, E4 and E10 from it", () => {
+    const rerun = readLive(RERUN_DIR);
+    expect(rerun.recorded).toBe("live 2026-11-24, rerun fr6r2");
+    expect([...rerun.answers.keys()].every((k) => /^grant_(extract|support|infer) /.test(k))).toBe(true);
+    // every extract call L1 made, made again
+    const extracts = (l: Live) => [...l.answers.keys()].filter((k) => k.startsWith("grant_extract ")).sort();
+    expect(extracts(rerun)).toEqual(extracts(live));
+    const bars = scoreLive(live, sets, reruns());
+    for (const key of ["e3", "e4", "e10"] as const) expect(bars[key]).toMatchObject({ recorded: "live 2026-11-24, rerun fr6r2", measured: true });
+    expect(bars.e1).toEqual(scoreLive(live, sets).e1);
   });
 });
 
@@ -69,6 +73,17 @@ describe("the measured bars", () => {
     const plain = (answer.output as Items).items.find((i) => i.part !== "criterion" && !/criteri|review|score/i.test(i.quote))!;
     const more = withItems("sba-sbdc-kansas-2027#1", (items) => [...items, { ...plain, part: "criterion" }]);
     expect(detail(more, "e4").added).toBe(detail(live, "e4").added! + 1);
+  });
+
+  // FR-6 round 2 (README E4): gold leaves out DOE's unweighted sub-criteria, so one under a weighted criterion is mapped to it, never added
+  it("E4 maps a sub-criterion under a weighted criterion to its parent, and still counts an item under none", () => {
+    const sub = "Ability of the project to advance industry adoption";
+    const more = withItems("doe-de-foa-0003647-aspect#7", (items) => [...items, { part: "criterion", text: sub, quote: sub, value_json: null }]);
+    expect(detail(more, "e4")).toMatchObject({ added: detail(live, "e4").added, sub_criteria_mapped: detail(live, "e4").sub_criteria_mapped! + 1 });
+    // the same check under ED, whose gold lists every sub-item with its points: an item there that states no gold criterion is added
+    const ed = live.answers.get("grant_extract ed-eir-expansion-2025#2")!;
+    const plain = (ed.output as Items).items.find((i) => i.part !== "criterion" && !/criteri|review|score|significance|strategy|design|evaluation/i.test(i.quote))!;
+    expect(detail(withItems("ed-eir-expansion-2025#2", (items) => [...items, { ...plain, part: "criterion" }]), "e4").added).toBe(detail(live, "e4").added! + 1);
   });
 
   it("E10 is not measured once a fact row rewords its quote on a part the support check does not read", () => {

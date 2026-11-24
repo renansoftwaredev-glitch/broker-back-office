@@ -1,0 +1,172 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_extract",
+  "key": "nih-par-25-439#5",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 6138,
+    "output": 4619
+  },
+  "costMicrocents": 11693200,
+  "input": "Document: Community-Partnered Nursing Research Centers (P20 Clinical Trial Optional) (nofo)\nSection: Section III. Eligibility Information (eligibility)\n<document>\nSection III. Eligibility Information 1. Eligible Applicants Eligible Organizations Higher Education Institutions - Includes all types Public/State Controlled Institutions of Higher Education Private Institutions of Higher Education Nonprofits Other Than Institutions of Higher Education Nonprofits with 501(c)(3) IRS Status (Other than Institutions of Higher Education) Nonprofits without 501(c)(3) IRS Status (Other than Institutions of Higher Education) For-Profit Organizations Small Businesses For-Profit Organizations (Other than Small Businesses) Local Governments State Governments County Governments City or Township Governments Special District Governments Indian/Native American Tribal Governments (Federally Recognized) Indian/Native American Tribal Governments (Other than Federally Recognized) Federal Governments Eligible Agencies of the Federal Government U.S. Territory or Possession Other Independent School Districts Public Housing Authorities/Indian Housing Authorities Native American Tribal Organizations (other than Federally recognized tribal governments) Faith-based or Community-based Organizations Regional Organizations Foreign Organizations Non-domestic (non-U.S.) Entities (Foreign Organization) are not eligible to apply. Non-domestic (non-U.S.) components of U.S. Organizations are not eligible to apply. Foreign components, as defined in the NIH Grants Policy Statement, are not allowed. Required Registrations Applicant organizations Applicant organizations must complete and maintain the following registrations as described in the How to Apply- Application Guide to be eligible to apply for or receive an award. All registrations must be completed prior to the application being submitted. Registration can take 6 weeks or more, so applicants should begin the registration process as soon as possible. Failure to complete registrations in advance of a due date is not a valid reason for a late submission, please reference NIH Grants Policy Statement Section 2.3.9.2 Electronically Submitted Applications for additional information. System for Award Management (SAM) – Applicants must complete and maintain an active registration, which requires renewal at least annually. The renewal process may require as much time as the initial registration. SAM registration includes the assignment of a Commercial and Government Entity (CAGE) Code for domestic organizations which have not already been assigned a CAGE Code. NATO Commercial and Government Entity (NCAGE) Code – Foreign organizations must obtain an NCAGE code (in lieu of a CAGE code) in order to register in SAM. Unique Entity Identifier (UEI) - A UEI is issued as part of the SAM.gov registration process. The same UEI must be used for all registrations, as well as on the grant application. eRA Commons - Once the unique organization identifier is established, organizations can register with eRA Commons in tandem with completing their Grants.gov registration; all registrations must be in place by time of submission. eRA Commons requires organizations to identify at least one Signing Official (SO) and at least one Program Director/Principal Investigator (PD/PI) account in order to submit an application. Grants.gov – Applicants must have an active SAM registration in order to complete the Grants.gov registration. Program Directors/Principal Investigators (PD(s)/PI(s)) All PD(s)/PI(s) must have an eRA Commons account. PD(s)/PI(s) should work with their organizational officials to either create a new account or to affiliate their existing account with the applicant organization in eRA Commons. If the PD/PI is also the organizational Signing Official, they must have two distinct eRA Commons accounts, one for each role. Obtaining an eRA Commons account can take up to 2 weeks. Eligible Individuals (Program Director/Principal Investigator) Any individual(s) with the skills, knowledge, and resources necessary to carry out the proposed research as the Program Director(s)/Principal Investigator(s) (PD(s)/PI(s)) is invited to work with his/her organization to develop an application for support. For institutions/organizations proposing multiple PDs/PIs, visit the Multiple Program Director/Principal Investigator Policy and submission details in the Senior/Key Person Profile (Expanded) Component of the How to Apply - Application Guide. The Center Director (Program Director/Principal Investigator/Contact PI) must be a nurse and hold a research doctorate degree. The applicant must also be a faculty member at the applicant School/College of Nursing. Only the contact PD/PI must be a nurse researcher and hold a research doctorate degree. A community member must be a co-investigator and key personnel for this application. 2. Cost Sharing This NOFO does not require cost sharing as defined in the NIH Grants Policy Statement Section 1.2- Definitions of Terms. 3. Additional Information on Eligibility Number of Applications Applicant organizations may submit more than one application, provided that each application is scientifically distinct. The NIH will not accept duplicate or highly overlapping applications under review at the same time per NIH Grants Policy Statement Section 2.3.7.4 Submission of Resubmission Application. This means that the NIH will not accept: A new (A0) application that is submitted before issuance of the summary statement from the review of an overlapping new (A0) or resubmission (A1) application. A resubmission (A1) application that is submitted before issuance of the summary statement from the review of the previous new (A0) application. An application that has substantial overlap with another application pending appeal of initial peer review (see NIH Grants Policy Statement 2.3.9.4 Similar, Essentially Identical, or Identical Applications). \n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "eligibility",
+        "text": "Eligible organizations include higher education institutions (public/state controlled and private), nonprofits with and without 501(c)(3) IRS status, small businesses and other for-profit organizations, state, county, city or township and special district governments, federally recognized and other tribal governments, independent school districts, public/Indian housing authorities, Native American tribal organizations, and other listed organizations.",
+        "quote": "Higher Education Institutions - Includes all types Public/State Controlled Institutions of Higher Education Private Institutions of Higher Education Nonprofits Other Than Institutions of Higher Education Nonprofits with 501(c)(3) IRS Status (Other than Institutions of Higher Education) Nonprofits without 501(c)(3) IRS Status (Other than Institutions of Higher Education) For-Profit Organizations Small Businesses For-Profit Organizations (Other than Small Businesses) Local Governments State Governments County Governments City or Township Governments Special District Governments Indian/Native American Tribal Governments (Federally Recognized) Indian/Native American Tribal Governments (Other than Federally Recognized) Federal Governments Eligible Agencies of the Federal Government U.S. Territory or Possession Other Independent School Districts Public Housing Authorities/Indian Housing Authorities Native American Tribal Organizations (other than Federally recognized tribal governments) Faith-based or Community-based Organizations Regional Organizations",
+        "value_json": "{\"kind\":\"applicant_type\",\"rule\":{\"codes\":[\"00\",\"01\",\"02\",\"04\",\"05\",\"06\",\"07\",\"08\",\"11\",\"12\",\"13\",\"20\",\"22\",\"23\"]}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Non-domestic (non-U.S.) entities (foreign organizations) are not eligible to apply.",
+        "quote": "Non-domestic (non-U.S.) Entities (Foreign Organization) are not eligible to apply.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Non-domestic (non-U.S.) components of U.S. organizations are not eligible to apply.",
+        "quote": "Non-domestic (non-U.S.) components of U.S. Organizations are not eligible to apply.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "restriction",
+        "text": "Foreign components, as defined in the NIH Grants Policy Statement, are not allowed.",
+        "quote": "Foreign components, as defined in the NIH Grants Policy Statement, are not allowed.",
+        "value_json": null
+      },
+      {
+        "part": "eligibility",
+        "text": "Applicant organizations must complete and maintain the required registrations described in the How to Apply- Application Guide to be eligible to apply for or receive an award.",
+        "quote": "Applicant organizations must complete and maintain the following registrations as described in the How to Apply- Application Guide to be eligible to apply for or receive an award.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "All registrations must be completed prior to the application being submitted.",
+        "quote": "All registrations must be completed prior to the application being submitted.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"All registrations\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Failure to complete registrations in advance of a due date is not a valid reason for a late submission.",
+        "quote": "Failure to complete registrations in advance of a due date is not a valid reason for a late submission",
+        "value_json": null
+      },
+      {
+        "part": "eligibility",
+        "text": "Applicants must complete and maintain an active System for Award Management (SAM) registration, which requires renewal at least annually.",
+        "quote": "System for Award Management (SAM) – Applicants must complete and maintain an active registration, which requires renewal at least annually.",
+        "value_json": "{\"kind\":\"registration\",\"rule\":{\"name\":\"sam_gov\"}}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Foreign organizations must obtain an NCAGE code (in lieu of a CAGE code) in order to register in SAM.",
+        "quote": "Foreign organizations must obtain an NCAGE code (in lieu of a CAGE code) in order to register in SAM.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"NCAGE code\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The same UEI must be used for all registrations, as well as on the grant application.",
+        "quote": "The same UEI must be used for all registrations, as well as on the grant application.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"UEI\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "All registrations, including eRA Commons and Grants.gov, must be in place by time of submission.",
+        "quote": "organizations can register with eRA Commons in tandem with completing their Grants.gov registration; all registrations must be in place by time of submission.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"eRA Commons\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "eRA Commons requires organizations to identify at least one Signing Official (SO) and at least one Program Director/Principal Investigator (PD/PI) account in order to submit an application.",
+        "quote": "eRA Commons requires organizations to identify at least one Signing Official (SO) and at least one Program Director/Principal Investigator (PD/PI) account in order to submit an application.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"eRA Commons\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Applicants must have an active SAM registration in order to complete the Grants.gov registration.",
+        "quote": "Grants.gov – Applicants must have an active SAM registration in order to complete the Grants.gov registration.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"Grants.gov\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "All PD(s)/PI(s) must have an eRA Commons account.",
+        "quote": "All PD(s)/PI(s) must have an eRA Commons account.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"eRA Commons account\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "If the PD/PI is also the organizational Signing Official, they must have two distinct eRA Commons accounts, one for each role.",
+        "quote": "If the PD/PI is also the organizational Signing Official, they must have two distinct eRA Commons accounts, one for each role.",
+        "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"eRA Commons accounts\",\"doc_kind\":null}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Any individual with the skills, knowledge, and resources necessary to carry out the proposed research as PD/PI is invited to work with his/her organization to develop an application.",
+        "quote": "Any individual(s) with the skills, knowledge, and resources necessary to carry out the proposed research as the Program Director(s)/Principal Investigator(s) (PD(s)/PI(s)) is invited to work with his/her organization to develop an application for support.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The Center Director (Program Director/Principal Investigator/Contact PI) must be a nurse and hold a research doctorate degree.",
+        "quote": "The Center Director (Program Director/Principal Investigator/Contact PI) must be a nurse and hold a research doctorate degree.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The applicant must also be a faculty member at the applicant School/College of Nursing.",
+        "quote": "The applicant must also be a faculty member at the applicant School/College of Nursing.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Only the contact PD/PI must be a nurse researcher and hold a research doctorate degree.",
+        "quote": "Only the contact PD/PI must be a nurse researcher and hold a research doctorate degree.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "A community member must be a co-investigator and key personnel for the application.",
+        "quote": "A community member must be a co-investigator and key personnel for this application.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "This NOFO does not require cost sharing as defined in the NIH Grants Policy Statement Section 1.2.",
+        "quote": "This NOFO does not require cost sharing as defined in the NIH Grants Policy Statement Section 1.2- Definitions of Terms.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "restriction",
+        "text": "Applicant organizations may submit more than one application, provided that each application is scientifically distinct.",
+        "quote": "Applicant organizations may submit more than one application, provided that each application is scientifically distinct.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "The NIH will not accept duplicate or highly overlapping applications under review at the same time.",
+        "quote": "The NIH will not accept duplicate or highly overlapping applications under review at the same time per NIH Grants Policy Statement Section 2.3.7.4 Submission of Resubmission Application.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "The NIH will not accept a new (A0) application submitted before issuance of the summary statement from the review of an overlapping new (A0) or resubmission (A1) application.",
+        "quote": "A new (A0) application that is submitted before issuance of the summary statement from the review of an overlapping new (A0) or resubmission (A1) application.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "The NIH will not accept a resubmission (A1) application submitted before issuance of the summary statement from the review of the previous new (A0) application.",
+        "quote": "A resubmission (A1) application that is submitted before issuance of the summary statement from the review of the previous new (A0) application.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "The NIH will not accept an application that has substantial overlap with another application pending appeal of initial peer review.",
+        "quote": "An application that has substantial overlap with another application pending appeal of initial peer review",
+        "value_json": null
+      }
+    ]
+  }
+}

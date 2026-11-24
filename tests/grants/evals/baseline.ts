@@ -1,10 +1,10 @@
 // Phase 3 Task 52 (spec §17.4): the stored baseline of the nine eval sets. A set changes only by a new version, so each gold file's content hash is
-// frozen beside its code-bar result and, since Task 54, its model bar as live run L1 measured it (live.ts; E4 on its FR-6 rerun). Rewrite the file after a deliberate
+// frozen beside its code-bar result and, since Task 54, its model bar as live run L1 measured it (live.ts; E3, E4 and E10 on the FR-6 round 2 rerun). Rewrite the file after a deliberate
 // new version with
 //   npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { LIVE_DIR, type ModelBar, readLive, RERUNS, scoreLive } from "./live";
+import { LIVE_DIR, type ModelBar, readLive, reruns, scoreLive } from "./live";
 import { type EvalSetKey, scoreSet } from "./score";
 
 export const V1 = "tests/grants/evals/v1";
@@ -35,7 +35,7 @@ export const recordedSources = (): Record<string, string> =>
 export async function currentBaseline(): Promise<Baseline> {
   const sources = recordedSources();
   const golds = Object.fromEntries(SETS.map(({ key, folder }) => [key, read(`${folder}/gold.json`)]));
-  const model = scoreLive(readLive(LIVE_DIR), { gold: Object.fromEntries(Object.entries(golds).map(([k, t]) => [k, JSON.parse(t)])), sources }, { e4: readLive(RERUNS.e4) });
+  const model = scoreLive(readLive(LIVE_DIR), { gold: Object.fromEntries(Object.entries(golds).map(([k, t]) => [k, JSON.parse(t)])), sources }, reruns());
   const entries: [EvalSetKey, BaselineEntry][] = [];
   for (const { key, recorded } of SETS) {
     const gold = JSON.parse(golds[key]!) as { version: string };

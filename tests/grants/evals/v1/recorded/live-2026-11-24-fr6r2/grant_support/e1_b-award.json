@@ -1,0 +1,56 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_support",
+  "key": "e1/b-award",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 1748,
+    "output": 160
+  },
+  "costMicrocents": 1019200,
+  "input": "Claims to check:\n[0] claim: Awards will range from $150,000 to $750,000, so the smallest award is $150,000.\nquote: Awards will range from $150,000 to $750,000 for a period of performance of up to 36 months.\n\n[1] claim: Awards will range from $150,000 to $750,000, so the largest award is $750,000.\nquote: Awards will range from $150,000 to $750,000 for a period of performance of up to 36 months.\n\n[2] claim: Awards are for a period of performance of up to 36 months.\nquote: Awards will range from $150,000 to $750,000 for a period of performance of up to 36 months.\n\n[3] claim: Indirect costs are capped at 15 percent of modified total direct costs.\nquote: Indirect costs are capped at 15 percent of modified total direct costs.\n\n[4] claim: Equipment purchases may not exceed $200,000 per award.\nquote: Equipment purchases may not exceed $200,000 per award.\n\n[5] claim: Pre-award costs incurred up to 90 days before the award start date may be allowed with written approval.\nquote: Pre-award costs incurred up to 90 days before the award start date may be allowed with written approval.\n\n[6] claim: The total amount available is $9,500,000.\nquote: The total amount available is $9,500,000.\n\n[7] claim: The Program Office expects to make 18 awards in fiscal year 2027.\nquote: The Program Office expects to make 18 awards in fiscal year 2027.\n\n[8] claim: Awards above $500,000 require a site visit before the award is made.\nquote: Awards above $500,000 require a site visit before the award is made.\n\n[9] claim: Funding for the second and third years depends on satisfactory progress and on the availability of funds.\nquote: Funding for the second and third years depends on satisfactory progress and on the availability of funds.\n<document>\nB. Federal Award Information. The Program Office expects to make 18 awards in fiscal year 2027. Awards will range from $150,000 to $750,000 for a period of performance of up to 36 months. The total amount available is $9,500,000. Awards above $500,000 require a site visit before the award is made. Funding for the second and third years depends on satisfactory progress and on the availability of funds. Indirect costs are capped at 15 percent of modified total direct costs. Equipment purchases may not exceed $200,000 per award. Pre-award costs incurred up to 90 days before the award start date may be allowed with written approval. In the last round the program received 1,500 letters of intent and 240 full applications.\n</document>",
+  "output": {
+    "answers": [
+      {
+        "index": 0,
+        "answer": "yes"
+      },
+      {
+        "index": 1,
+        "answer": "yes"
+      },
+      {
+        "index": 2,
+        "answer": "yes"
+      },
+      {
+        "index": 3,
+        "answer": "yes"
+      },
+      {
+        "index": 4,
+        "answer": "yes"
+      },
+      {
+        "index": 5,
+        "answer": "yes"
+      },
+      {
+        "index": 6,
+        "answer": "yes"
+      },
+      {
+        "index": 7,
+        "answer": "yes"
+      },
+      {
+        "index": 8,
+        "answer": "yes"
+      },
+      {
+        "index": 9,
+        "answer": "yes"
+      }
+    ]
+  }
+}

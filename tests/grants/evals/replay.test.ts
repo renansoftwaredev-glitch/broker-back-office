@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { codeClaims } from "@/lib/grants/research/brief";
 import { numbersOf } from "@/lib/grants/research/claims";
 import { type Baseline, goldHash } from "./baseline";
-import { LIVE_DIR, readLive, RERUNS, scoreLive } from "./live";
+import { LIVE_DIR, readLive, reruns, scoreLive } from "./live";
 import { DRAFT_STATUS, e9Packets, type EvalSetKey, scoreSet } from "./score";
 
 const V1 = "tests/grants/evals/v1";
@@ -671,7 +671,7 @@ describe("e9: missing evidence", () => {
 // from what L1's recorded answers give (spec §17.4, "After L1, the model bars join the gate").
 describe("baseline", () => {
   const baseline = JSON.parse(readFileSync(`${V1}/baseline.json`, "utf8")) as Baseline;
-  const modelBars = scoreLive(readLive(LIVE_DIR), { gold: Object.fromEntries(SETS.map((s) => [s.key, load(s.key).gold])), sources: SOURCES }, { e4: readLive(RERUNS.e4) });
+  const modelBars = scoreLive(readLive(LIVE_DIR), { gold: Object.fromEntries(SETS.map((s) => [s.key, load(s.key).gold])), sources: SOURCES }, reruns());
   it("holds the nine sets and no others", () => {
     expect(Object.keys(baseline).sort()).toEqual(SETS.map((s) => s.key).sort());
   });

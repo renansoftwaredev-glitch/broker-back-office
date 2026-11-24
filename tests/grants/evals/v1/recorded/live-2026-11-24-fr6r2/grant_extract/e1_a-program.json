@@ -1,0 +1,52 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_extract",
+  "key": "e1/a-program",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4420,
+    "output": 470
+  },
+  "costMicrocents": 2708000,
+  "input": "Document: Synthetic notice of funding opportunity (E1) (nofo)\nSection: Section A. Program Description (synthetic) (other)\n<document>\nA. Program Description. The purpose of this program is to help small manufacturers adopt advanced production technologies. The Program Office gives priority to projects located in counties with an unemployment rate above the national average. Projects that train workers without a four-year degree are also a priority. The program supports projects in food processing, metal fabrication and electronics assembly. Projects that only purchase equipment, without a training or process component, do not meet the purpose of the program. In fiscal year 2026 the program funded 14 projects in 9 States.\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "program_purpose",
+        "text": "The purpose of this program is to help small manufacturers adopt advanced production technologies.",
+        "quote": "The purpose of this program is to help small manufacturers adopt advanced production technologies.",
+        "value_json": null
+      },
+      {
+        "part": "priority",
+        "text": "The Program Office gives priority to projects located in counties with an unemployment rate above the national average.",
+        "quote": "The Program Office gives priority to projects located in counties with an unemployment rate above the national average.",
+        "value_json": null
+      },
+      {
+        "part": "priority",
+        "text": "Projects that train workers without a four-year degree are also a priority.",
+        "quote": "Projects that train workers without a four-year degree are also a priority.",
+        "value_json": null
+      },
+      {
+        "part": "program_purpose",
+        "text": "The program supports projects in food processing, metal fabrication and electronics assembly.",
+        "quote": "The program supports projects in food processing, metal fabrication and electronics assembly.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "Projects that only purchase equipment, without a training or process component, do not meet the purpose of the program.",
+        "quote": "Projects that only purchase equipment, without a training or process component, do not meet the purpose of the program.",
+        "value_json": null
+      },
+      {
+        "part": "historical_award",
+        "text": "In fiscal year 2026 the program funded 14 projects in 9 States.",
+        "quote": "In fiscal year 2026 the program funded 14 projects in 9 States.",
+        "value_json": null
+      }
+    ]
+  }
+}

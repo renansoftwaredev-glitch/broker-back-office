@@ -141,17 +141,21 @@ export function briefInputsOf(sets: EvalSets): { key: string; inputs: ReturnType
 }
 
 const ONLY_SETS = ["e1", "e3", "e4", "e10"] as const;
-/** FR-6 (--only): the sections each name selects, a set (its recorded fixture's sections) or one section by its key. A name that selects
- * none is an error, so a typo never plans an empty run. */
+/** FR-6 (--only): the sections each name selects: a set (its recorded fixture's sections), a document (a NOFO id or an E10 profile key) or
+ * one section by its key. A name that selects none is an error, so a typo never plans an empty run. */
 export function onlySections(sections: EvalSection[], sets: EvalSets, names: readonly string[]): EvalSection[] {
   const inSet = (name: string, s: EvalSection) =>
     (ONLY_SETS as readonly string[]).includes(name) && (s.set === name || (s.set === "e3e4" && s.key in answersOf(sets.recorded[name as SetKey])));
-  for (const name of names) if (!sections.some((s) => s.key === name || inSet(name, s))) throw new Error(`--only: ${name} selects no section (sets: ${ONLY_SETS.join(", ")}, or a section key).`);
-  return sections.filter((s) => names.some((name) => s.key === name || inSet(name, s)));
+  const named = (name: string, s: EvalSection) => s.key === name || s.nofo === name || inSet(name, s);
+  for (const name of names) if (!sections.some((s) => named(name, s))) throw new Error(`--only: ${name} selects no section (sets: ${ONLY_SETS.join(", ")}, a document or a section key).`);
+  return sections.filter((s) => names.some((name) => named(name, s)));
 }
+/** FR-6 round 2: the selected sections of each document whose every section is selected, so its infer call reads the whole document. */
+export const wholeDocSections = (selected: EvalSection[], all: EvalSection[]): EvalSection[] =>
+  selected.filter((s) => all.filter((a) => a.nofo === s.nofo).every((a) => selected.some((x) => x.key === a.key)));
 
 /** The calls a run makes, one entry each. L1: every step on the gold sets. L2: extract and infer on E3, E4, E10. L3: the support checks. L4: the largest NOFO end to end. L5: E7's requests.
- * With `only` (FR-6), extract and support on the sections it names, and nothing else. */
+ * With `only` (FR-6), extract and support on the sections it names, infer on each document whose sections are all named, and no brief. */
 export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly string[]): PlannedCall[] {
   const sections = sectionsOf(sets);
   const extract = (list: EvalSection[]): PlannedCall[] =>
@@ -170,7 +174,7 @@ export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly strin
     });
   if (only) {
     const some = onlySections(sections, sets, only);
-    return [...extract(some), ...support(some)];
+    return [...extract(some), ...support(some), ...infer(wholeDocSections(some, sections))];
   }
   switch (run) {
     case "L1": return [...extract(sections), ...support(sections), ...infer(sections), ...briefs()];
