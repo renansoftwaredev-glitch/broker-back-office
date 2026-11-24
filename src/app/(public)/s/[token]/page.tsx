@@ -4,8 +4,9 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
 import { FitCheck } from "@/components/signing-fit";
-import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
-import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
+import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields } from "@/components/signing-fields-form";
+import { SigningLayer } from "@/components/signing-layer";
+import { fieldName, fieldsForSigner, shownToOthers, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
@@ -25,6 +26,10 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 // Task ES-2a (item 10): a token that is no signer's may be a copy-only recipient's, which only ever shows the signed copy.
 // Task ES-2a (item 8): a signer with an identity check sees only the code step (no document, no fields) until this browser passed it; the
 // GET never sends a code (the signer asks for one with a post).
+// Task ES-2b (item 1): the sign form carries the signing layer (SigningLayer), a script on top of the form: the pages with the signer's
+// fields at every width (only when there are fields: a page without keeps leading with Open the document on a phone), what is left and
+// Next, a press for each signature box, the Finish dialog, the warning before leaving and the button off while sending. Without
+// JavaScript, the form below signs as before.
 const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
 const resolveCopy = cache((token: string) => resolveCopyLink(createAdminSupabase(), token));
 
@@ -135,7 +140,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   // Task 85b: this signer's own fields, in reading order; fix round 1 (I1): every field already filled, by whom, with its value
   const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }, handOff] = await Promise.all([
     db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, options, value, signer_position").eq("request_id", link.requestId),
-    db.select("signing_signers", "position, role").eq("request_id", link.requestId),
+    db.select("signing_signers", "position, role, status").eq("request_id", link.requestId),
     handOffAllowed(db, link), // Task 87
   ]);
   if (fieldsError || signersError) throw new Error("Could not read the fields");
@@ -143,11 +148,14 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
     (f) => ({ ...f, x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h) }),
   );
   const fields = fieldsForSigner(all, link.position);
-  const roles = new Map(((signerRows ?? []) as { position: number; role: string | null }[]).map((s) => [s.position, s.role ?? "Signer"]));
+  const others = (signerRows ?? []) as { position: number; role: string | null; status: string }[];
+  const roles = new Map(others.map((s) => [s.position, s.role ?? "Signer"]));
+  // ES-2b fix round 1 (M2): values from the record, and the entries of signers who signed (a group mate's only once they signed)
+  const signed = new Set(others.filter((s) => s.status === "signed").map((s) => s.position));
   const filled: FilledField[] = [...new Set(all.map((f) => f.signer_position))]
     .sort((a, b) => a - b)
     .flatMap((position) => fieldsForSigner(all, position))
-    .filter((f) => f.value !== null && (f.prefill !== null || f.signer_position !== link.position))
+    .filter((f) => shownToOthers(f, link.position, signed))
     .sort((a, b) => Number(a.prefill === null) - Number(b.prefill === null))
     .map((f) => {
       const value = valueWords(f.kind, f.value!);
@@ -210,17 +218,9 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         </section>
       )}
 
-      {fields.length + filled.length > 0 && (
-        <section aria-labelledby="signing-pages" className="hidden flex-col gap-3 md:flex">
-          <h2 id="signing-pages" className="section-title">
-            Where your fields are
-          </h2>
-          <SignerPages src={`${document}?in=page`} fields={fields} filled={filled} />
-        </section>
-      )}
-
       <form method="post" action={`${base}/sign`} className="card flex flex-col gap-4 p-4">
         <input type="hidden" name="method" value="typed" />
+        <SigningLayer src={fields.length + filled.length > 0 ? `${document}?in=page` : null} fields={fields} filled={filled} />
         {fields.length > 0 && <SignerFields fields={fields} />}
         <label className="flex items-start gap-3 text-sm font-medium">
           <input type="checkbox" name="consent" required className="mt-0.5 size-6 shrink-0" />

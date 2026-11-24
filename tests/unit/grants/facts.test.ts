@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ELIGIBILITY_KEYS, FACT_CATALOGUE } from "@/lib/grants/facts";
 
-const MIGRATION = "supabase/migrations/20261124000003_grants_facts.sql";
+const MIGRATION = "supabase/migrations/20261124100003_grants_facts.sql";
 const keysIn = (block: string) => [...block.matchAll(/'([a-z_0-9]+)'/g)].map((k) => k[1]);
 
 describe("FACT_CATALOGUE", () => {

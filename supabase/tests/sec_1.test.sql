@@ -121,7 +121,7 @@ select is(estimate_view(pg_temp.tok('e')), null, 'an estimate''s link is renewed
 -- fix round 1 (M2): a hash made with a key that changed meanwhile (a new link) is refused, so a revoked link never comes back
 select throws_ok(format('select invoice_issue_link(%s, %s, pg_temp.hash(''c''), %L)', (select a from fx), (select id from i1), (select k from k1)), '40001', null,
   'a link made with the key before a new link is refused (the app tries once more with the new key)');
-select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''c''))', (select a from fx), (select id from i1)), '40001', null,
+select throws_ok(format('select invoice_issue_link(%s, %s, pg_temp.hash(''c''), null)', (select a from fx), (select id from i1)), '40001', null,
   'and so is an old-style issue for an invoice that has a key');
 select is(invoice_view(pg_temp.tok('d'), false) ->> 'status', 'open', 'the new link still opens');
 

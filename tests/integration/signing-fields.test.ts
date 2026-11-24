@@ -172,6 +172,29 @@ test("a workflow step sends from a template to the run's contact", async () => {
   expect(signer!.token_hash!.replace(/^\\x/, "")).toBe(createHash("sha256").update(token).digest("hex"));
 });
 
+// ES-2b fix round 1 (correctness 4): a template whose first group is two people (the contact and a partner, at the same time): the step
+// emails each their own working link at once (executors.ts, emailTurn), and the step is done
+test("a workflow step from a template whose first group is two people emails both, each their own link", async () => {
+  mail.sent.length = 0;
+  const partner = `al.partner-${stamp}@example.com`;
+  const templateId = await saveTemplate("Together", [
+    { position: 1, role: "Client", signer: "contact", group: 1 },
+    { position: 2, role: "Partner", signer: { name: "Al Partner", email: partner }, group: 1 },
+  ], [field(1, "signature", 1, 0.7), field(2, "signature", 1, 0.85)]);
+  const { workflowId } = await onlyWorkflow(templateId);
+  const dealId = await newDeal("Together plan");
+  for (let i = 0; i < 3; i += 1) await tick({ log: quiet }); // match, start, step
+  expect(await runSteps(workflowId)).toEqual([expect.objectContaining({ node_id: "n_sign0001", status: "done" })]);
+  const [request] = ok(await admin.from("signing_requests").select("id").eq("client_id", clientId).eq("opportunity_id", dealId), "read the request");
+  const signers = ok(await admin.from("signing_signers").select("position, status, token_hash").eq("request_id", request!.id).order("position"), "read the signers");
+  expect(signers.map((s) => s.status)).toEqual(["sent", "sent"]);
+  for (const [to, at] of [["robin@example.com", 0], [partner, 1]] as const) {
+    const sent = mail.sent.filter((m) => m.to === to && m.subject === "Please sign: Together agreement");
+    expect(sent).toHaveLength(1);
+    expect(signers[at]!.token_hash!.replace(/^\\x/, "")).toBe(createHash("sha256").update(tokenOf(sent[0]!.body)).digest("hex"));
+  }
+});
+
 // EN155 N1: two executors racing one step (a lease taken over): the second's pre-check misses, the database finds the step's request, and
 // the step ends SIGNING_ALREADY_SENT with no second email (its new link was never stored, so it would not work)
 test("a repeat of one signing step that reaches the database sends one request and one email", async () => {

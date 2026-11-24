@@ -41,7 +41,9 @@ export function PortalCodeStep({ base, state, notice, level = 2, demo = null }: 
         {state.passed ? "" : (note ?? "")}
       </div>
       {state.passed ? (
-        <p className="text-sm">{`Done: you typed the code we emailed to ${to}. You can sign now.`}</p>
+        <p className="text-sm">
+          {state.passedDemo ? "Done: you typed the code shown here. It was a demo code, so no email went out. You can sign now." : `Done: you typed the code we emailed to ${to}. You can sign now.`}
+        </p>
       ) : state.locked ? (
         <p className="text-sm">Too many wrong codes, so signing is locked on this link. Ask your funding specialist for a new link.</p>
       ) : state.codeLive ? (

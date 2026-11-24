@@ -1,5 +1,5 @@
 // Grant intelligence Task 4 (spec §4.3.2, R4): a grant document's effective keep-until date. private.grant_keep_until
-// (supabase/migrations/20261124000004_grants_retention.sql) is the same rule in SQL, and both test files pin the same cases.
+// (supabase/migrations/20261124100004_grants_retention.sql) is the same rule in SQL, and both test files pin the same cases.
 //  * Each rule keeps the document periodMonths after its event date, as Postgres's `date + interval` counts (a day past the month's end
 //    becomes its last day).
 //  * While any rule's event date is unknown, the date is unknown and the document is kept; reasons are those rules.
@@ -64,7 +64,7 @@ export const eventDateName = (event: RetentionEvent) => `${EVENT_LABELS[event][0
 /** "36 months (3 years)". */
 export const periodWords = (months: number) => `${plural(months, "month")}${months % 12 === 0 ? ` (${plural(months / 12, "year")})` : ""}`;
 
-/** A document as grant_retention_documents returns it (20261124000010_grants_retention_page.sql). */
+/** A document as grant_retention_documents returns it (20261124100010_grants_retention_page.sql). */
 export type RetentionRow = {
   vault_document_id: number;
   workspace_id: number;

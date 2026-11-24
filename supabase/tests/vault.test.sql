@@ -382,7 +382,7 @@ select is(
 select is(
   (select string_agg(p.proname || ':' || p.prosecdef, ',' order by p.proname) from pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.proname like 'vault\_%' and p.proconfig @> array['search_path=""']),
-  'vault_access_page:false,vault_dispose_claim:true,vault_dispose_due:true,vault_dispose_release:true,vault_document_begin:true,'
+  'vault_access_page:false,vault_callback_record:true,vault_dispose_claim:true,vault_dispose_due:true,vault_dispose_release:true,vault_document_begin:true,'
     || 'vault_document_complete:true,vault_legal_hold_set:true,vault_mark_disposed:true,vault_open:true,vault_open_bursts:false,vault_removals_done:true,vault_removals_due:true,'
     || 'vault_value_review_decide:true,vault_value_set:true', -- Task 92-11: the daily run's removal of listed files; F1-2a: the review's decision
   'the vault functions set an empty search_path; all are security definer but vault_open_bursts and vault_access_page (Task 36), which read the log as the caller');

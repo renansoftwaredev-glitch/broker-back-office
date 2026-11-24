@@ -200,7 +200,7 @@ select throws_ok($$update deal_fees set status = 'paid', paid_cents = 100000 whe
 -- the page gives the lines and the parts of the total
 update invoices set status = 'open' where id = (select d1 from fx);
 set local role service_role;
-select invoice_issue_token((select a from fx), (select d1 from fx), sha256(convert_to(repeat('m', 43), 'UTF8')));
+select invoice_issue_link((select a from fx), (select d1 from fx), sha256(convert_to(repeat('m', 43), 'UTF8')), null);
 select is((select jsonb_build_array(v -> 'lines' -> 0, v -> 'money' -> 'discount_bp', v -> 'money' -> 'taxes' -> 0 -> 'cents', v -> 'total_cents')
            from invoice_view(repeat('m', 43), false) v),
   '[{"description": "Furnace tune-up", "quantity": 2, "unit_cents": 15000, "amount_cents": 30000}, 1000, 2396, 31646]'::jsonb, 'the page has the lines, the discount and each tax');

@@ -20,8 +20,8 @@ describe("mayCoverServices", () => {
     expect(mayCoverServices(["website"], [])).toBe(false); // the list starts empty (spec §12.6)
   });
 
-  it("reads the expense types the database checks, with words for each (20261124000142)", () => {
-    const sql = readFileSync("supabase/migrations/20261124000142_grants_programs.sql", "utf8");
+  it("reads the expense types the database checks, with words for each (20261124100142)", () => {
+    const sql = readFileSync("supabase/migrations/20261124100142_grants_programs.sql", "utf8");
     const lists = [...sql.matchAll(/(?:eligible_expense_types|excluded_expense_types|service_expense_types) <@ array\[([^\]]*)\]/g)]
       .map((m) => (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
     expect(lists).toEqual([[...EXPENSE_TYPES], [...EXPENSE_TYPES], [...EXPENSE_TYPES]]);

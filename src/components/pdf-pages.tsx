@@ -102,7 +102,8 @@ export function PdfPages({
   );
 }
 
-// One page, drawn at its box's width times the screen's pixel ratio (at most 2), drawn again when the box changes width.
+// One page, drawn at its box's width times the screen's pixel ratio (at most 2), drawn again when the box changes width. ES-2b fix round 1
+// (correctness 8): drawn only once it comes within a screen of the view, so a long PDF on a phone never holds every page's canvas at once.
 function PageCanvas({ doc, page }: { doc: PDFDocumentProxy; page: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -110,9 +111,10 @@ function PageCanvas({ doc, page }: { doc: PDFDocumentProxy; page: number }) {
     if (!element) return;
     let task: { cancel(): void; promise: Promise<void> } | null = null;
     let width = 0;
+    let near = false;
     const draw = async () => {
       const box = element.parentElement?.clientWidth ?? 0;
-      if (box === 0 || box === width) return;
+      if (!near || box === 0 || box === width) return;
       width = box;
       task?.cancel();
       const proxy = await doc.getPage(page);
@@ -127,9 +129,19 @@ function PageCanvas({ doc, page }: { doc: PDFDocumentProxy; page: number }) {
     };
     const watch = new ResizeObserver(() => void draw());
     if (element.parentElement) watch.observe(element.parentElement);
-    void draw();
+    const sight = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        near = true;
+        sight.disconnect();
+        void draw();
+      },
+      { rootMargin: "100% 0px" },
+    );
+    sight.observe(element);
     return () => {
       watch.disconnect();
+      sight.disconnect();
       task?.cancel();
     };
   }, [doc, page]);

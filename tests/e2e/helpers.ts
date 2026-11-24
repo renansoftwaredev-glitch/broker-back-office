@@ -84,6 +84,21 @@ export async function openMenu(page: Page) {
   await expect(folded).toHaveCount(0);
 }
 
+/**
+ * Task ES-2b (item 1): signing on the signer page with JavaScript, through its layer: once the pages with the signer's fields are drawn, a
+ * press on each "Sign here" box places the signature there; then Sign and agree, and Sign now in the Finish dialog. (Without JavaScript the
+ * form's own button signs at once.)
+ */
+export async function signAndAgree(page: Page) {
+  if ((await page.getByRole("heading", { name: "Your fields on the pages" }).count()) > 0) {
+    await expect(page.getByText(/^Page \d+ of \d+$/).first()).toBeVisible({ timeout: PAGE_LOAD_MS });
+    const signHere = page.getByRole("button", { name: /^Sign here: / });
+    for (let i = 0; i < 100 && (await signHere.count()) > 0; i += 1) await signHere.first().click();
+  }
+  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await page.getByRole("dialog", { name: "Check before you sign" }).getByRole("button", { name: "Sign now" }).click();
+}
+
 export async function signIn(page: Page, email: string, password: string) {
   // C172 review M3: a request of this page to the Auth or REST API that got no answer (reset, refused, empty) leaves one line in the run's
   // output, the only trace of a request lost before Kong: method, address without its query, the browser's error; never headers or bodies.

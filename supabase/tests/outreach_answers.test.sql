@@ -328,18 +328,22 @@ reset role;
 -- ---------------------------------------------------------------- the wait a reply asked for (R6d-1 not built 3)
 
 select pg_temp.lead('uma', 'not_now');
-select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), '2027-02-01');
-select is((select waits_until from messages where id = pg_temp.id('uma.reply')), '2027-02-01'::date, 'a not-now reply keeps its day');
+-- C591: the day uma asks to wait until counts from today (it was 2027-02-01, which would pass), and a follow-up held for it waits until
+-- the start of the next day in their zone (computed, not written out: the zone's offset depends on the day)
+create function pg_temp.uma_day() returns date language sql stable as $$ select (now() at time zone 'America/New_York')::date + 60 $$;
+create function pg_temp.uma_after() returns timestamptz language sql stable as $$ select (pg_temp.uma_day() + 1)::timestamp at time zone 'America/New_York' $$;
+select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), pg_temp.uma_day());
+select is((select waits_until from messages where id = pg_temp.id('uma.reply')), pg_temp.uma_day(), 'a not-now reply keeps its day');
 select is((select assignee_user_id || ':' || (due_at at time zone 'America/New_York')::text from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')),
-          '11111111-1111-1111-1111-111111111111:2027-02-01 09:00:00', 'and the run owner writes again that day');
+          '11111111-1111-1111-1111-111111111111:' || pg_temp.uma_day() || ' 09:00:00', 'and the run owner writes again that day');
 select throws_ok(format('select public.outreach_reply_wait(%s, %s, %L)', (select a from fx), pg_temp.id('uma.reply'), '2026-10-01'), '22023', null, 'never a day before the reply');
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
 select a, pg_temp.id('uma'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'\n\n' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
        '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'Re: About the Harbor Air website', 'x' from fx;
 insert into ids select 'uma.step2', id from outreach_checks where lead_id = pg_temp.id('uma');
-select is(private.send_gate((select a from fx), pg_temp.id('uma.contact'), 'email', 'outreach', null, null, null, false, (select t from fx),
-          jsonb_build_object('check_id', pg_temp.id('uma.step2'), 'mailbox_id', (select dana from fx))) ->> 'until',
-          '2027-02-02 05:00:00+00', 'a follow-up waits until the day after, in their zone');
+select is((private.send_gate((select a from fx), pg_temp.id('uma.contact'), 'email', 'outreach', null, null, null, false, (select t from fx),
+          jsonb_build_object('check_id', pg_temp.id('uma.step2'), 'mailbox_id', (select dana from fx))) ->> 'until')::timestamptz,
+          pg_temp.uma_after(), 'a follow-up waits until the day after, in their zone');
 -- fix round (EN479 I2): a changed or cleared wait wakes the contact's prospecting follow-up held for it (OB054); nothing else, and the same
 -- day again wakes nothing
 insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Prospecting', '{}', true, '{manual}' from fx;
@@ -347,7 +351,7 @@ insert into workflow_versions (client_id, workflow_id, version, definition) sele
 update workflows set current_version_id = (select v.id from workflow_versions v where v.workflow_id = workflows.id) where name = 'Prospecting';
 update outbound_runs set workflow_id = (select id from workflows where name = 'Prospecting');
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
-  select w.client_id, w.id, w.current_version_id, pg_temp.id(v.k || '.contact'), 'contact', pg_temp.id(v.k || '.contact'), 'active', 'n_send2', v.code, '2027-02-02 05:00+00'
+  select w.client_id, w.id, w.current_version_id, pg_temp.id(v.k || '.contact'), 'contact', pg_temp.id(v.k || '.contact'), 'active', 'n_send2', v.code, pg_temp.uma_after()
   from workflows w, (values ('uma', 'OB054'), ('olga', 'OB054'), ('paula', 'OUTREACH_WINDOW')) v (k, code) where w.name = 'Prospecting';
 -- and uma held by the window in a second prospecting run's workflow: never woken (only a wait's hold is)
 insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Prospecting 2', '{}', true, '{manual}' from fx;
@@ -356,14 +360,14 @@ update workflows set current_version_id = (select v.id from workflow_versions v 
 insert into outbound_runs (client_id, kind, name, status, email_mode, created_by, workflow_id)
   select a, 'prospecting', 'run 2', 'running', 'automatic', '11111111-1111-1111-1111-111111111111', (select id from workflows where name = 'Prospecting 2') from fx;
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
-  select w.client_id, w.id, w.current_version_id, pg_temp.id('uma.contact'), 'contact', pg_temp.id('uma.contact'), 'active', 'n_send2', 'OUTREACH_WINDOW', '2027-02-02 05:00+00'
+  select w.client_id, w.id, w.current_version_id, pg_temp.id('uma.contact'), 'contact', pg_temp.id('uma.contact'), 'active', 'n_send2', 'OUTREACH_WINDOW', pg_temp.uma_after()
   from workflows w where w.name = 'Prospecting 2';
 -- and uma in a workflow no prospecting run uses, held with the same code: never woken
 insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Other', '{}', true, '{manual}' from fx;
 insert into workflow_versions (client_id, workflow_id, version, definition) select a, (select id from workflows where name = 'Other'), 1, '{"nodes": []}' from fx;
 update workflows set current_version_id = (select v.id from workflow_versions v where v.workflow_id = workflows.id) where name = 'Other';
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
-  select w.client_id, w.id, w.current_version_id, pg_temp.id('uma.contact'), 'contact', pg_temp.id('uma.contact'), 'active', 'n_send2', 'OB054', '2027-02-02 05:00+00'
+  select w.client_id, w.id, w.current_version_id, pg_temp.id('uma.contact'), 'contact', pg_temp.id('uma.contact'), 'active', 'n_send2', 'OB054', pg_temp.uma_after()
   from workflows w where w.name = 'Other';
 create function pg_temp.woken(p_k text) returns boolean language sql as $$
   select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id(p_k || '.contact') and w.name = 'Prospecting'
@@ -376,7 +380,7 @@ create function pg_temp.other_woken() returns boolean language sql as $$
 $$;
 -- fix round (EN479 M3): a task the owner finished stays done when the same day is kept again; a new day opens it again
 update tasks set done_at = now() where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply');
-select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), '2027-02-01');
+select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), pg_temp.uma_day());
 select is(pg_temp.woken('uma'), false, 'the same day again wakes nothing');
 select is((select done_at is not null from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')), true, 'and a finished task stays done');
 -- fix round (EN479 I3): an answer to a not-now reply goes only once its day has come; a reply with no answer's label gets none
@@ -408,7 +412,7 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
 select lives_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('uma.answer1')), 'from that day, the answer to a not-now reply goes');
 reset role;
-update enrollments set next_run_at = '2027-02-02 05:00+00' where contact_id = pg_temp.id('uma.contact') and workflow_id = (select id from workflows where name = 'Prospecting');
+update enrollments set next_run_at = pg_temp.uma_after() where contact_id = pg_temp.id('uma.contact') and workflow_id = (select id from workflows where name = 'Prospecting');
 update messages set reply_label = 'interested' where id = pg_temp.id('uma.reply');
 select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), null);
 select is((select waits_until is null and (select done_at is not null from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply'))

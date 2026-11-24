@@ -1,5 +1,6 @@
 import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFName, type PDFRawStream, PDFStream, PDFString } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
+import { readCjkFont } from "@/lib/signing/cjk-font";
 import { type CertificateEvent, certificateLines, checkPdf, stampSigned, textToPdf, winAnsi } from "@/lib/signing/pdf";
 
 const PNG_1x1 = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64"));
@@ -49,9 +50,9 @@ const images = (doc: PDFDocument) => {
 };
 
 test("the signed PDF keeps every original page and adds a signature page and a certificate", async () => {
-  const signed = await PDFDocument.load(await stampSigned(await input()));
+  const signed = await PDFDocument.load(await stampSigned(await input(), readCjkFont));
   expect(signed.getPageCount()).toBe(5);
-  const drawn = await PDFDocument.load(await stampSigned(await input({}, { method: "drawn", png: PNG_1x1 })));
+  const drawn = await PDFDocument.load(await stampSigned(await input({}, { method: "drawn", png: PNG_1x1 }), readCjkFont));
   expect(drawn.getPageCount()).toBe(5);
 });
 
@@ -81,7 +82,7 @@ test("the certificate prints the original SHA-256, whether the document was open
   expect(inPortal.join("\n")).not.toContain("Opened the document before signing");
   expect(certificateLines({ ...(await input({}, { opened: null, events: [event(0), portal] })), pages: 3 })).toContain("Opened the document before signing: No");
   // 60 events still fit: the certificate runs on to more pages
-  expect((await PDFDocument.load(await stampSigned(await input({}, { events: many })))).getPageCount()).toBeGreaterThanOrEqual(5);
+  expect((await PDFDocument.load(await stampSigned(await input({}, { events: many }), readCjkFont))).getPageCount()).toBeGreaterThanOrEqual(5);
 });
 
 test("an encrypted, XFA, broken or over-10-MB PDF is refused (SG007)", async () => {
@@ -199,7 +200,7 @@ test("text becomes a wrapped, paged PDF", async () => {
 });
 
 test("the signed PDF's metadata names no tool", async () => {
-  for (const bytes of [await stampSigned(await input()), await textToPdf("Terms", "Body", "Bright Plumbing")]) {
+  for (const bytes of [await stampSigned(await input(), readCjkFont), await textToPdf("Terms", "Body", "Bright Plumbing")]) {
     const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     expect(doc.getProducer()).toBe("Bright Plumbing");
     expect(doc.getCreator()).toBe("Bright Plumbing");
@@ -212,7 +213,7 @@ test("the signed PDF's metadata names no tool", async () => {
 test("a typed name with non-Latin letters signs; the PDF shows ? and the event keeps the exact text", async () => {
   expect(winAnsi("Zoë Ünal 李雷 – “ok” €5")).toBe("Zoë Ünal ?? – “ok” €5");
   expect(winAnsi("3:00 PM")).toBe("3:00 PM");
-  const signed = await stampSigned(await input({ title: "Contrato 契約" }, { name: "李雷 Zoë", email: "li@example.com" }));
+  const signed = await stampSigned(await input({ title: "Contrato 契約" }, { name: "李雷 Zoë", email: "li@example.com" }), readCjkFont);
   expect((await PDFDocument.load(signed)).getPageCount()).toBe(5);
 });
 
@@ -226,7 +227,7 @@ test("the signed file holds no script, attachment or annotation object at all", 
     const attachment = doc.context.register(doc.context.obj({ Type: "Annot", Subtype: "FileAttachment", Rect: [72, 400, 90, 420], FS: spec }));
     doc.getPage(0).node.set(PDFName.of("Annots"), doc.context.obj([link, attachment]));
   });
-  const signed = await PDFDocument.load(await stampSigned(await input({ original })));
+  const signed = await PDFDocument.load(await stampSigned(await input({ original }), readCjkFont));
   const found: string[] = [];
   for (const [, object] of signed.context.enumerateIndirectObjects()) {
     const dict = object instanceof PDFStream ? object.dict : object instanceof PDFDict ? object : null;
@@ -245,7 +246,7 @@ test("a PDF with a fill-in form and a script is signed flat, with no script", as
     doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") }));
     doc.getPage(0).node.set(PDFName.of("AA"), doc.context.obj({ O: { S: "JavaScript", JS: PDFString.of("app.alert(2)") } }));
   });
-  const signed = await stampSigned(await input({ original }));
+  const signed = await stampSigned(await input({ original }), readCjkFont);
   const text = Buffer.from(signed).toString("latin1");
   expect(text).not.toMatch(/JavaScript|AcroForm|EmbeddedFiles|OpenAction|\/AA\b/);
   const doc = await PDFDocument.load(signed);
@@ -256,16 +257,16 @@ test("a PDF with a fill-in form and a script is signed flat, with no script", as
 // Task 85a: several signers in order.
 test("the signature page shows each signer's typed name or drawing", async () => {
   const two = await input({ signers: [signer({ method: "drawn", png: PNG_1x1 }), signer({ position: 2, role: "Countersigner", name: "Mia Owner", email: "mia@example.com" })] });
-  const doc = await PDFDocument.load(await stampSigned(two));
+  const doc = await PDFDocument.load(await stampSigned(two, readCjkFont));
   expect(doc.getPageCount()).toBe(5); // 3 pages, one signature page for both, the certificate
   expect(images(doc)).toBe(1);
-  const both = await PDFDocument.load(await stampSigned(await input({ signers: [signer({ method: "drawn", png: PNG_1x1 }), signer({ position: 2, method: "drawn", png: PNG_1x1 })] })));
+  const both = await PDFDocument.load(await stampSigned(await input({ signers: [signer({ method: "drawn", png: PNG_1x1 }), signer({ position: 2, method: "drawn", png: PNG_1x1 })] }), readCjkFont));
   expect(images(both)).toBe(2);
-  const typed = await PDFDocument.load(await stampSigned(await input()));
+  const typed = await PDFDocument.load(await stampSigned(await input(), readCjkFont));
   expect(images(typed)).toBe(0);
   // ten signers run on to more signature pages
   const ten = await input({ signers: Array.from({ length: 10 }, (_, i) => signer({ position: i + 1, role: `Signer ${i + 1}`, method: "drawn", png: PNG_1x1 })) });
-  expect((await PDFDocument.load(await stampSigned(ten))).getPageCount()).toBeGreaterThan(5);
+  expect((await PDFDocument.load(await stampSigned(ten, readCjkFont))).getPageCount()).toBeGreaterThan(5);
 });
 
 test("the certificate lists signers in order and marks in-person signing", async () => {
@@ -318,7 +319,7 @@ test("each field is drawn inside its box on its page", async () => {
     fieldOf({ page: 3, x: 0.6, y: 0.5, w: 0.05, h: 0.03, kind: "checkbox", value: "yes" }),
     fieldOf({ page: 3, x: 0.7, y: 0.5, w: 0.05, h: 0.03, kind: "checkbox", value: null, filledAt: null }),
   ];
-  const signed = await PDFDocument.load(await stampSigned(await input({ fields })));
+  const signed = await PDFDocument.load(await stampSigned(await input({ fields }), readCjkFont));
   // with fields, the pages carry the signatures: no separate signature page, then the certificate
   expect(signed.getPageCount()).toBe(4);
   const rect = (f: Field) => ({ x0: f.x * 612, x1: (f.x + f.w) * 612, y0: (1 - f.y - f.h) * 792, y1: (1 - f.y) * 792 });
@@ -330,7 +331,7 @@ test("each field is drawn inside its box on its page", async () => {
   const empty = fields[4]!;
   expect(marks(signed, 2).filter((m) => inside([m.m[4]!, m.m[5]!], rect(empty)))).toHaveLength(0);
   // a drawn signature is the signer's image, inside the box
-  const drawnSig = await PDFDocument.load(await stampSigned(await input({ fields: [fieldOf({ page: 2, x: 0.5, y: 0.8, w: 0.3, h: 0.06, kind: "signature", value: "Ann Lee" })] }, { method: "drawn", png: PNG_1x1 })));
+  const drawnSig = await PDFDocument.load(await stampSigned(await input({ fields: [fieldOf({ page: 2, x: 0.5, y: 0.8, w: 0.3, h: 0.06, kind: "signature", value: "Ann Lee" })] }, { method: "drawn", png: PNG_1x1 }), readCjkFont));
   const image = marks(drawnSig, 1).find((m) => m.kind === "image")!;
   expect(inside([image.m[4]!, image.m[5]!], rect(fieldOf({ x: 0.5, y: 0.8, w: 0.3, h: 0.06 })))).toBe(true);
 });
@@ -343,7 +344,7 @@ test("a field on a 90°-rotated, cropped page is drawn inside its box", async ()
   });
   // as displayed (rotated, cropped): 500 wide, 400 tall; the box is a quarter in, half down
   const field = fieldOf({ page: 1, x: 0.25, y: 0.5, w: 0.5, h: 0.1, kind: "text", value: "Acme LLC" });
-  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] })));
+  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] }), readCjkFont));
   // in the page's own space: x from 50 + 0.5 * 400 to 50 + 0.6 * 400, y from 100 + 0.25 * 500 to 100 + 0.75 * 500
   const text = marks(signed, 0).filter((m) => m.kind === "text" && inside([m.m[4]!, m.m[5]!], { x0: 250, x1: 290, y0: 225, y1: 350 }));
   expect(text.length).toBeGreaterThan(0);
@@ -381,11 +382,11 @@ async function strings(bytes: Uint8Array, index: number): Promise<string[]> {
 test("a long value wraps and shrinks to fit its box; one that cannot fit at 6 pt is cut; the certificate prints every value in full", async () => {
   const long = "Acme Holdings International Limited Liability Company of Springfield";
   const fields = [fieldOf({ x: 0.1, w: 0.12, value: long, label: "Company" })];
-  const drawn = (await strings(await stampSigned(await input({ fields })), 0)).filter((s) => !s.startsWith("Signed electronically") && !s.startsWith("Page "));
+  const drawn = (await strings(await stampSigned(await input({ fields }), readCjkFont), 0)).filter((s) => !s.startsWith("Signed electronically") && !s.startsWith("Page "));
   expect(drawn.length).toBeGreaterThan(1); // on several lines
   expect(drawn.join(" ")).toBe(long);
   const tiny = [fieldOf({ x: 0.1, w: 0.03, h: 0.008, value: long, label: "Company" })];
-  const cut = (await strings(await stampSigned(await input({ fields: tiny })), 0)).filter((s) => s.startsWith("A"));
+  const cut = (await strings(await stampSigned(await input({ fields: tiny }), readCjkFont), 0)).filter((s) => s.startsWith("A"));
   expect(cut).toHaveLength(1);
   expect(cut[0]!.endsWith("…")).toBe(true);
   expect(cut[0]!.length).toBeLessThan(long.length);
@@ -404,7 +405,7 @@ test("a value filled in from the record is the request's, never the signer's own
 
 test("with a drawn signature, the initials boxes get the typed initials, and the certificate says so", async () => {
   const fields = [fieldOf({ kind: "signature", page: 1, y: 0.5, value: "Ann Lee" }), fieldOf({ kind: "initials", page: 2, y: 0.5, w: 0.1, value: "AL" })];
-  const bytes = await stampSigned(await input({ fields }, { method: "drawn", png: PNG_1x1 }));
+  const bytes = await stampSigned(await input({ fields }, { method: "drawn", png: PNG_1x1 }), readCjkFont);
   const signed = await PDFDocument.load(bytes);
   expect(marks(signed, 0).filter((m) => m.kind === "image")).toHaveLength(1);
   expect(marks(signed, 1).filter((m) => m.kind === "image")).toHaveLength(0);
@@ -417,13 +418,13 @@ test("a field on a page whose CropBox is larger than its MediaBox is drawn insid
   // pdf.js shows the CropBox cut to the MediaBox: the page as displayed is the MediaBox here
   const original = await pdf(1, (doc) => doc.getPage(0).setCropBox(-100, -100, 812, 992));
   const field = fieldOf({ page: 1, x: 0.3, y: 0.3, w: 0.2, h: 0.05 });
-  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] })));
+  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] }), readCjkFont));
   const text = marks(signed, 0).filter((m) => m.kind === "text" && inside([m.m[4]!, m.m[5]!], { x0: 183.6, x1: 306, y0: 514.8, y1: 554.4 }));
   expect(text.length).toBeGreaterThan(0);
 });
 
 test("a field on a page the document does not have is refused, never left out", async () => {
-  await expect(stampSigned(await input({ fields: [fieldOf({ page: 4 })] }))).rejects.toThrow("FIELD_PAGE");
+  await expect(stampSigned(await input({ fields: [fieldOf({ page: 4 })] }), readCjkFont)).rejects.toThrow("FIELD_PAGE");
 });
 
 // Task 87 (EN175), fix round 1 (I2): every hand-off of a signer's place is printed under that signer, oldest first, naming who it went from

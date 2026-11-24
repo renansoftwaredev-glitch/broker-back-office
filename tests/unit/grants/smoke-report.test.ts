@@ -86,7 +86,7 @@ describe("the guards", () => {
 
 describe("the field-coverage table", () => {
   it("reads the upsert's 33 fields from the migration", () => {
-    const fields = opportunityFields(readFileSync("supabase/migrations/20261124000011_grants_opportunities.sql", "utf8"));
+    const fields = opportunityFields(readFileSync("supabase/migrations/20261124100011_grants_opportunities.sql", "utf8"));
     expect(fields).toHaveLength(33);
     expect(fields.slice(0, 2)).toEqual(["record_type", "backend"]);
     expect(fields).toContain("close_at");

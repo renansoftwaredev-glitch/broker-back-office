@@ -62,7 +62,7 @@ language sql as $$
 $$;
 create function pg_temp.tok(p_n text) returns text language sql as $$ select repeat(p_n, 43) $$;
 create function pg_temp.issue(p_id bigint, p_n text) returns void language sql as $$
-  select estimate_issue_token((select client_id from invoices where id = p_id), p_id, sha256(convert_to(pg_temp.tok(p_n), 'UTF8')));
+  select estimate_issue_link((select client_id from invoices where id = p_id), p_id, sha256(convert_to(pg_temp.tok(p_n), 'UTF8')), null);
 $$;
 
 -- ---------------------------------------------------------------- numbers, shape
@@ -95,12 +95,12 @@ select throws_ok($$update invoices set expires_on = current_date where kind = 'i
 
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
-select throws_ok($$select estimate_issue_token((select a from fx), (select id from e1), sha256('x'))$$, '42501', null, 'a member cannot issue an estimate token');
+select throws_ok($$select estimate_issue_link((select a from fx), (select id from e1), sha256('x'), null)$$, '42501', null, 'a member cannot issue an estimate token');
 select throws_ok($$select estimate_view(repeat('a', 43))$$, '42501', null, 'a member cannot read an estimate by token');
 select throws_ok($$select estimate_decide(repeat('a', 43), 'accept', null)$$, '42501', null, 'a member cannot answer an estimate');
 reset role;
-select throws_ok($$select estimate_issue_token((select fd from fx), (select id from e1), sha256('x'))$$, '22023', null, 'another client''s estimate gets no token');
-select throws_ok($$select estimate_issue_token((select a from fx), (select min(id) from invoices where kind = 'invoice'), sha256('x'))$$, '22023', null,
+select throws_ok($$select estimate_issue_link((select fd from fx), (select id from e1), sha256('x'), null)$$, '22023', null, 'another client''s estimate gets no token');
+select throws_ok($$select estimate_issue_link((select a from fx), (select min(id) from invoices where kind = 'invoice'), sha256('x'), null)$$, '22023', null,
   'an invoice gets no estimate token');
 select lives_ok($$select pg_temp.issue((select id from e1), 'a')$$, 'the server issues the token');
 select lives_ok($$select pg_temp.issue((select id from e2), 'b')$$, 'a draft can hold a token before it is sent');

@@ -1,5 +1,5 @@
 // Phase 3 Task 37 (carry 3) fix round 1 (task-37-review.md M-7): when a recorded AI rule needs checking, as public.grant_ai_drafting_scope
-// (20261124000124) reads a rule's freshness. A strict rule only limits, so it never needs checking; a rule that opens drafting does once its
+// (20261124100124) reads a rule's freshness. A strict rule only limits, so it never needs checking; a rule that opens drafting does once its
 // source stopped holding it, its cited item's licence term ended, or the item cannot be read (it fails closed, as the gate).
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
@@ -30,7 +30,7 @@ it("says the license ended when every rule needing checking has a cited item who
   expect(checkingWords([{ licenceEnded: true }])).toBe("Needs checking: its source document's license has ended");
   expect(checkingWords([{ licenceEnded: false }])).toBe("Needs checking: its source document changed");
   expect(checkingWords([{ licenceEnded: true }, { licenceEnded: false }])).toBe(CHECKING_WORDS.source_changed);
-  const notice = readFileSync("supabase/migrations/20261124000210_grants_license_words.sql", "utf8").replaceAll("''", "'"); // SQL doubles the apostrophe
+  const notice = readFileSync("supabase/migrations/20261124100210_grants_license_words.sql", "utf8").replaceAll("''", "'"); // SQL doubles the apostrophe
   expect(notice).toContain("An AI rule needs checking: its source document's license has ended.");
   expect(`An AI rule ${CHECKING_WORDS.licence_ended.replace("Needs", "needs")}.`).toBe("An AI rule needs checking: its source document's license has ended.");
 });

@@ -94,7 +94,7 @@ select is((select count(*) from invoices where deal_fee_id = (select f1 from fx)
 
 -- a voided invoice's page: that it was voided and the business name, nothing of the customer or the line
 set local role service_role;
-select invoice_issue_token((select fd from fx), (select second_inv from fx), sha256(convert_to(repeat('v', 43), 'UTF8')));
+select invoice_issue_link((select fd from fx), (select second_inv from fx), sha256(convert_to(repeat('v', 43), 'UTF8')), null);
 reset role;
 update invoices set status = 'void' where id = (select second_inv from fx); -- (as a provider's void would; the test only reads the page)
 set local role service_role;

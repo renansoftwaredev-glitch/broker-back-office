@@ -564,9 +564,12 @@ describe("Phase 3 grant research kinds", () => {
   });
   it("token and time limits stay inside the SDK's non-streaming guard", () => {
     for (const k of kinds) {
-      expect(GRANT_RESEARCH_MAX_TOKENS[k]).toBeLessThan(20_000);
+      expect(GRANT_RESEARCH_MAX_TOKENS[k]).toBeLessThanOrEqual(20_000); // the guard refuses above 21,333
       expect(GRANT_RESEARCH_TIMEOUT_MS[k]).toBeLessThanOrEqual(240_000);
     }
+  });
+  it("the brief's cap is 20,000 tokens (FR-7: WL2's brief call 1 wrote 15,663 of 16,000)", () => {
+    expect([GRANT_RESEARCH_MAX_TOKENS.grant_brief, GRANT_RESEARCH_TIMEOUT_MS.grant_brief]).toEqual([20_000, 240_000]);
   });
   it("max tokens reach the model call", async () => {
     const { client, create } = fake({ text: "{}" });

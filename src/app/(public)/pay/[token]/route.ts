@@ -4,7 +4,7 @@ import { DbError, logCode } from "@/lib/automation/errors";
 import { formatMoney } from "@/lib/money";
 import { anetCredentials, anetFormUrl, hostedPageToken, payTokenIds, payTokenOk } from "@/lib/payments/providers/authorizenet";
 import { tokenHash } from "@/lib/proposals/token";
-import { perMinute } from "@/lib/rate-limit";
+import { addressKey, perMinute } from "@/lib/rate-limit";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 
@@ -73,6 +73,17 @@ const page = (status: number, title: string, main: string, script = "") => {
 // the token).
 const PAY_LIMIT = 5;
 const clicks = perMinute(PAY_LIMIT);
+// C597 (SEC-2 review m3): every well-shaped token costs a database read before its key checks it, so an address (the first x-forwarded-for
+// entry, which the host sets; an IPv6 one by its /64, fix round 1) gets at most ADDRESS_LIMIT pages and clicks a minute [A]. Every request
+// is counted before the token is read, made-up ones too, so this map is bounded by the limiter's 10,000 keys, not by accepted tokens.
+const ADDRESS_LIMIT = 60;
+const visits = perMinute(ADDRESS_LIMIT);
+function tooManyFrom(request: Request): boolean {
+  const address = `ip:${addressKey(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) || "unknown")}`;
+  if (visits.full(address)) return true;
+  visits.add(address);
+  return false;
+}
 const tooMany = () => {
   const answer = page(429, "Too many tries", "<h1>Too many tries.</h1><p>Wait a minute, then open the payment link again.</p>");
   answer.headers.set("Retry-After", "60");
@@ -119,6 +130,7 @@ const payable = (invoice: Invoice) => ["open", "partially_paid"].includes(invoic
 const paidPage = (found: Found) => page(200, "Paid", `<h1>This is paid. Thank you.</h1><p>${escape(found.business)}</p>`);
 
 export async function GET(request: Request, { params }: RouteContext<"/pay/[token]">) {
+  if (tooManyFrom(request)) return tooMany();
   let clientId: number | undefined;
   try {
     const found = await lookup((await params).token);
@@ -145,7 +157,8 @@ ${what ? `<p>${escape(what)}</p>` : ""}<p>Amount due: <strong>${amount}</strong>
   }
 }
 
-export async function POST(_request: Request, { params }: RouteContext<"/pay/[token]">) {
+export async function POST(request: Request, { params }: RouteContext<"/pay/[token]">) {
+  if (tooManyFrom(request)) return tooMany();
   let clientId: number | undefined;
   try {
     const token = (await params).token;

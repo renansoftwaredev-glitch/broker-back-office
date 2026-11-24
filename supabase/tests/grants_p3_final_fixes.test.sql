@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 final fix wave part 1 (final-review.md I-1 to I-4, M-1, M-2; task-fr1-brief.md; 20261124000205_grants_final_fixes.sql):
+-- Phase 3 final fix wave part 1 (final-review.md I-1 to I-4, M-1, M-2; task-fr1-brief.md; 20261124100205_grants_final_fixes.sql):
 --  * I-1 (b): grant_brief_request refuses while a re-check of the application is queued or running (GR058);
 --  * I-1 (c): grant_brief_reuse keeps the inputs call 0 read; grant_brief_save names what changed since (p.changed) and keeps a brief whose
 --    cited fact was rejected during the build (stale, never 23514); a person's claim on that fact is still refused; grant_brief_fail clears

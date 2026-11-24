@@ -150,3 +150,34 @@ test("an item whose tick was cut off is taken up again, and Pause stops the rest
   expect(await byName(started.data.id)).toEqual({ Cal: "made" });
   expect(mail.sent.map((m) => m.to)).toEqual(["cal@example.com"]);
 });
+
+// ES-2b fix round 1 (correctness 4): a template whose first group is two people (the contact and a partner, at the same time): each item's
+// request emails both, each their own working link (sendBulkItem, emailTurn)
+test("a bulk send of a template whose first group is two people emails both of each request", async () => {
+  mail.sent.length = 0;
+  session.client = owner.client;
+  const template = ok(await admin.from("signing_templates").select("document_id").eq("id", templateId).single(), "read the template");
+  const partner = `al.partner-${randomUUID().slice(0, 8)}@example.com`;
+  const saved = await saveSigningTemplate({
+    client_id: clientId, template_id: null, name: "Together", title: "Together agreement", document_id: template.document_id,
+    roles: [{ position: 1, role: "Client", signer: "contact", group: 1 }, { position: 2, role: "Partner", signer: { name: "Al Partner", email: partner }, group: 1 }],
+    expires_in_days: 14, remind_every_days: 3, not_excluded: true,
+    fields: [
+      { signer_position: 1, kind: "signature", page: 1, x: 0.1, y: 0.7, w: 0.3, h: 0.05, required: true },
+      { signer_position: 2, kind: "signature", page: 1, x: 0.1, y: 0.85, w: 0.3, h: 0.05, required: true },
+    ],
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  const started = await startBulkSend({ client_id: clientId, template_id: saved.data.template_id, selection: { ids: [ids.Cal!] }, send_window: null });
+  if (!started.ok) throw new Error(started.error);
+  await tick({ log: quiet });
+  expect(await byName(started.data.id)).toEqual({ Cal: "made" });
+  expect(mail.sent.map((m) => `${m.to}: ${m.subject}`).sort()).toEqual([`${partner}: Please sign: Together agreement`, "cal@example.com: Please sign: Together agreement"].sort());
+  const cal = (await items(started.data.id))[0]!;
+  const signers = ok(await admin.from("signing_signers").select("status, token_hash, email").eq("request_id", cal.request_id!).order("position"), "read the signers");
+  expect(signers.map((s) => s.status)).toEqual(["sent", "sent"]);
+  for (const s of signers) {
+    const token = tokenOf(mail.sent.find((m) => m.to === s.email)!.body);
+    expect(s.token_hash!.replace(/^\\x/, "")).toBe(createHash("sha256").update(token).digest("hex"));
+  }
+});

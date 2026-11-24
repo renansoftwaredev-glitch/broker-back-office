@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 48a (gate-3d-review.md I-1, M-1 to M-5 and the noted item; ruling G3D-d): 20261124000200.
+-- Phase 3 Task 48a (gate-3d-review.md I-1, M-1 to M-5 and the noted item; ruling G3D-d): 20261124100200.
 --  * I-1: public.grant_watched_page_set (the platform owner's, GR030; active and interval_hours 24 to 720; audited), and grant_program_retire
 --    stops the retired program's pages.
 --  * M-2: grant_watched_page_add refuses a public grant (22023); a list of programs whose content changed tells the platform agency's owners once

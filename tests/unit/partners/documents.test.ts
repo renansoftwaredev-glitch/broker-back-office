@@ -3,6 +3,7 @@ import { clientCopyProblem } from "@/lib/automation/content";
 import { canSendAgain, neededTemplate, openOnOtherTemplate, STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
 import { starterWords } from "@/components/funding/partner-forms";
 import { fieldsSchema, signersWithoutSignature } from "@/lib/signing/fields";
+import { readCjkFont } from "@/lib/signing/cjk-font";
 import { checkPdf, stampSigned } from "@/lib/signing/pdf";
 
 // The starter partner agreement and W-9 (Task 94c; spec §10): placeholders, marked for a lawyer's review, that the e-sign can send as
@@ -27,7 +28,7 @@ for (const kind of STARTER_KINDS) {
       requestRef: "1",
       signers: [{ position: 1, role: "Partner", name: "Dana Whitfield", email: "dana@example.com", method: "typed", signedAt: new Date(), opened: "shown", consent: { version: 1, sha256: "0".repeat(64) }, events: [] }],
       fields: doc.fields.map((f) => ({ ...f, signerPosition: 1, value: f.kind === "checkbox" ? "yes" : "Sample", filledAt: new Date() })),
-    });
+    }, readCjkFont);
   });
 
   test(`the starter ${kind} is marked as a template for a lawyer's review and asks for no taxpayer ID`, async () => {

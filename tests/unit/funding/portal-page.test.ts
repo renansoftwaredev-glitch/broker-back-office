@@ -1,4 +1,4 @@
-import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 // The /d/<token> page (Task F1-5a fix round 1, EN682 M7 (a)): it hands nothingAsked the portal's application and identity-number flags,
@@ -467,4 +467,17 @@ test("fix 3 (D1): step 5's code step shows a demo client's code, never a real cl
   expect(renderToStaticMarkup(real!)).not.toMatch(/\d{6}/);
   identity.state = null;
   cookie.value = undefined;
+});
+
+// C607: once a demo code passed, the step says a demo code was shown on the page, never "the code we emailed"; a real client's pass is as
+// before. (Asking for a demo code answers code=demo, which shows the code and no "We emailed you a code" line, before and after.)
+test("C607: after a demo code passes, the code step says it was shown on the page, not emailed", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const base = { passed: true, locked: false, codeLive: false, demo: false, salt: null, triesLeft: 5, email: "dana@example.com" };
+  const html = (state: typeof base & { passedDemo?: boolean }, notice = { error: null, sent: false }, demo: string | null = null) =>
+    renderToStaticMarkup(createElement(PortalCodeStep, { base: "/d/t/code", state, notice, demo }));
+  const demoPass = html({ ...base, passedDemo: true });
+  expect(demoPass).toContain("Done: you typed the code shown here. It was a demo code, so no email went out. You can sign now.");
+  expect(demoPass).not.toContain("emailed");
+  expect(html(base)).toContain("Done: you typed the code we emailed to d***@example.com. You can sign now.");
 });

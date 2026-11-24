@@ -392,6 +392,7 @@ export function DocumentWriter({
   title,
   api,
   hidden = false,
+  onEdit,
 }: {
   hidden?: boolean;
   clientId: number;
@@ -400,6 +401,8 @@ export function DocumentWriter({
   signers: Signer[];
   title: () => string;
   api: RefObject<WriterApi | null>;
+  /** ES-2b fix round 1 (correctness 3): a block or the logo changed (moving, adding or removing a block fires no input event) */
+  onEdit?: () => void;
 }) {
   // the initial items take keys 0 to n (at most two per block, and one more); new ones count on from there
   const nextKey = useRef(2 * (initial?.blocks.length ?? 0) + 2);
@@ -451,6 +454,17 @@ export function DocumentWriter({
   const toolbar = useRef<HTMLDivElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
+  // a block or the logo changed since the last look: said to the editor (a render that changed nothing says nothing, nor does opening)
+  const edited = useRef(onEdit);
+  const seen = useRef({ items, logo });
+  useEffect(() => {
+    edited.current = onEdit;
+  });
+  useEffect(() => {
+    if (seen.current.items === items && seen.current.logo === logo) return;
+    seen.current = { items, logo };
+    edited.current?.();
+  }, [items, logo]);
 
   const position = (signerKey: number) => signers.findIndex((s) => s.key === signerKey) + 1;
   const signerWords = (signerKey: number) => {

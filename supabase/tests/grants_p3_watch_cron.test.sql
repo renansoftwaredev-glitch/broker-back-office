@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 50 (spec §5.7, §12.5, §15.8; task-50-carries.md carries 2, 3, 5, 6, 8, 10 and 11): 20261124000158.
+-- Phase 3 Task 50 (spec §5.7, §12.5, §15.8; task-50-carries.md carries 2, 3, 5, 6, 8, 10 and 11): 20261124100158.
 --  * private.grant_watch_due() and the cron grants-watch-hourly: due pages of approved sources with automation allowed, at most one page per host
 --    ("www." aside), none while a check of the host waits or runs, and none for 24 hours after its robots file did not answer.
 --  * public.grant_watch_pages(): the Sources page's reader; the platform owner reads every page, an owner or admin his agency's and the public ones.

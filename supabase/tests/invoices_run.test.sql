@@ -106,14 +106,14 @@ select is((select number from invoices where id = (select inv from fx)), 'INV-00
 -- ---------------------------------------------------------------- the /i/ token (EN153/EN154 pattern)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
-select throws_ok($$select invoice_issue_token((select a from fx), (select inv from fx), sha256('x'))$$, '42501', null, 'a member cannot issue an invoice token');
+select throws_ok($$select invoice_issue_link((select a from fx), (select inv from fx), sha256('x'), null)$$, '42501', null, 'a member cannot issue an invoice token');
 reset role;
 set local role service_role;
-select throws_ok($$select invoice_issue_token((select a from fx), (select inv from fx), '\x01')$$, '22023', null, 'a token hash is 32 bytes');
-select throws_ok($$select invoice_issue_token((select fd from fx), (select inv from fx), sha256('x'))$$, '22023', null, 'another client''s invoice gets no token');
-select throws_ok($$update invoices set link_token_hash = sha256('y') where id = (select inv from fx)$$, '42501', null, 'the hash changes only in invoice_issue_token');
-select lives_ok($$select invoice_issue_token((select a from fx), (select inv from fx), sha256(convert_to((select tok from fx), 'UTF8')))$$, 'the server issues the token');
-select lives_ok($$select invoice_issue_token((select a from fx), (select dr from fx), sha256(convert_to(repeat('b', 43), 'UTF8')))$$, 'a draft can hold a token before it is sent');
+select throws_ok($$select invoice_issue_link((select a from fx), (select inv from fx), '\x01', null)$$, '22023', null, 'a token hash is 32 bytes');
+select throws_ok($$select invoice_issue_link((select fd from fx), (select inv from fx), sha256('x'), null)$$, '22023', null, 'another client''s invoice gets no token');
+select throws_ok($$update invoices set link_token_hash = sha256('y') where id = (select inv from fx)$$, '42501', null, 'the hash changes only in invoice_issue_link');
+select lives_ok($$select invoice_issue_link((select a from fx), (select inv from fx), sha256(convert_to((select tok from fx), 'UTF8')), null)$$, 'the server issues the token');
+select lives_ok($$select invoice_issue_link((select a from fx), (select dr from fx), sha256(convert_to(repeat('b', 43), 'UTF8')), null)$$, 'a draft can hold a token before it is sent');
 reset role;
 select is((select link_issued_at is not null from invoices where id = (select inv from fx)), true, 'the issue time is kept');
 
@@ -223,7 +223,7 @@ reset role;
 insert into invoices (client_id, contact_id, provider, status, total_cents, description)
   select c.id, k.id, 'manual', 'open', 900, 'Addressed' from clients c join contacts k on k.client_id = c.id where c.name = 'A';
 set local role service_role;
-select invoice_issue_token((select a from fx), (select id from invoices where description = 'Addressed'), sha256(convert_to(repeat('d', 43), 'UTF8')));
+select invoice_issue_link((select a from fx), (select id from invoices where description = 'Addressed'), sha256(convert_to(repeat('d', 43), 'UTF8')), null);
 reset role;
 set local role service_role;
 select is((select v -> 'customer' -> 'address' from invoice_view(repeat('d', 43), false) v), '["9 Elm St", "Austin, TX 78701"]'::jsonb, 'the invoice shows the contact''s address');
