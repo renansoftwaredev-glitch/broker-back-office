@@ -195,7 +195,7 @@ create function pg_temp.restore() returns void language sql as $$
   update public.grant_assessments set engine_version = 'grants-assess-1' where engine_version <> 'grants-assess-1';
   update public.grant_applications set eligibility_decision = 'eligible', latest_check_id = (select chk from fx) where id = (select app from fx);
   update public.grant_applications set latest_assessment_id = (select assess from fx) where id = (select app from fx);
-  update public.grant_strategy_briefs set status = 'approved', stale_reason = null, inputs_hash = repeat('c', 64) where id = (select brief from fx);
+  update public.grant_strategy_briefs set status = 'approved', stale_reason = null, inputs_hash = repeat('c', 64), ai_rule = null where id = (select brief from fx);
 $$;
 -- the input check's answer: ok, or the code, hint and detail it refused with
 create function pg_temp.check(p jsonb) returns text language plpgsql as $$
@@ -660,6 +660,10 @@ select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(encouraged, 'full_
             e'Say which software helped write the application.\n\nName each software tool in…')), false, 'another rule id than the gate''s') from ai;
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'strategy_outline_review_only',
             e'Say which software helped write the application.\n\nName each software tool in…')), false, 'another scope than the gate''s') from ai;
+-- sync S3b: the brief keeps the rule its build read, as Phase 3's save records it (20261115005210, FR-h), so the encouraged rule's source
+-- change below leaves the gate's rule, and the brief, as they are; a brief that kept none is staled by any rule change
+update grant_strategy_briefs set ai_rule = (select jsonb_build_object('id', s.rule_id, 'rule', s.rule) from public.grant_ai_drafting_scope((select app from fx)) s)
+where id = (select brief from fx);
 update grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = (select encouraged from ai);
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.', array[required])), true,
   'a stale rule''s wording stays out of the join') from ai;

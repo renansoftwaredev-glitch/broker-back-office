@@ -6,7 +6,8 @@ import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AI_MODELS, AiError, GRANT_WRITER_MAX_TOKENS } from "@/lib/ai/step";
 import { worstCaseMicrocents } from "@/lib/grants/research/reserve";
-import { guardLiveRun, main, plannedCalls, planWriterRun, RECORDED } from "../../../scripts/grants-writer-eval-live";
+import { guardLiveRun } from "../../../scripts/grants-eval-live-plan";
+import { main, plannedCalls, planWriterRun, RECORDED } from "../../../scripts/grants-writer-eval-live";
 
 const LIVE = { GRANT_EVAL_LIVE: "1" };
 const dirs: string[] = [];
@@ -28,7 +29,7 @@ function harness(env: { GRANT_EVAL_LIVE?: string } = {}, costMicrocents = 1) {
 }
 const tally = (keys: string[]) => keys.reduce<Record<string, number>>((m, k) => ({ ...m, [k]: (m[k] ?? 0) + 1 }), {});
 
-describe("guardLiveRun (a local copy of Phase 3's, its Task 52)", () => {
+describe("guardLiveRun (Phase 3's, its Task 52, which main calls since sync S3b)", () => {
   it("gives each outcome", () => {
     expect(guardLiveRun({}, 500, 100)).toBe("not_enabled");
     expect(guardLiveRun({ GRANT_EVAL_LIVE: "1" }, null, 100)).toBe("no_budget");
@@ -112,7 +113,7 @@ describe("main", () => {
     ["no_budget", LIVE, ["--run", "WL1"]],
     ["over_budget", LIVE, ["--run", "WL1", "--budget", "1"]],
     ["not_enabled", {}, ["--run", "WL2", "--budget", "999999"]],
-    ["over_budget", LIVE, ["--run", "WL2", "--budget", "0"]],
+    ["no_budget", LIVE, ["--run", "WL2", "--budget", "0"]], // Phase 3's guard: a budget of 0 is no budget
   ] as const)("with the guard's %s, makes 0 requests and exits non-zero", async (outcome, env, args) => {
     const h = harness(env);
     const code = await main([...args], h.deps);

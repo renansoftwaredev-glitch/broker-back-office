@@ -2,9 +2,10 @@
 // drift fails `npm run typecheck`:
 //  * every packet the schema accepts is a WriterPacket (a value type the schema allows and Phase 3 does not, or a field Phase 3 requires
 //    that the schema lacks);
-//  * each object has exactly the keys of its Phase 3 twin (a field either side adds, removes or renames), down every object and array.
-// Where Phase 3 types a field `unknown`, the walk stops there. Phase 3 types some fields wider than it sends (A9, asked of Phase 3); the
-// schema keeps the narrow form, so the first check runs in this direction only. Types only: nothing here runs.
+//  * each object has exactly the keys of its Phase 3 twin (a field either side adds, removes or renames), down every object and array;
+//  * sync S3b: every WriterPacket is a packet the schema's input type allows (a value type Phase 3 sends and the schema does not), now
+//    that Phase 3 has narrowed its views to what it sends (A9).
+// Where Phase 3 types a field `unknown`, the walk stops there. Types only: nothing here runs.
 import type { z } from "zod";
 import type { WriterPacket } from "@/lib/grants/handoff/types";
 import type { WriterPacketV1 } from "./packet-v1";
@@ -25,3 +26,4 @@ type KeyDrift<A, B, P extends string> = unknown extends A ? never : unknown exte
 type Parsed = z.output<typeof WriterPacketV1>;
 export const _check = (p: Parsed) => p satisfies WriterPacket;
 export const _keys: [KeyDrift<Parsed, WriterPacket, "packet">] extends [never] ? true : KeyDrift<Parsed, WriterPacket, "packet"> = true;
+export const _sent = (p: WriterPacket) => p satisfies z.input<typeof WriterPacketV1>;

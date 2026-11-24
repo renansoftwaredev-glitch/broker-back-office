@@ -319,11 +319,13 @@ declare
 begin
   insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id, profile_inputs_hash,
        opportunity_hash, eligibility_check_id, facts_used, awards_used, recommendation_proposed, recommendation_cap, recommendation, professional_points, professional_review,
-       approved_by, approved_at)
+       approved_by, approved_at, ai_rule)
   values (${clientId}, ${workspaceId}, ${id.app}, ${id.grant}, 1, 'approved', encode(sha256(convert_to(${lit(`brief-${SRC}`)}, 'UTF8')), 'hex'), now(), ${id.profile},
           (select inputs_hash from public.grant_funder_profiles where id = ${id.profile}), (select content_hash from public.grant_opportunities where id = ${id.grant}), ${id.check},
           (select jsonb_agg(jsonb_build_object('id', f.id, 'state', f.state, 'confirmed_at', f.confirmed_at, 'evidence_gone', false)) from public.grant_facts f where f.workspace_id = ${workspaceId}),
-          '[{"award_id": ${id.award}, "rule": "same program"}]', 'proceed', 'proceed', 'proceed', '["federal_award"]', 'recorded', '${owner.id}'::uuid, now())
+          '[{"award_id": ${id.award}, "rule": "same program"}]', 'proceed', 'proceed', 'proceed', '["federal_award"]', 'recorded', '${owner.id}'::uuid, now(),
+          -- sync S3b: the rule its build read, as Phase 3's save keeps it (20261115005210, FR-h)
+          (select jsonb_build_object('id', s.rule_id, 'rule', s.rule) from public.grant_ai_drafting_scope(${id.app}) s))
   returning id into v_brief;
   insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_other)
   values (${clientId}, ${workspaceId}, v_brief, 'eligibility', 0, 'verified_fact', 'The customer is active in SAM.gov.', 'code', 'none', null) returning id into v_c1;
@@ -620,6 +622,19 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
     ["a new check", async () => void (await runCheck(admin, id.app!, "manual", null)), () => undefined],
   ];
   expect(await currency(row), "the start state").toEqual({ sql: true, ts: true });
+  // sync S3b: a second rule whose source changed is no fresh rule, so its wording stays out of the join and the input stays current both
+  // ways; the brief keeps the rule its build read (Phase 3's FR-h), so the change leaves it in force
+  seed(`insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, disclosure_text, item_id, approved_at)
+    select opportunity_id, owner_agency_id, 'disclosure_encouraged', section_id, quote, source_url, 'Name each AI tool in the budget justification as well.', item_id, now()
+    from public.grant_ai_use_rules where opportunity_id = ${id.grant}`);
+  try {
+    seed(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed'
+      where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
+    expect(await currency(row), "a stale rule").toEqual({ sql: true, ts: true });
+  } finally {
+    seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
+    restoreBrief();
+  }
   for (const [what, change, undo] of states) {
     await change();
     try {

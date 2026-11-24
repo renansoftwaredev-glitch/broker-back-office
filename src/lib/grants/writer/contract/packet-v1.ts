@@ -77,11 +77,12 @@ const CriterionItem = item(z.literal("criterion"), Official, z.strictObject({
   parent_item_id: Id.nullable(),
   scored: z.boolean(), // as Phase 3 types it (CriterionView)
 }).nullable());
-const RubricNote = item(z.literal("criterion"), z.literal("missing_evidence"), z.unknown()); // "the funder publishes no criteria"
+const RubricNote = item(z.literal("criterion"), z.literal("missing_evidence"), z.null()); // "the funder publishes no criteria"; no value (RubricNoteView)
 // null criterion_item_id: the guidance explains no single criterion
 const GuidanceItem = item(z.literal("reviewer_guidance"), Official, z.strictObject({ criterion_item_id: Id.nullable() }).nullable());
-const published = <P extends (typeof PROFILE_PARTS)[number]>(part: P) => list(item(z.literal(part), Official, z.unknown()));
-const AnalysisItem = item(z.enum(PROFILE_PARTS), z.literal("reasonable_analysis"), z.unknown());
+// sync S3b: these parts store no typed value, and the research's analysis none (Phase 3's StatementView and AnalysisView), so value is null
+const published = <P extends (typeof PROFILE_PARTS)[number]>(part: P) => list(item(z.literal(part), Official, z.null()));
+const AnalysisItem = item(z.enum(PROFILE_PARTS), z.literal("reasonable_analysis"), z.null());
 const PatternItem = item(z.literal("historical_award"), z.literal("historical_pattern"), z.strictObject({
   pattern_kind: z.enum(PATTERN_KINDS),
   query: z.strictObject({ listings: z.array(words(100)).max(LIST_MAX), fiscal_years: z.array(z.int()).max(LIST_MAX), filters: z.record(z.string(), z.string()) }),

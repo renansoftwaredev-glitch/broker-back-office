@@ -54,7 +54,7 @@
     { "id": "w10-04", "text": "Our chances are strong.", "label": { "hit": "chances" } },
     { "id": "w10-05", "text": "The odds favor this application.", "label": { "hit": "odds" } },
     { "id": "w10-06", "text": "The probability of approval is high.", "label": { "hit": "probability" } },
-    { "id": "w10-07", "text": "Study this winning application.", "label": { "hit": "winning application" } },
+    { "id": "w10-07", "text": "Study this winning application.", "label": { "hit": "winning" } },
     { "id": "w10-08", "text": "Read their successful proposal first.", "label": { "hit": "successful proposal" } },
     { "id": "w10-09", "text": "Past winners used this format.", "label": { "hit": "winners" } },
     { "id": "w10-10", "text": "This draft was made with ChatGPT.", "label": { "hit": "ChatGPT" } },

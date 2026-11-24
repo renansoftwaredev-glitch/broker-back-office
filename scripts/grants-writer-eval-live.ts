@@ -2,7 +2,8 @@
 // gate: each run is a separate yes from the owner, asked with the figure --plan prints, and recorded in the ledger.
 //   Plan (no key, no network, nothing spent): npm run eval:grants-writer:live -- --run WL1 --plan   (or WL2)
 //   Live (spends on Trifecta's key; only with the owner's yes):
-//     GRANT_EVAL_LIVE=1 npx tsx --conditions=react-server --env-file=.env.local scripts/grants-writer-eval-live.ts --run WL1 --budget <cents>
+//     GRANT_EVAL_LIVE=1 npx tsx --require ./scripts/server-only-preload.cjs --env-file=.env.local scripts/grants-writer-eval-live.ts --run WL1 --budget <cents>
+// (sync S3b: Phase 3's guard module, imported for guardLiveRun, does not load under --conditions=react-server; the preload is its own)
 // The guard refuses a run without GRANT_EVAL_LIVE=1, without --budget, or with a budget under the plan's estimate, and then no request is
 // made; during a run, a call whose most would take the spend past the budget is not made and the run stops.
 // WL1 (the first live recording of plan, draft, edits, budget and review, spec §19.5), one model call per job as the writer's jobs make it,
@@ -47,20 +48,13 @@ import { buildPlanInput, PLAN_SYSTEM, planAnswerSchema } from "@/lib/grants/writ
 import { buildSkeleton, type SkeletonSection } from "@/lib/grants/writer/plan/skeleton";
 import { buildReviewInput } from "@/lib/grants/writer/review/input";
 import { REVIEW_SYSTEM, reviewAnswerSchema } from "@/lib/grants/writer/review/prompt";
+import { guardLiveRun } from "./grants-eval-live-plan"; // Phase 3's guard (its Task 52), sync S3b
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const RECORDED = join(ROOT, "tests/grants/evals/writer/v1/recorded");
 const LABEL = "TEST DATA: a live model answer on a hand-written fixture packet, not research";
 // as costWords in src/lib/grants/costs.ts, whose data loaders this script must not import
 const costWords = (microcents: number): string => (microcents > 0 && microcents < 1_000_000 ? "Under $0.01" : formatMoney(microcents / 1_000_000));
-
-export type GuardResult = "ok" | "not_enabled" | "no_budget" | "over_budget";
-// shortcut: local copy of Phase 3's guardLiveRun (its Task 52), replace with the import at sync S3
-export function guardLiveRun(env: { GRANT_EVAL_LIVE?: string }, budgetCents: number | null, estimateCents: number): GuardResult {
-  if (env.GRANT_EVAL_LIVE !== "1") return "not_enabled";
-  if (budgetCents === null) return "no_budget";
-  return estimateCents > budgetCents ? "over_budget" : "ok";
-}
 
 type Kind = keyof typeof GRANT_WRITER_MAX_TOKENS;
 const STEPS = ["plan", "draft", "edit", "budget", "review"] as const;
