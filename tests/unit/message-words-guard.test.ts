@@ -64,7 +64,7 @@ test("no PostgREST select in src reads messages.subject, messages.body, conversa
   const files = globSync("src/**/*.{ts,tsx}").filter((f) => !f.endsWith("database.types.ts"));
   expect(files.length).toBeGreaterThan(100);
   expect(files.flatMap((f) => hiddenSelects(f.replace(/\\/g, "/"), readFileSync(f, "utf8")))).toEqual([]);
-});
+}, 30_000); // reads every src file, as admin-client-guard's scans do: 4 s alone after the grant merge, past the 5 s default in a full run
 
 test("the guard catches what it must", () => {
   const caught = (code: string) => hiddenSelects("x.ts", code);
