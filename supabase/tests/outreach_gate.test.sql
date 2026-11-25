@@ -58,12 +58,12 @@ insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_
     ('t2.example', '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana2@t2.example'),
     ('t3.example', '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana@t3.example')) v (dn, p, f, l, a) on v.dn = d.domain;
 
--- fix round 1 (EN457 M1): the day we read Harbor Air's site (a light audit's site finding, Oct 26 in New York) and the app's own origin
+-- fix round 1 (EN457 M1): the day we read Harbor Air's site (a light audit's site finding, yesterday) and the app's own origin
 insert into business_audits (client_id, company_id, url, mode, status) select client_id, id, 'https://harborair.example/', 'light', 'auto_done' from companies;
 insert into business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
-  select client_id, id, 'booking', 'pages_read', array['https://harborair.example/'], '2026-10-26 15:00+00' from business_audits;
+  select client_id, id, 'booking', 'pages_read', array['https://harborair.example/'], now() - interval '1 day' from business_audits;
 insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
-  select a.client_id, a.id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], '2026-10-26 15:00+00'
+  select a.client_id, a.id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], now() - interval '1 day'
   from business_audits a join business_audit_evidence e on e.audit_id = a.id;
 do $$ begin
   execute 'update private.platform_settings set app_origin = ''https://app.example.test''';
@@ -94,9 +94,11 @@ create function pg_temp.subject() returns text language sql as $$ select 'About 
 create function pg_temp.above() returns text language sql as $$
   select E'Hi Maria,\n\nI''m Dana at Trifecta. Your site has no way to book online.\n\nIf it would help, just reply to this email.' $$;
 -- the footer as the renderer writes it, from mailbox dana@t1.example, with this token's link on the app's address
+-- the day we read the site: yesterday, because a fact older than 30 days of the real clock holds every email (a fixed date expires)
+create function pg_temp.read_on(p_days int default 1) returns text language sql as $$ select to_char((now() - make_interval(days => p_days)) at time zone 'America/New_York', 'Mon FMDD, YYYY') $$;
 create function pg_temp.footer(p_token text, p_link text default null) returns text language sql as $$
   select 'Dana Reyes, Trifecta, 100 Main St, Tampa, FL 33602. This is a sales email from Trifecta. Why you got it: we looked at harborair.example '
-         || 'on Oct 26, 2026. Not interested? Reply "stop" or use this link and we will not email you again: '
+         || 'on ' || pg_temp.read_on() || '. Not interested? Reply "stop" or use this link and we will not email you again: '
          || coalesce(p_link, 'https://app.example.test/u/' || p_token) || '.'
 $$;
 -- a lead of the run (or p_run), its contact at harborair.example, and its first email approved with both checks passed (as M wrote it)
@@ -317,7 +319,7 @@ select is(pg_temp.said('maria', jsonb_build_object('footer', replace(pg_temp.foo
           'one whose postal address is not the account''s is refused');
 select is(pg_temp.said('maria', jsonb_build_object('footer', replace(pg_temp.footer(pg_temp.token('maria')), 'at harborair.example', 'at coolbreeze.example'))), 'block:OUTREACH_FOOTER',
           'one naming another site than the lead''s is refused');
-select is(pg_temp.said('maria', jsonb_build_object('footer', replace(pg_temp.footer(pg_temp.token('maria')), 'Oct 26, 2026', 'yesterday'))), 'block:OUTREACH_FOOTER',
+select is(pg_temp.said('maria', jsonb_build_object('footer', replace(pg_temp.footer(pg_temp.token('maria')), pg_temp.read_on(), 'yesterday'))), 'block:OUTREACH_FOOTER',
           'one whose day is not a day is refused');
 select is(pg_temp.said('maria', jsonb_build_object('footer', pg_temp.footer(pg_temp.token('ben')))), 'block:OUTREACH_FOOTER',
           'one whose link carries another token than this message''s is refused');
@@ -638,7 +640,7 @@ create function pg_temp.via(p_box text, p_extra jsonb default '{}') returns json
   select jsonb_build_object('mailbox_id', pg_temp.box(p_box)) || p_extra $$;
 select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example')), 'send', 'fix round 1: a lead''s email from a mailbox that sent nothing today passes');
 -- M1: the footer's day is the day we read the site; the link's host is the app's own or the aligned u.<domain>
-select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example', jsonb_build_object('footer', replace(pg_temp.footer(pg_temp.token('m1')), 'Oct 26, 2026', 'Oct 25, 2026')))),
+select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example', jsonb_build_object('footer', replace(pg_temp.footer(pg_temp.token('m1')), pg_temp.read_on(), pg_temp.read_on(2))))),
           'block:OUTREACH_FOOTER', 'M1: a footer whose day is not the day we read the site is refused');
 select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example', jsonb_build_object('footer', pg_temp.footer(pg_temp.token('m1'), 'https://evil.example/u/' || pg_temp.token('m1'))))),
           'block:OUTREACH_FOOTER', 'M1: a link on a host that is not the app''s is refused');
