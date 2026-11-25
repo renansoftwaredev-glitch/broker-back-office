@@ -22,7 +22,7 @@ export function WritingGuide({ steps, control, after }: { steps: GuideStepView[]
       <ol className="flex flex-col">
         {steps.map((s) => {
           const now = s.state === "current";
-          const who = now && s.blockedBy ? s.who && WHO_WORDS[s.who] : WRITER_WORDS.who[s.n];
+          const who = s.past ? s.who && WHO_WORDS[s.who] : WRITER_WORDS.who[s.n];
           return (
             <li key={s.n} aria-current={now ? "step" : undefined}
               className={cn("grid grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-3 border-t py-3 first:border-t-0",

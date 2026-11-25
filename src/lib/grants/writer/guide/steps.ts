@@ -20,7 +20,8 @@ export type GuideStepView = {
   title: string;
   why: string;
   state: "done" | "current" | "blocked" | "upcoming";
-  who: GuideWho | null; // the way past what stops the step is whose Phase 3's step names (null: a check that runs), else anyone's
+  who: GuideWho | null;
+  past?: true; // the action is the way past what stops the step, `who` its person: Phase 3's step's (null: a check that runs), else anyone
   action: { label: string; href: string } | null;
   blockedBy: string | null;
 };
@@ -146,7 +147,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
       title: W.steps[n].title,
       why: n === 14 && s.scope !== "full_drafting" ? W.reviewOnlyWhy : W.steps[n].why,
       state,
-      who: state === "current" && stop?.way ? (s.blocked?.who === undefined ? "you" : s.blocked.who) : who[n],
+      ...(state === "current" && stop?.way ? { who: s.blocked?.who === undefined ? "you" : s.blocked.who, past: true } : { who: who[n] }),
       action: state === "current" ? action[n] : null,
       blockedBy: state === "current" ? (stop?.words ?? null) : state === "blocked" ? W.testData : null,
     };

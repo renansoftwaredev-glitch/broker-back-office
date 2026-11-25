@@ -198,7 +198,12 @@ describe("writerGuide (spec §17)", () => {
     }
     const sendBack = renderToStaticMarkup(createElement(WritingGuide, { steps: writerGuide({ ...CHECKED, input: { current: false } }), control: null }));
     expect(/<li aria-current="step"[\s\S]*?<\/li>/.exec(sendBack)![0]).toContain("Who: You<");
-    expect(renderToStaticMarkup(createElement(WritingGuide, { steps: writerGuide(CHECKED), control: null }))).toContain("Who: Owner or admin<");
+    // spec §17's words for a step's own action, whatever stops it: the release, test data's, a round that runs
+    for (const [s, words] of [[CHECKED, "Who: Owner or admin<"], [{ ...CHECKED, testData: true }, "Who: Owner or admin<"],
+      [{ ...PASSED, review: { ...PASSED.review, state: "running" as const } }, "Who: You, then an owner or admin<"]] as const) {
+      const html = renderToStaticMarkup(createElement(WritingGuide, { steps: writerGuide(s), control: null }));
+      expect(/<li aria-current="step"[\s\S]*?<\/li>/.exec(html)![0]).toContain(words);
+    }
   });
 
   // Phase 5 bridge B6 (B6-c): while Phase 3 holds its research back, the step says what comes first and links Phase 3's own step; the take comes
