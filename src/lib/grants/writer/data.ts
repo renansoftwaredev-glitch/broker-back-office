@@ -368,7 +368,7 @@ async function phase3Ready(supabase: Supabase, app: { id: number }): Promise<Wai
   try {
     const p = await getWriterPacket(supabase, app.id);
     if (!("blocked" in p)) return { ready: true };
-    return { ready: false, blocked: { block: p.blocked, way: p.step.action, words: OWN_WORDS.has(p.step.key) ? `${p.step.title}. ${p.step.why}` : null } };
+    return { ready: false, blocked: { block: p.blocked, way: p.step.action, words: OWN_WORDS.has(p.step.key) ? `${p.step.title}. ${p.step.why}` : null, who: p.step.who } };
   } catch (e) {
     console.error("Phase 3's packet failed for a waiting application", (e as { code?: string })?.code ?? "unknown");
     return { ready: false };

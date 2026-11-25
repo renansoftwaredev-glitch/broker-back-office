@@ -8,19 +8,19 @@
 // approval); any other later step is `done` when its own condition holds already (a sign-off given early), else `upcoming`.
 // An action's href is a page of this application; one that ends in #start, #take-research, #send-to-review or #send-back is a control on
 // the Writing page itself, which the page draws as a button.
-import { beingWritten } from "@/lib/grants/guide/steps";
+import { beingWritten, type GuideStep } from "@/lib/grants/guide/steps";
 import { INELIGIBLE_STEP, PACKET_BLOCK_WORDS, WITHDRAW_LABEL } from "@/lib/grants/guide/words";
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import type { SectionStatus } from "../status";
 import { type GuideN, WRITER_WORDS } from "./words";
 
-export type GuideWho = "you" | "ask_client" | "owner_or_admin" | "client";
+export type GuideWho = "you" | "ask_client" | "grant_professional" | "owner_or_admin" | "client";
 export type GuideStepView = {
   n: GuideN;
   title: string;
   why: string;
   state: "done" | "current" | "blocked" | "upcoming";
-  who: GuideWho;
+  who: GuideWho | null; // the way past what stops the step is whose Phase 3's step names (null: a check that runs), else anyone's
   action: { label: string; href: string } | null;
   blockedBy: string | null;
 };
@@ -32,8 +32,8 @@ export type WriterSnapshot = {
   testData: boolean; // the research, its grant or the proposal is not live (fixture or simulated)
   input: { current: boolean } | null; // the research the writing is on (else the one waiting for Start writing); current: no newer research waits
   // Phase 3's block on the research that waits, with its step's action: live, before Start writing, or (B6-c) while the writing's research is not current;
-  // words: the guide's own step, when what eligibility needs or a closed grant comes first (fix round 1, I1, I2), so the two never differ
-  blocked?: { block: PacketBlock; way: { label: string; href: string } | null; words: string | null };
+  // words: the guide's own step, when what eligibility needs or a closed grant comes first (fix round 1, I1, I2), so the two never differ; who: its person
+  blocked?: { block: PacketBlock; way: { label: string; href: string } | null; words: string | null; who?: GuideStep["who"] };
   started: boolean; // the writing started: a proposal exists
   scope: string; // what the funder's AI rule allows now: full_drafting, or strategy_outline_review_only
   planConfirmed: boolean;
@@ -146,7 +146,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
       title: W.steps[n].title,
       why: n === 14 && s.scope !== "full_drafting" ? W.reviewOnlyWhy : W.steps[n].why,
       state,
-      who: state === "current" && stop?.way ? "you" : who[n], // the way past what stops it is anyone's
+      who: state === "current" && stop?.way ? (s.blocked?.who === undefined ? "you" : s.blocked.who) : who[n],
       action: state === "current" ? action[n] : null,
       blockedBy: state === "current" ? (stop?.words ?? null) : state === "blocked" ? W.testData : null,
     };

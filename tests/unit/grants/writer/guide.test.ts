@@ -1,7 +1,10 @@
 // Grant writer Phase 4 Task 24 (spec §17): writerGuide for every state of a scripted proposal, both scopes of step 14, what stops the current
 // step (no research, research changed, a round running, test data, outside the platform), and the words: no banned or vendor word, and the
 // other screens' copies of the fixed words equal WRITER_WORDS'.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { WritingGuide } from "@/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/guide";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
@@ -185,6 +188,17 @@ describe("writerGuide (spec §17)", () => {
       expect(current(writerGuide({ ...s, input: { current: false } }))[0]!.who, s.stage).toBe("you");
     }
     expect(current(writerGuide(CHECKED))[0]).toMatchObject({ n: 19, who: "owner_or_admin" }); // its own release is theirs
+    // what Phase 3 asks first names the person its own step names, on the Writing page as on the application page; a check that runs, no one
+    const way = { label: "See what the check lists", href: `${base}#findings-heading` };
+    for (const [who, words] of [["owner_or_admin", "Who: An owner or admin"], ["ask_client", "Who: Ask the client"], [null, null]] as const) {
+      const steps = writerGuide({ ...CHECKED, input: { current: false }, blocked: { block: "not_eligible", way, words: "Settle it.", who } });
+      expect(current(steps)[0]!.who).toBe(who);
+      const now = /<li aria-current="step"[\s\S]*?<\/li>/.exec(renderToStaticMarkup(createElement(WritingGuide, { steps, control: null })))![0];
+      expect(now.match(/Who: [^<]*/)?.[0] ?? null).toBe(words);
+    }
+    const sendBack = renderToStaticMarkup(createElement(WritingGuide, { steps: writerGuide({ ...CHECKED, input: { current: false } }), control: null }));
+    expect(/<li aria-current="step"[\s\S]*?<\/li>/.exec(sendBack)![0]).toContain("Who: You<");
+    expect(renderToStaticMarkup(createElement(WritingGuide, { steps: writerGuide(CHECKED), control: null }))).toContain("Who: Owner or admin<");
   });
 
   // Phase 5 bridge B6 (B6-c): while Phase 3 holds its research back, the step says what comes first and links Phase 3's own step; the take comes
