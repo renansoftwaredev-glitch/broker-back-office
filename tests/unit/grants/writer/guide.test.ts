@@ -180,6 +180,11 @@ describe("writerGuide (spec §17)", () => {
       .toMatchObject({ n: 14, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Take the new research", href: `${base}/writing#take-research` } });
     expect(current(writerGuide({ ...IN_REVIEW, input: { current: false } }))[0])
       .toMatchObject({ n: 17, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
+    // fix round 1 (release loops e2e): the way past it is anyone's, so the step never names an owner or admin, or the client, for it
+    for (const s of [IN_REVIEW, CHECKED, { ...BUDGET_ASK, stage: "drafting" }]) {
+      expect(current(writerGuide({ ...s, input: { current: false } }))[0]!.who, s.stage).toBe("you");
+    }
+    expect(current(writerGuide(CHECKED))[0]).toMatchObject({ n: 19, who: "owner_or_admin" }); // its own release is theirs
   });
 
   // Phase 5 bridge B6 (B6-c): while Phase 3 holds its research back, the step says what comes first and links Phase 3's own step; the take comes

@@ -146,7 +146,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
       title: W.steps[n].title,
       why: n === 14 && s.scope !== "full_drafting" ? W.reviewOnlyWhy : W.steps[n].why,
       state,
-      who: who[n],
+      who: state === "current" && stop?.way ? "you" : who[n], // the way past what stops it is anyone's
       action: state === "current" ? action[n] : null,
       blockedBy: state === "current" ? (stop?.words ?? null) : state === "blocked" ? W.testData : null,
     };
