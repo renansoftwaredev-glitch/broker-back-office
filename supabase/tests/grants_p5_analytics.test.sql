@@ -266,8 +266,9 @@ select is((select sum((e ->> 'applications')::int) filter (where e ->> 'stage' =
            from r, jsonb_array_elements(j -> 'throughput' -> 'entries') e),
   '2,1,1,5', 'entries into awarded, declined, withdrawn and client review');
 select is((select jsonb_object_agg(b ->> 'from' || '>' || (b ->> 'to'), b -> 'days') from r, jsonb_array_elements(j -> 'throughput' -> 'between') b),
-  '{"drafting>submitted": [], "client_review>ready_to_submit": [0, 0, 0, 0, 0], "submitted>awarded": [12, 30], "submitted>declined": [12]}'::jsonb,
-  'days between stages: a2 12 and a1 30 days from submitted to awarded, a3 12 to declined');
+  '{"eligibility_review>drafting": [], "drafting>internal_review": [], "internal_review>client_review": [], "drafting>submitted": [],
+    "client_review>ready_to_submit": [0, 0, 0, 0, 0], "submitted>awarded": [12, 30], "submitted>declined": [12]}'::jsonb,
+  'days between stages: a2 12 and a1 30 days from submitted to awarded, a3 12 to declined; none wrote here (bridge B5: grants_ops_bridge_analytics)');
 
 -- ---------------------------------------------------------------- the filters
 

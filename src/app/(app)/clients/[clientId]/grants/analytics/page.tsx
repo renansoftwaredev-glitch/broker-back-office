@@ -11,7 +11,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getClient, getMemberRoles, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatMoney, humanize, plural } from "@/lib/format";
-import { medianLine, monthWords, PERIODS, periodRange, shapeAnalytics } from "@/lib/grants/ops/analytics";
+import { medianLine, monthWords, pairWords, PERIODS, periodRange, shapeAnalytics } from "@/lib/grants/ops/analytics";
 import { AWARDS_LINE } from "@/lib/grants/ops/words";
 import { GRANT_STAGES } from "@/lib/grants/retention";
 import { dateWords } from "@/lib/grants/time";
@@ -181,10 +181,14 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
         <dl className="flex flex-col gap-1.5 text-sm">
           {throughput.between.map((b) => (
             <div key={`${b.from}-${b.to}`} className="flex flex-wrap gap-x-2">
-              <dt className="text-muted-foreground">{humanize(b.from)} to {humanize(b.to).toLowerCase()}:</dt>
+              <dt className="text-muted-foreground">{pairWords(b)}:</dt>
               <dd className="tabular-nums">{medianLine(b.days)}</dd>
             </div>
           ))}
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="text-muted-foreground"><Term term="reviewRounds">Review rounds before release</Term>:</dt>
+            <dd className="tabular-nums">{medianLine(throughput.review_rounds, "round")}</dd>
+          </div>
         </dl>
       </Section>
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MEDIAN_MIN_N, medianLine, monthWords, periodRange, shapeAnalytics } from "@/lib/grants/ops/analytics";
+import { MEDIAN_MIN_N, medianLine, monthWords, pairWords, periodRange, shapeAnalytics } from "@/lib/grants/ops/analytics";
 
 describe("periodRange", () => {
   it("gives each period's first and last day, both included", () => {
@@ -32,6 +32,24 @@ describe("medianLine", () => {
   it("says when nothing was recorded", () => {
     expect(medianLine([])).toBe("no applications");
   });
+  // bridge B5-b: the review rounds before the release, by the same rule
+  it("counts rounds by the same rule as days", () => {
+    expect(medianLine([], "round")).toBe("no applications");
+    expect(medianLine([1], "round")).toBe("1 round (1 application)");
+    expect(medianLine([2, 1], "round")).toBe("1 and 2 rounds (2 applications)");
+    expect(medianLine([3, 1, 2], "round")).toBe("median 2 rounds, 3 applications");
+    expect(medianLine([1, 1, 1], "round")).toBe("median 1 round, 3 applications");
+  });
+});
+
+// bridge B5-a: the three pairs of the work are named in plain words, with the stages they are counted from
+describe("pairWords", () => {
+  it("names finding and strategy, writing and our own review; the other pairs by their stages", () => {
+    expect(pairWords({ from: "eligibility_review", to: "drafting" })).toBe("Finding and strategy (eligibility review to drafting)");
+    expect(pairWords({ from: "drafting", to: "internal_review" })).toBe("Writing (drafting to internal review)");
+    expect(pairWords({ from: "internal_review", to: "client_review" })).toBe("Our own review (internal review to client review)");
+    expect(pairWords({ from: "submitted", to: "awarded" })).toBe("Submitted to awarded");
+  });
 });
 
 const raw = {
@@ -39,6 +57,7 @@ const raw = {
   throughput: {
     entries: [{ month: "2026-11", stage: "submitted", applications: 3 }],
     between: [{ from: "submitted", to: "awarded", days: [12, 30] }],
+    review_rounds: [1, 2, 3],
   },
   compliance: { on_time: 3, late: 1, deadline_unknown: 1, tasks_on_time: 1, tasks_late: 1, tasks_open: 3, tasks_closed_unticked: 1 },
   submitted: {
@@ -55,11 +74,13 @@ describe("shapeAnalytics", () => {
     const view = shapeAnalytics(raw);
     expect(view.awards.cents).toBe(19000000);
     expect(view.throughput.between[0]!.days).toEqual([12, 30]);
+    expect(view.throughput.review_rounds).toEqual([1, 2, 3]);
   });
   it("rejects a negative sum, a fractional count and a stage outside the list", () => {
     expect(() => shapeAnalytics({ ...raw, awards: { ...raw.awards, cents: -1 } })).toThrow();
     expect(() => shapeAnalytics({ ...raw, submitted: { ...raw.submitted, cents: -100 } })).toThrow();
     expect(() => shapeAnalytics({ ...raw, excluded_test_rows: 1.5 })).toThrow();
+    expect(() => shapeAnalytics({ ...raw, throughput: { ...raw.throughput, review_rounds: [1.5] } })).toThrow();
     expect(() => shapeAnalytics({ ...raw, throughput: { ...raw.throughput, entries: [{ month: "2026-11", stage: "won", applications: 1 }] } })).toThrow();
   });
 });

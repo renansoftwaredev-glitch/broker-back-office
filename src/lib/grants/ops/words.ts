@@ -42,6 +42,7 @@ export const TERMS = {
   overdue: "A milestone task past its due time and not done yet.",
   entered: "From each application's stage history, on the day each move was recorded here. An application counts once in each stage it entered that month, also when a later correction moved it on.",
   between: "Calendar days from the day an application first entered the first stage to the day it first entered the second, as recorded here. A decision counts only where it stands: a corrected one counts under the corrected decision. With fewer than 3 applications, each value is shown instead of a median.",
+  reviewRounds: "The rounds of our own review that were finished before an application was first released to the client, one number per application first released in the period. Applications prepared outside the platform have none.",
   deadlineUnknown: "The grant had no deadline date when the submission was recorded, so whether it was in time cannot be told.",
   unticked: "Planned steps before submission that no one ticked: the submission closed them, or they were still open when the application was decided or withdrawn. They count neither as on time nor as late.",
   requested: "The amount each application asks for, from its newest submission. A corrected resubmission replaces the one before it, so each application counts once.",

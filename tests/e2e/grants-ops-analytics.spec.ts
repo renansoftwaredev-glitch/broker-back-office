@@ -76,7 +76,14 @@ test.describe.serial("grant analytics", () => {
     await expect(awards).toContainText("$0.00");
     await expect(page.getByRole("region", { name: "Submitted funding", exact: true })).toContainText("$0.00 asked for in 0 submissions.", { useInnerText: true });
     await expect(page.getByRole("region", { name: "Staff workload", exact: true })).toContainText("No open applications or open milestone tasks.", { useInnerText: true });
-    await expect(page.getByRole("region", { name: "Throughput", exact: true })).toContainText(/Submitted to awarded:\s*no applications/, { useInnerText: true });
+    const throughput = page.getByRole("region", { name: "Throughput", exact: true });
+    await expect(throughput).toContainText(/Submitted to awarded:\s*no applications/, { useInnerText: true });
+    // bridge B5: finding and strategy, writing and our own review, and the review rounds before the release
+    for (const pair of ["Finding and strategy (eligibility review to drafting)", "Writing (drafting to internal review)", "Our own review (internal review to client review)"]) {
+      await expect(throughput).toContainText(new RegExp(`${pair.replace(/[()]/g, "\\$&")}:\\s*no applications`), { useInnerText: true });
+    }
+    await expect(throughput).toContainText(/Review rounds before release:\s*no applications/, { useInnerText: true });
+    await expect(page.getByRole("button", { name: "Review rounds before release", exact: true })).toHaveAccessibleDescription(TERMS.reviewRounds);
     // a count is never a rate, a chance or a prediction (only the awards line says the amounts do not predict)
     expect(await awards.innerText()).not.toContain("%");
     const words = (await page.getByRole("main").innerText()).replace(AWARDS_LINE, "");
