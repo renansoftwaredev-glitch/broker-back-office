@@ -96,9 +96,14 @@ it("refuses a platform export that is no released package, with or without an ex
   superuserExec(`update public.grant_documents set pages = 12 where workspace_id = ${workspaceId} and vault_document_id = ${documentId}`);
 
   expect(await registerVersion({ applicationId, grantDocumentId: documentId, source: "platform_export" })).toMatchObject({ ok: false, fieldErrors: { exportRef: expect.any(String) } });
+  // owners and admins only (fix round 1, S M-1), and then the released package only
+  expect(await registerVersion({ applicationId, grantDocumentId: documentId, source: "platform_export", exportRef: 999_999_999 }))
+    .toMatchObject({ ok: false, error: "Only owners and admins can do this for grants." });
+  as(owner);
   expect(await registerVersion({ applicationId, grantDocumentId: documentId, source: "platform_export", exportRef: 999_999_999 })).toMatchObject({
     ok: false, fieldErrors: { grantDocumentId: "This package is not the one released last, or the application is no longer at client review. Open the application again." },
   });
+  as(staff);
   const registered = await registerVersion({ applicationId, grantDocumentId: documentId, source: "outside_upload" });
   expect(registered).toEqual({ ok: true, data: { versionId: expect.any(Number), versionNo: 1 } });
   if (!registered.ok) return;
