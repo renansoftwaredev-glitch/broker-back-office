@@ -24,7 +24,7 @@ export const DOC_KIND_LABELS: Record<GrantDocKind | typeof PLATFORM_EXPORT_KIND,
   impact_report: "Impact report",
   support_letter: "Support letter",
   other: "Other",
-  [PLATFORM_EXPORT_KIND]: "Released client package", // Phase 5 bridge B4: never an upload kind
+  [PLATFORM_EXPORT_KIND]: "Client package", // Phase 5 bridge B4 (fix round 1, M11: true for a released and an unreleased one): never an upload kind
 };
 
 // a person's identity and credit records and the credit repair files never go to a grant workspace (grant_document_link, ruling T2-a)
@@ -150,7 +150,7 @@ export function documentView(
   // no Try again, no Read it anyway. Phase 4 fix wave FW-e M7: a release whose move then failed stores one too, so the tab never says
   // released (this row does not tell); the Release page does
   if (doc.kind === PLATFORM_EXPORT_KIND) {
-    return { ...base, kind: "Client package", status: { words: "Package made here", tone: "neutral" },
+    return { ...base, status: { words: "Package made here", tone: "neutral" },
       detail: "Made on the Release page, which says whether it was released to the client. It is never read for facts.", actions: [], canOpen: true,
       consent: null }; // sync S2: not a kind that takes the client's permission (Phase 3 Task 39's CONSENT_PURPOSE)
   }

@@ -9,10 +9,17 @@ export type ApprovalStatementInput = {
   grantTitle: string;
   fileName: string;
   pages: number | null; // null: a released client package, several files in one (bridge B4)
-  fingerprint: string; // the version's SHA-256 hex; the words show its first 12 characters
+  fingerprint: string; // clientFingerprint's SHA-256 hex; the words show its first 12 characters
   company: string;
   agencyName: string;
 };
+
+// The fingerprint of the file the client holds (fix round 1, S M-4): a released package's is the hash of the ZIP they download (grant_exports.content_hash),
+// shown once its stored file was checked; an uploaded file's is the version's own. The page and the words show the same.
+export function clientFingerprint(v: { fingerprint: string | null; grant_exports: { content_hash: string } | { content_hash: string }[] | null }): string | null {
+  const made = Array.isArray(v.grant_exports) ? v.grant_exports[0] : v.grant_exports;
+  return v.fingerprint && (made?.content_hash ?? v.fingerprint);
+}
 
 // The statement of APPROVAL_STATEMENT_VERSION, every placeholder filled. Throws for a fingerprint that is not 64 lowercase hex characters: the
 // client would approve a file the words cannot name.

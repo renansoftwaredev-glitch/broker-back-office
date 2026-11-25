@@ -9,7 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 vi.mock("next/cache", () => ({ refresh: () => {} }));
 
-import { addProgramLead, type VerifyProgramInput, verifyProgram } from "@/lib/actions/grant-programs";
+import { addProgramLead, recordDisclosure, type VerifyProgramInput, verifyProgram } from "@/lib/actions/grant-programs";
 import { failure, fake } from "./fake-supabase";
 
 const OFFICIAL = "https://www.example.gov/main-street";
@@ -91,6 +91,16 @@ test("a lead names the client it is added from", async () => {
   expect(await addProgramLead({ client_id: 7, title: "Main Street Grant", funder_name: "", lead_url: "https://news.example.org/a", lead_source: "news",
     official_url: "", jurisdiction: "TX", coverage: "", note: "" })).toEqual({ ok: true, data: { candidate_id: 12 } });
   expect((fake.one("rpc.grant_program_candidate_add").payload as { p: Record<string, unknown> }).p).toMatchObject({ client_id: 7, title: "Main Street Grant", jurisdiction: "TX", coverage: null });
+});
+
+// Phase 5 bridge B4 (fix round 1, S M-2): a client package made here is not evidence that the client was told
+test("a disclosure's evidence that is a client package made here is refused on its field; any other 22023 keeps its words", async () => {
+  fake.ok("grant_applications.select", { workspace_id: 6, opportunity_id: 11 });
+  const record = () => recordDisclosure({ client_id: 7, application_id: 5, client_person_name: "Ines Rivera", told_how: "phone", told_on: "2026-11-19", evidence_document_id: 8 });
+  fake.fail("rpc.grant_disclosure_record", { ...failure("22023", "raw"), hint: "package" } as ReturnType<typeof failure>);
+  expect(await record()).toMatchObject({ ok: false, fieldErrors: { evidence_document_id: "A client package made here is not evidence that the client was told. Choose another document" } });
+  fake.fail("rpc.grant_disclosure_record", failure("22023", "raw"));
+  expect(await record()).toMatchObject({ ok: false, error: expect.stringMatching(/^This could not be recorded/) });
 });
 
 test("a day seen after today, Funds limited without its words and a close date before the open date are field errors", async () => {

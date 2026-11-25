@@ -287,6 +287,9 @@ export async function recordDisclosure(input: z.input<typeof disclosureSchema>):
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
     if (error?.code === "23505") throw fail("The disclosure is recorded already. Open the application again.");
     if (error?.code === "CR020") throw invalid({ client_person_name: CODE_MESSAGES.CR020! });
+    if (error?.code === "22023" && error.hint === "package") { // Phase 5 bridge B4 (S M-2)
+      throw invalid({ evidence_document_id: "A client package made here is not evidence that the client was told. Choose another document" });
+    }
     if (error?.code === "22023") throw fail("This could not be recorded: the grant no longer pays for what we sell, or the document is not this customer's. Open the application again.");
     if (error) throw dbFailure(error, "record the disclosure"); // GR014 in its words
     refresh();

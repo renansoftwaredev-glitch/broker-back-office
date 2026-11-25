@@ -8,6 +8,11 @@ export const SUBMISSION_LINE = "The client reviews, signs and submits. We never 
 export const AWARDS_LINE = "These are the amounts recorded from funder notices. They do not predict future awards.";
 // Task 4 fix round 1 (ruling T4-b): a version whose stored file cannot be read is never checked by waiting
 export const FILE_NOT_CHECKED = "This file could not be checked. Upload the final file again.";
+// Fix round 1 (I5): a released package's, which no upload replaces: it is checked again, and made again by a new release when its file is gone
+export const PACKAGE_NOT_CHECKED =
+  "The released package could not be read, so it is not checked yet. Press Check again on its version. If it still cannot be read, send the writing back to drafting and release it again.";
+export const PACKAGE_UNCHECKED_WHY =
+  "The released package is stored but is not checked yet, so it has no fingerprint. Press Check again on its version. If it still cannot be read, send the writing back to drafting and release it again.";
 // Bridge B4: the release whose package could not be registered as a version (B4-c), and the two ways on after the release
 export const RELEASE_PENDING = "The package was released. Open the application and press Use the released package.";
 export const USE_RELEASED = "Use the released package";

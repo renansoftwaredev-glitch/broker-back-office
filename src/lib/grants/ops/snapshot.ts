@@ -19,6 +19,11 @@ const MAX = 500;
 const APP = "id, client_id, workspace_id, opportunity_id, stage, lead_user_id, prep_track, eligibility_decision";
 const RECORD = "id, title, funder_name, data_origin, close_date, close_at, close_tz, close_time_basis, rolling, content_hash";
 
+/** Bridge B4: the newest client package released to the client of an application (the query; null when none was). */
+export const newestRelease = (db: Supabase, app: { id: number; workspace_id: number }) => db.from("grant_exports")
+  .select("id, consumed_at, grant_proposals!inner(application_id)").eq("workspace_id", app.workspace_id).eq("grant_proposals.application_id", app.id)
+  .eq("purpose", "client_package").not("consumed_at", "is", null).order("consumed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
+
 export async function loadOps(db: Supabase, applicationId: number, now = new Date()) {
   const app = row(await db.from("grant_applications").select(APP).eq("id", applicationId).maybeSingle(), "load the grant application");
   if (!app) return null;
@@ -29,7 +34,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     db.from("grant_milestones").select("id, kind, task_id, due_tz, label, test_data, closed_by_submission_id").eq("workspace_id", app.workspace_id).eq("application_id", app.id).order("id").limit(MAX).then((r) => rows(r, "load the milestones")),
     db.from("grant_package_items").select("id, title, kind, required, citation_url, citation_quote, grant_document_id, accepted_at, waived_note, request_link_id, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("id").limit(MAX).then((r) => rows(r, "load the checklist")),
-    db.from("grant_application_versions").select("id, version_no, source, export_ref, grant_document_id, file_name, fingerprint, status, internal_approved_by, internal_approved_at, internal_note, withdrawn_note, test_data, created_by, created_at").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+    db.from("grant_application_versions").select("id, version_no, source, export_ref, grant_document_id, file_name, fingerprint, status, internal_approved_by, internal_approved_at, internal_note, withdrawn_note, test_data, created_by, created_at, grant_exports(content_hash)").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("version_no", { ascending: false }).limit(MAX).then((r) => rows(r, "load the versions")),
     db.from("grant_client_approvals").select("id, version_id, decision, revokes_id, approver_name, approver_title, method, evidence_document_id, client_decided_at, client_decided_tz, note, test_data, recorded_by, recorded_at").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("id").limit(MAX).then((r) => rows(r, "load the client approvals")),
@@ -47,10 +52,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
   if (!record || !client) return null;
 
   // bridge B4 (B4-c): the newest released client package, while the application is at client review on the platform track
-  const released = app.stage !== "client_review" || app.prep_track === "outside" ? null : row(await db.from("grant_exports")
-    .select("id, consumed_at, grant_proposals!inner(application_id)").eq("workspace_id", app.workspace_id).eq("grant_proposals.application_id", app.id)
-    .eq("purpose", "client_package").not("consumed_at", "is", null).order("consumed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
-  "load the released package");
+  const released = app.stage !== "client_review" || app.prep_track === "outside" ? null : row(await newestRelease(db, app), "load the released package");
 
   const linkIds = items.flatMap((i) => (i.request_link_id === null ? [] : [i.request_link_id]));
   const [review, team, tasks, links] = await Promise.all([
@@ -100,6 +102,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     testData: record.data_origin !== "live",
     deadline,
     releasedPackage: releasedPackageOf(released, versions, current),
+    releasedHere: released !== null,
   };
   return {
     snapshot, app, record, deadline, reachable: [...reachable], items: itemRows, milestones: milestoneRows, tasks: taskById, versions, current, approvals,

@@ -1,7 +1,7 @@
-// Grant platform Phase 5: the read model other phases use (contract C-3, v1.2) and the closed lists of spec §5.2 to §5.7. Adding a field
+// Grant platform Phase 5: the read model other phases use (contract C-3, v1.3) and the closed lists of spec §5.2 to §5.7. Adding a field
 // is a minor change; removing or renaming one is a major one.
 
-export const OPS_CONTRACT_VERSION = "1.2"; // 1.1 (Task 11): OpsSnapshot.deadline added; 1.2 (bridge B4): releasedPackage and currentVersion.source added
+export const OPS_CONTRACT_VERSION = "1.3"; // 1.1 (Task 11): OpsSnapshot.deadline added; 1.2 (bridge B4): releasedPackage and currentVersion.source added; 1.3: releasedHere added
 
 export type MilestoneKind = "internal" | "client_documents" | "client_approval" | "submit_by" | "follow_up" | "report_due";
 export type PackageKind = "attachment" | "form" | "letter" | "registration" | "budget" | "narrative" | "other";
@@ -37,6 +37,8 @@ export type OpsSnapshot = {
   // bridge B4 (B4-c): at client review on the platform track, the newest released client package while no version holds it; next: it comes before the
   // version the application has (none, or one registered before this release)
   releasedPackage: { exportId: number; next: boolean } | null;
+  // 1.3: at client review on the platform track after a release, whether or not its package is a version: the text can be changed and released again
+  releasedHere: boolean;
 };
 
 export type OpsStepKey =

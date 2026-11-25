@@ -30,6 +30,7 @@ import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, read
 import { dateWords } from "@/lib/grants/time";
 import { getWriting, loadWriterSnapshot } from "@/lib/grants/writer/data";
 import { writerGuide } from "@/lib/grants/writer/guide/steps";
+import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { OpsSections } from "./ops-sections";
@@ -87,9 +88,9 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   const released = snapshot.brief.state === "stale" && (stage === "client_review" || stage === "ready_to_submit") ? stage : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
-  // the customer's stored documents a disclosure may point to as its evidence (never a vault listing)
+  // the customer's stored documents a disclosure may point to as its evidence (never a vault listing, nor a client package made here: fix round 1, S M-2)
   const evidence = snapshot.mayCoverServices && disclosure === null
-    ? (await loadDocuments(supabase, workspace.id)).filter((d) => d.vault_status === "stored")
+    ? (await loadDocuments(supabase, workspace.id)).filter((d) => d.vault_status === "stored" && d.kind !== PLATFORM_EXPORT_KIND)
       .map((d) => ({ id: d.id, label: `${d.file_name} (${DOC_KIND_LABELS[d.kind as GrantDocKind] ?? "Other"})` }))
     : [];
   const who = (id: string | null) => (id === null ? "The automatic re-check" : (emails.get(id) ?? "A former team member"));

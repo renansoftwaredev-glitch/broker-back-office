@@ -1,7 +1,7 @@
 import type { GrantStage } from "@/lib/grants/retention";
 import type { OpsSnapshot, OpsStep, OpsStepKey } from "./contract";
 import { milestonePlan } from "./milestones";
-import { SUBMISSION_LINE, USE_RELEASED } from "./words";
+import { PACKAGE_UNCHECKED_WHY, SUBMISSION_LINE, USE_RELEASED } from "./words";
 
 // Grant platform Phase 5 (contract C-3, spec §9, §10): what happens next on an application, and who does it. Pure. The application page
 // shows it as its "What happens next" line; Phase 3's guide can append it after the strategy steps (C-4). Each step names the section of
@@ -92,18 +92,22 @@ export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" |
     if (preparing && snapshot.checklist.required === 0) return step("build_checklist");
     // Phase 4's writing steps come next: the guide shows them (an earlier release's version says nothing while the writing is changed)
     if ((!version || version.source === "platform_export") && writesHere(snapshot.prepTrack, stage)) return null;
-    if (!version) return step("register_version");
-    if (snapshot.approval.state === "changes_requested" && version.source === "platform_export") {
-      return step("register_version", {
-        title: "Change the text and release it again",
-        why: "The client asked for changes. Send the writing back to drafting, change it and release it again. The new package becomes the next version and needs its own approvals.",
-      });
-    }
+    const rewrite = (what: string) => step("register_version", {
+      title: "Change the text and release it again",
+      why: `${what} Send the writing back to drafting, change it and release it again. The new package becomes the next version and needs its own approvals.`,
+    });
+    // fix round 1 (I3): after a release the way on is the writing; an upload by hand stays possible lower on the page (B4-f)
+    if (!version) return snapshot.releasedHere ? rewrite("The version the release made was withdrawn.") : step("register_version");
+    if (snapshot.approval.state === "changes_requested" && version.source === "platform_export") return rewrite("The client asked for changes.");
     if (snapshot.approval.state === "changes_requested") {
       return step("register_version", {
         title: "Upload the changed file",
         why: "The client asked for changes. The changed file becomes a new version and needs its own approvals.",
       });
+    }
+    // fix round 1 (I5): the released package's own words, for anyone who presses Check again
+    if (version.status === "fingerprinting" && version.source === "platform_export") {
+      return step("approve_inside", { title: "Check the released package again", why: PACKAGE_UNCHECKED_WHY });
     }
     if (version.status === "fingerprinting") {
       return step("approve_inside", { who: byAdmin, blockedBy: "The file is still being checked. Press Check again on the version in a minute." });

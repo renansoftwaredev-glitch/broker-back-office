@@ -19,6 +19,7 @@ const base: OpsSnapshot = {
   testData: false,
   deadline: { at: null, date: "2029-06-29", tz: "America/New_York" },
   releasedPackage: null,
+  releasedHere: false,
 };
 const snap = (over: Partial<OpsSnapshot>): OpsSnapshot => ({ ...base, ...over });
 const approved = { id: 3, versionNo: 1, status: "internal_approved" as const, fingerprint: "a".repeat(64), source: "outside_upload" as const };
@@ -174,6 +175,32 @@ describe("opsNextStep after Phase 4's release", () => {
   it("B4-a: a registered package goes straight to the client's written approval", () => {
     expect(opsNextStep(snap({ prepTrack: null, currentVersion: released }), "client_review", "staff")).toMatchObject({ key: "get_client_approval", who: "ask_client" });
     expect(opsNextStep(snap({ prepTrack: null, currentVersion: { ...released, status: "registered" } }), "client_review", "owner")).toMatchObject({ key: "approve_inside" });
+  });
+  // fix round 1 (I3): the version the release made was withdrawn: the way on is the writing, never an upload as the step (B4-f keeps it lower down)
+  it("a released package whose version was withdrawn is changed and released again; with no release the file is uploaded", () => {
+    for (const prepTrack of [null, "platform"] as const) {
+      for (const role of ["owner", "staff"] as const) {
+        expect(opsNextStep(snap({ prepTrack, releasedHere: true }), "client_review", role)).toEqual({
+          key: "register_version", title: "Change the text and release it again", who: "you", href: "#ops-versions", blockedBy: null,
+          why: "The version the release made was withdrawn. Send the writing back to drafting, change it and release it again. The new package becomes the next version and needs its own approvals.",
+        });
+      }
+    }
+    expect(opsNextStep(snap({ prepTrack: null, releasedHere: true, releasedPackage: waiting }), "client_review", "owner")).toMatchObject({ title: "Use the released package" });
+    expect(opsNextStep(snap({ prepTrack: null }), "client_review", "owner")).toMatchObject({ title: "Upload the final file" }); // a file prepared by hand, nothing released here
+    expect(opsNextStep(snap({ prepTrack: "outside" }), "client_review", "owner")).toMatchObject({ title: "Upload the final file" });
+  });
+  // fix round 1 (I5): what happened, Check again first, then the writing; never an upload
+  it("a released package whose stored file is not checked yet: Check again, then a new release when its file is gone", () => {
+    const s = snap({ prepTrack: null, releasedHere: true, currentVersion: { ...released, status: "fingerprinting", fingerprint: null } });
+    for (const role of ["owner", "staff"] as const) {
+      expect(opsNextStep(s, "client_review", role)).toEqual({
+        key: "approve_inside", title: "Check the released package again", who: "you", href: "#ops-versions", blockedBy: null,
+        why: "The released package is stored but is not checked yet, so it has no fingerprint. Press Check again on its version. If it still cannot be read, send the writing back to drafting and release it again.",
+      });
+    }
+    // an uploaded file keeps its own words
+    expect(opsNextStep(snap({ currentVersion: { ...approved, status: "fingerprinting", fingerprint: null } }), "client_review", "owner")?.blockedBy).toMatch(/Check again/);
   });
   it("changes the client asks for on a released package are made in the writing, then released again", () => {
     const asked = { state: "changes_requested" as const, approvalId: 4 };

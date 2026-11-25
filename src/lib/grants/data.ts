@@ -35,6 +35,7 @@ import type { GrantStage, RetentionRow } from "./retention";
 import { httpsUrl, plainText, reviewedDeadlines, statusInput } from "./search";
 import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
 import { BUILT, currentBriefs, openGapIds } from "./strategy-state";
+import { PLATFORM_EXPORT_KIND } from "./writer/kinds";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
 // owners and admins read every workspace of their agency's clients, staff only the ones they are assigned to. A workspace the caller does
@@ -173,14 +174,15 @@ export async function loadFacts(supabase: Supabase, workspaceId: number): Promis
 
 // ---------------------------------------------------------------- Task 11: the Documents tab
 
-// The workspace's linked documents, oldest first: the link, its vault row's name and status, and how many facts were read from it.
+// The workspace's linked documents, oldest first: the link, its vault row's name and status, and how many facts were read from it. A client package that
+// is a version goes by its version's name, as its approval and its download do (Phase 5 bridge B4, fix round 1, S M-4).
 export async function loadDocuments(supabase: Supabase, workspaceId: number): Promise<DocumentRecord[]> {
   const [links, facts, consents, runs] = await Promise.all([
     allRows(
       (from, to) =>
         supabase
           .from("grant_documents")
-          .select("id, vault_document_id, kind, text_status, scan_status, unscanned_ack_at, pages, created_at, retried_at, vault_documents(file_name, status)")
+          .select("id, vault_document_id, kind, text_status, scan_status, unscanned_ack_at, pages, created_at, retried_at, vault_documents(file_name, status), grant_application_versions(file_name, source)")
           .eq("workspace_id", workspaceId)
           .order("id")
           .range(from, to),
@@ -208,14 +210,14 @@ export async function loadDocuments(supabase: Supabase, workspaceId: number): Pr
   const counts = new Map<number, number>();
   for (const f of facts) if (f.document_id !== null) counts.set(f.document_id, (counts.get(f.document_id) ?? 0) + 1);
   const consentOf = new Map(consents.map(({ document_id, ...c }) => [document_id, c as DocumentRecord["consent"]])); // scope: the table's check list
-  return links.map(({ retried_at, ...g }) => {
+  return links.map(({ retried_at, grant_application_versions: versions, ...g }) => {
     const doc = one(g.vault_documents);
     // only a run since staff last chose Try again says why the reading stands as it does
     const run = lastRun.get(g.vault_document_id);
     const current = run && (retried_at === null || Date.parse(run.created_at) > Date.parse(retried_at));
     return {
       ...(g as Omit<DocumentRecord, "file_name" | "vault_status" | "facts" | "consent" | "last_code">), // text_status and scan_status: the table's own check lists
-      file_name: doc?.file_name ?? "",
+      file_name: versions.find((v) => v.source === PLATFORM_EXPORT_KIND)?.file_name ?? doc?.file_name ?? "",
       vault_status: doc?.status ?? "disposed",
       facts: counts.get(g.vault_document_id) ?? 0,
       consent: consentOf.get(g.id) ?? null,
@@ -299,12 +301,20 @@ export type RetentionAssignment = { id: number; workspace_id: number; applicatio
 export type RetentionWorkspace = { id: number; company: string; archived: boolean };
 
 // Every protected grant document of the client with its keep-until and its reasons, as grant_retention_documents says (owners and admins
-// only: it refuses anyone else with GR004, which throws here).
+// only: it refuses anyone else with GR004, which throws here). A client package that is a version goes by its version's name (S M-4, as loadDocuments).
 export async function loadRetentionDocuments(supabase: Supabase, clientId: number): Promise<RetentionRow[]> {
-  return allRows(
+  const found = await allRows(
     (from, to) => supabase.rpc("grant_retention_documents", { p_client_id: clientId }).order("vault_document_id").range(from, to),
     "load the grant documents' retention",
   );
+  if (!found.some((d) => d.kind === PLATFORM_EXPORT_KIND)) return found;
+  const versions = await allRows(
+    (from, to) => supabase.from("grant_application_versions").select("id, grant_document_id, file_name").eq("client_id", clientId).eq("source", PLATFORM_EXPORT_KIND)
+      .order("id").range(from, to),
+    "load the released packages' names",
+  );
+  const names = new Map(versions.map((v) => [v.grant_document_id, v.file_name]));
+  return found.map((d) => ({ ...d, file_name: names.get(d.vault_document_id) ?? d.file_name }));
 }
 
 // "Due for disposal" (spec §4.3.2; ruling T12-d; the Review page, Task 22): exactly the documents grant_dispose_confirm would dispose of,

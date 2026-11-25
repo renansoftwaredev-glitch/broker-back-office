@@ -29,6 +29,9 @@ export type VersionView = {
 };
 export type ApprovalView = { id: number; words: string; note: string | null; inForce: boolean; testData: boolean };
 export type SigningView = { requestId: number; words: string; signed: boolean };
+/** Why the released package is changed in the writing and released again: the client asked for changes, its version was withdrawn, or its stored file
+ *  is not checked. */
+export type RewriteView = "changes" | "withdrawn" | "unchecked";
 
 const STATUS: Record<VersionStatus, string> = {
   fingerprinting: "Being checked", registered: "Waiting for the agency's approval", internal_approved: "Approved inside the agency",
@@ -40,15 +43,15 @@ const METHODS: Option[] = [
 ];
 
 export function VersionsSection(p: {
-  applicationId: number; primary: OpsStepKey | null; canWrite: boolean; admin: boolean; canWithdraw: boolean; outsideStart: boolean; canRegister: boolean; files: Option[];
+  applicationId: number; primary: OpsStepKey | null; canWrite: boolean; archived: boolean; admin: boolean; canWithdraw: boolean; outsideStart: boolean; canRegister: boolean; files: Option[];
   documentsHref: string; versions: VersionView[]; checklistIncomplete: boolean; statement: string | null; statementNote: string | null;
-  released: OpsSnapshot["releasedPackage"]; rewriteHref: string | null; packageHref: string | null;
+  released: OpsSnapshot["releasedPackage"]; rewrite: RewriteView | null; rewriteHref: string; packageHref: string | null; atReview: boolean;
   canDecide: boolean; canRevoke: boolean; approvals: ApprovalView[]; contacts: Option[]; evidence: Option[]; signing: SigningView[];
   zones: readonly Option[]; zone: string;
 }) {
   const current = p.versions.find((v) => v.current) ?? null;
   const inForce = p.approvals.find((a) => a.inForce) ?? null;
-  const register = p.primary === "register_version" && !p.released?.next && !p.rewriteHref;
+  const register = p.primary === "register_version" && !p.released?.next && !p.rewrite;
   const writtenNext = p.primary === "get_client_approval" && !p.signing.some((s) => s.signed); // a signed request comes first (T11 M7)
   return (
     <Noticed>
@@ -72,8 +75,9 @@ export function VersionsSection(p: {
       {p.released && (
         <div className="flex min-w-0 flex-col gap-2 rounded-lg border px-4 py-3">
           <p className="max-w-[70ch] text-sm">
-            A client package was released and is not a version yet. Using it makes it the next version, approved inside the agency as the release was. The
-            client then approves that exact package.
+            A client package was released and is not a version yet. Using it makes it the next version, approved inside the agency in the name of the
+            person who uses it. If someone else released it and a required document is not ready, the version then asks that person why it can go
+            ahead. The client then approves that exact package.
           </p>
           {p.canWrite && p.admin ? (
             <ActionButton
@@ -83,14 +87,26 @@ export function VersionsSection(p: {
               done={(r) => r.words}
             />
           ) : (
-            <p className="text-sm font-medium">An owner or admin needs to use the released package.</p>
+            <p className="text-sm font-medium">
+              {p.archived ? "This grant workspace is archived, so the package cannot be used now. An owner or admin can restore the workspace." : "An owner or admin needs to use the released package."}
+            </p>
           )}
         </div>
       )}
-      {p.rewriteHref && (
+      {p.rewrite && (
         <p role="note" className="max-w-[70ch] rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
-          The client asked for changes. <AppLink href={p.rewriteHref}>Send the writing back to drafting</AppLink>, change it and release it again: the new
-          package becomes the next version and needs its own approvals.
+          {p.rewrite === "unchecked" ? (
+            <>
+              The released package is stored but is not checked yet. Press Check again on its version first. If its file is gone,{" "}
+              <AppLink href={p.rewriteHref}>send the writing back to drafting</AppLink> and release it again: the new package becomes the next version.
+            </>
+          ) : (
+            <>
+              {p.rewrite === "changes" ? "The client asked for changes." : "The version the release made was withdrawn."}{" "}
+              <AppLink href={p.rewriteHref}>Send the writing back to drafting</AppLink>, change it and release it again: the new package becomes the next
+              version and needs its own approvals.
+            </>
+          )}
         </p>
       )}
 
@@ -126,6 +142,7 @@ export function VersionsSection(p: {
                 <ActionButton
                   label="Check again"
                   name={`Check again: version ${v.no}`}
+                  primary={p.primary === "approve_inside"}
                   run={() => checkVersionFile({ versionId: v.id })}
                   done={(r) => (r.status === "fingerprinting" ? "Still being checked. Try again in a minute." : `Version ${v.no} is checked. Its fingerprint is recorded.`)}
                 />
@@ -194,7 +211,8 @@ export function VersionsSection(p: {
       ))}
       {p.approvals.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {current?.status === "internal_approved" ? "Waiting for the client's written approval of this version." : "The client approves once the agency has approved the file."}
+          {current?.status !== "internal_approved" ? "The client approves once the agency has approved the file."
+            : p.atReview ? "Waiting for the client's written approval of this version." : "The client's approval is recorded while the application is at client review."}
         </p>
       ) : (
         <ul aria-label="Client decisions" className="flex flex-col">

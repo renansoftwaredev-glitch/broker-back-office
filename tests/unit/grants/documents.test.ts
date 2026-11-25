@@ -18,7 +18,7 @@ test("the kinds are the spec's, each with its words", () => {
   expect(DOC_KIND_LABELS.business_plan).toBe("Business plan");
   expect(DOC_KIND_LABELS.reviewer_feedback).toBe("Reviewer comments"); // Phase 3 Task 39
   expect(Object.keys(DOC_KIND_LABELS)).toEqual([...GRANT_DOC_KINDS, "platform_export"]); // Phase 5 bridge B4: named, never an upload kind
-  expect(DOC_KIND_LABELS.platform_export).toBe("Released client package");
+  expect(DOC_KIND_LABELS.platform_export).toBe("Client package"); // fix round 1 (M11): true for a released and an unreleased one
 });
 
 describe("linkRefusal is grant_document_link's rule (R1, T2-a)", () => {

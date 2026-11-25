@@ -23,7 +23,7 @@ export const maxDuration = 60; // rebuilding a draft, or reading and unsealing a
 // reach, a fresh MFA and the reason and logs the open, then the sealed file is read from Storage with the service role, unsealed, and must
 // hash to its content_hash. A mismatch, or rows that no longer read, is GR115 and nothing is sent; a stored package that fails its check
 // is also recorded (grant_export.tamper_detected, through scopedDb, naming who found it; fix round 1 M2). The file goes out as an attachment
-// under Task 21's ASCII name, never cached, after the download's audit row (grant_export_downloaded). Logs hold codes and ids only.
+// under Task 21's ASCII name, or a released package under its version's (private.grant_package_name: ASCII too), never cached, after the download's audit row (grant_export_downloaded). Logs hold codes and ids only.
 const ID = /^[1-9][0-9]{0,17}$/;
 const TYPES: Readonly<Record<string, string>> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", pdf: "application/pdf", zip: "application/zip",
@@ -82,8 +82,11 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
         if (noteError) throw new DbError("record the failed check", noteError.code);
         return changed();
       }
-      const packet = await loadPacket(supabase, m.inputId);
-      fileName = `${packet ? asciiName(packet.opportunity.title) : "application"}-client-package.zip`; // package.ts's name: never test data
+      // Phase 5 bridge B4 (fix round 1, S M-4): a released package is the file of the version the client approves, under the name its approval says
+      const { data: version, error: versionError } = await supabase.from("grant_application_versions").select("file_name").eq("export_ref", row.id).maybeSingle();
+      if (versionError) throw new DbError("read the released version", versionError.code);
+      const packet = version ? null : await loadPacket(supabase, m.inputId);
+      fileName = version?.file_name ?? `${packet ? asciiName(packet.opportunity.title) : "application"}-client-package.zip`; // package.ts's name: never test data
     } else {
       const { data: client, error: clientError } = await supabase.from("clients").select("timezone").eq("id", row.client_id).single();
       if (clientError) throw new DbError("read the client", clientError.code);

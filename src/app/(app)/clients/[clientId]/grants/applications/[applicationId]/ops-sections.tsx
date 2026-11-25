@@ -8,7 +8,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Workspace } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
-import { approvalStatement } from "@/lib/grants/ops/approval";
+import { approvalStatement, clientFingerprint } from "@/lib/grants/ops/approval";
 import type { FunderEventKind, MilestoneKind, PackageKind, VersionStatus } from "@/lib/grants/ops/contract";
 import { opsNextStep, planAhead, type Stage } from "@/lib/grants/ops/next-step";
 import { loadOps, type OpsData } from "@/lib/grants/ops/snapshot";
@@ -24,7 +24,7 @@ import type { Option } from "./ops-form";
 import { OutcomeSection } from "./outcome-section";
 import { SubmissionSection } from "./submission-section";
 import { type MilestoneView, TeamDates } from "./team-dates";
-import { VersionsSection } from "./versions-section";
+import { type RewriteView, VersionsSection } from "./versions-section";
 import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
 
 // Grant platform Phase 5 Task 11 (spec §9, §10; contract C-3): the application page's operations sections, read under the caller's row-level
@@ -116,12 +116,16 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   // bridge B4: a released package is several files, so its approval wording names no page count
   const fromRelease = current?.source === "platform_export";
   const pages = current && !fromRelease ? (data.documents.get(current.grant_document_id)?.pages ?? null) : null;
-  const statement = current?.status === "internal_approved" && current.fingerprint && (fromRelease || pages) && agency
+  const fingerprint = current && clientFingerprint(current);
+  const statement = current?.status === "internal_approved" && fingerprint && (fromRelease || pages) && agency
     ? approvalStatement({
         versionNo: current.version_no, funder: record.funder_name?.trim() || "the funder", grantTitle: record.title, fileName: current.file_name, pages,
-        fingerprint: current.fingerprint, company: workspace.company, agencyName: agency.name,
+        fingerprint, company: workspace.company, agencyName: agency.name,
       })
     : null;
+  // bridge B4 (fix round 1, I3, I5): after a release, what sends staff back to the writing (its control on the Writing page)
+  const rewrite: RewriteView | null = !s.releasedHere || s.releasedPackage?.next ? null
+    : !current ? "withdrawn" : !fromRelease ? null : s.approval.state === "changes_requested" ? "changes" : current.status === "fingerprinting" ? "unchecked" : null;
   const versionNo = new Map(data.versions.map((v) => [v.id, v.version_no]));
   const signingIds = current ? data.requests.filter((r) => r.version_id === current.id).map((r) => r.signing_request_id) : [];
   const signing = signingIds.length === 0 ? [] : rows(await supabase.from("signing_requests").select("id, contact_id, status, sent_at, signed_at").eq("client_id", clientId).in("id", signingIds)
@@ -187,14 +191,14 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
       <div id="ops-versions" className="scroll-mt-24">
         <Section id="ops-versions-section" title="Versions and client approval">
           <VersionsSection
-            applicationId={app.id} primary={primary} canWrite={canWrite} admin={admin} canWithdraw={!AFTER.has(stage)}
+            applicationId={app.id} primary={primary} canWrite={canWrite} archived={workspace.archived} admin={admin} canWithdraw={!AFTER.has(stage)}
             outsideStart={app.prep_track === null && ["discovered", "eligibility_review", "client_information_needed"].includes(stage)}
             canRegister={["drafting", "internal_review", "client_review", "ready_to_submit"].includes(stage)}
             files={stored.filter((d) => !versionFiles.has(d.vault_document_id)).map(docOption)}
             documentsHref={`/clients/${clientId}/grants/customers/${workspace.id}/documents`}
             versions={data.versions.map((v) => ({
-              id: v.id, no: v.version_no, source: v.source === "platform_export" ? "Written on the platform" : "Uploaded file", file: v.file_name,
-              fingerprint: v.fingerprint?.slice(0, 12) ?? null, status: v.status as VersionStatus, registered: `Registered ${formatDateTime(v.created_at, timeZone)}`,
+              id: v.id, no: v.version_no, source: v.source === PLATFORM_EXPORT_KIND ? DOC_KIND_LABELS.platform_export : "Uploaded file", file: v.file_name,
+              fingerprint: clientFingerprint(v)?.slice(0, 12) ?? null, status: v.status as VersionStatus, registered: `Registered ${formatDateTime(v.created_at, timeZone)}`,
               internal: v.internal_approved_at
                 ? `Approved inside the agency by ${person(v.internal_approved_by)}, ${formatDateTime(v.internal_approved_at, timeZone)}${v.internal_note ? `: ${v.internal_note}` : ""}`
                 : null,
@@ -202,8 +206,8 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
             }))}
             checklistIncomplete={s.checklist.ready < s.checklist.required}
             released={s.releasedPackage}
-            rewriteHref={stage === "client_review" && fromRelease && s.approval.state === "changes_requested" ? `/clients/${clientId}/grants/applications/${app.id}/writing#send-back` : null}
-            packageHref={fromRelease ? `/clients/${clientId}/grants/applications/${app.id}/writing/approve#files-heading` : null}
+            rewrite={rewrite} rewriteHref={`/clients/${clientId}/grants/applications/${app.id}/writing#send-back`} atReview={stage === "client_review"}
+            packageHref={fromRelease && stage === "client_review" ? `/clients/${clientId}/grants/applications/${app.id}/writing/approve#files-heading` : null}
             statement={statement}
             statementNote={stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !statement
               ? "The approval wording names the file's page count, which is not counted yet. Have the file read on the Documents tab before sending it for e-signature, or record the client's signed form or saved email."

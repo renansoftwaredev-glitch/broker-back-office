@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claimProblems, TOOL_WORDS, vendorProblem } from "@/lib/funding/claims";
-import { APPROVAL_STATEMENT_VERSION, approvalStatement } from "@/lib/grants/ops/approval";
+import { APPROVAL_STATEMENT_VERSION, approvalStatement, clientFingerprint } from "@/lib/grants/ops/approval";
 
 // Spec §5.5: the fixed approval words (p5-approval-1), shown on the page, used as the e-signature text and printed as the form to sign.
 const FINGERPRINT = "0123456789abcdef".repeat(4);
@@ -43,8 +43,8 @@ describe("approvalStatement", () => {
 
   // bridge B4: a released client package is several files, with no page count to name
   it("names a released client package without a page count", () => {
-    const words = approvalStatement({ ...input, fileName: "grant-package-1.zip", pages: null });
-    expect(words).toContain("(client package grant-package-1.zip, fingerprint 0123456789ab)");
+    const words = approvalStatement({ ...input, fileName: "Rural-grant-client-package-v1.zip", pages: null });
+    expect(words).toContain("(client package Rural-grant-client-package-v1.zip, fingerprint 0123456789ab)");
     expect(words).not.toContain("pages");
     expect(words).not.toContain("null");
   });
@@ -58,6 +58,15 @@ describe("approvalStatement", () => {
     expect(() => approvalStatement({ ...input, fingerprint: FINGERPRINT.slice(0, 63) })).toThrow();
     expect(() => approvalStatement({ ...input, fingerprint: "" })).toThrow();
     expect(() => approvalStatement({ ...input, fingerprint: `${FINGERPRINT.slice(0, 63)}g` })).toThrow();
+  });
+
+  // fix round 1 (S M-4): the client holds the ZIP they downloaded, whose hash is the export's content_hash, never the sealed vault object's
+  it("the fingerprint is that of the file the client holds", () => {
+    const stored = "a".repeat(64);
+    expect(clientFingerprint({ fingerprint: stored, grant_exports: { content_hash: FINGERPRINT } })).toBe(FINGERPRINT);
+    expect(clientFingerprint({ fingerprint: stored, grant_exports: [{ content_hash: FINGERPRINT }] })).toBe(FINGERPRINT);
+    expect(clientFingerprint({ fingerprint: stored, grant_exports: null })).toBe(stored); // an uploaded file's own
+    expect(clientFingerprint({ fingerprint: null, grant_exports: { content_hash: FINGERPRINT } })).toBeNull(); // its stored file is not checked yet
   });
 
   it("is version p5-approval-1", () => expect(APPROVAL_STATEMENT_VERSION).toBe("p5-approval-1"));

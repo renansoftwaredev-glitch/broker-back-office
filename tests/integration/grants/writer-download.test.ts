@@ -22,6 +22,7 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import { createExport } from "@/lib/actions/grant-exports";
 import { buildPlan, confirmPlan } from "@/lib/actions/grant-writing";
 import type { Database } from "@/lib/database.types";
+import { loadDocuments } from "@/lib/grants/data";
 import { type Manifest, manifestHash, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
 import { asciiName } from "@/lib/grants/writer/export/package";
 import { storeClientPackage } from "@/lib/grants/writer/export/store";
@@ -239,9 +240,18 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
   expect(Object.fromEntries(answer.headers)).toMatchObject({
     "content-type": "application/zip", "content-disposition": `attachment; filename="${asciiName(liveTitle)}-client-package.zip"`, "cache-control": "no-store",
   });
-  expect(downloads(exportId, owner.id)).toBe(1);
+  // Phase 5 bridge B4 (fix round 1, S M-4): once it is a version, it is served under the version's name, the one the approval says
+  superuserExec(`insert into public.grant_application_versions (client_id, workspace_id, application_id, version_no, source, export_ref, grant_document_id, file_name, test_data)
+    select e.client_id, e.workspace_id, p.application_id, 1, 'platform_export', e.id, ${link.vault_document_id}, private.grant_package_name('${liveTitle}', 1), false
+    from public.grant_exports e join public.grant_proposals p on p.id = e.proposal_id where e.id = ${exportId}`);
+  const named = await get(exportId, owner);
+  expect([named.status, named.headers.get("content-disposition")]).toEqual([200, `attachment; filename="${asciiName(liveTitle)}-client-package-v1.zip"`]);
+  expect((await loadDocuments(owner.client as never, workspaceId)).find((d) => d.vault_document_id === link.vault_document_id)?.file_name)
+    .toBe(`${asciiName(liveTitle)}-client-package-v1.zip`); // and the Documents tab names it so
+  superuserExec(`delete from public.grant_application_versions where export_ref = ${exportId}`);
+  expect(downloads(exportId, owner.id)).toBe(2);
   const [opened] = superuserQuery(`select count(*)::int as n from public.vault_access_log where item_id = ${link.vault_document_id} and action = 'download' and user_id = '${owner.id}'`) as { n: number }[];
-  expect(opened!.n).toBe(1); // the vault logged the open too
+  expect(opened!.n).toBe(2); // the vault logged each open too
 
   // the stored file replaced by other bytes sealed under the same key: opened, then refused on its hash
   const [secret] = superuserQuery(`select encode(wrapped_key, 'base64') as wrapped, kek_version from private.vault_secrets where document_id = ${link.vault_document_id}`) as
@@ -251,7 +261,7 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
   ok(await admin.storage.from("vault").upload(vault.storage_path, other, { contentType: "application/octet-stream", upsert: true }), "replace the stored file");
   const refused = await get(exportId, owner);
   expect([refused.status, refused.headers.get("cache-control"), await refused.text()]).toEqual([409, "no-store", GR115]);
-  expect(downloads(exportId, owner.id)).toBe(1);
+  expect(downloads(exportId, owner.id)).toBe(2);
   // fix round 1 (M2): the failed check is recorded, naming who found it, as the signed copy's is
   const [found] = superuserQuery(`select count(*)::int as n from public.audit_log where action = 'grant_export.tamper_detected' and object_id = '${exportId}'
     and actor_user_id = '${owner.id}'`) as { n: number }[];

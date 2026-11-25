@@ -2,8 +2,11 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { approvalStatement } from "@/lib/grants/ops/approval";
+import { one } from "@/lib/data/load";
+import { formatDateTime } from "@/lib/format";
+import { approvalStatement, clientFingerprint } from "@/lib/grants/ops/approval";
 import type { ApprovalMethod, VersionStatus } from "@/lib/grants/ops/contract";
+import { newestRelease } from "@/lib/grants/ops/snapshot";
 import { fingerprinted, type ReleasedVersion, VERSION_NOT_FOUND, versionFromRelease } from "@/lib/grants/ops/version-file";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, blankText, CODE_MESSAGES, dbFailure, fail, invalid, optionalText, recordId, requiredText, timeZone, type Supabase } from "./common";
@@ -104,21 +107,23 @@ const releasedSchema = z.object({ applicationId: recordId(), exportId: recordId(
 const PACKAGE_NOT_LAST = "This package is not the one released last, or the application is no longer at client review. Open the application again.";
 
 // "Use the released package" (bridge B4, B4-c): the released client package whose registration failed becomes the application's newest version,
-// fingerprinted and approved inside the agency with the release's own note (versionFromRelease). Owners and admins (GR004). The export is read
-// through row-level security as one of this application's; the database checks that it is the package released last (22023). Asked for again, the
-// version it made comes back.
+// fingerprinted and approved inside the agency (versionFromRelease), with the release's note when the person pressing wrote it: another owner or admin
+// approves in their own name, so never with the releaser's words (fix round 1, S I-2; GR516 asks for theirs while the checklist is incomplete).
+// Owners and admins (GR004). The export is read through row-level security as one of this application's; the database checks that it is the package
+// released last (22023). Asked for again, the version it made comes back.
 export async function registerReleasedPackage(input: { applicationId: number; exportId: number }): Promise<ActionResult<ReleasedVersion>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(releasedSchema, input);
+    const { data, supabase, userId } = await begin(releasedSchema, input);
     await reachable(supabase, "grant_applications", data.applicationId, APPLICATION_NOT_FOUND);
     const { data: made, error: madeError } = await supabase.from("grant_exports").select("id, proposal_id, grant_proposals!inner(application_id)").eq("id", data.exportId)
       .eq("grant_proposals.application_id", data.applicationId).maybeSingle();
     if (madeError) throw dbFailure(madeError, "read the released package");
     if (!made) throw fail(APPLICATION_NOT_FOUND);
-    const { data: release, error: releaseError } = await supabase.from("grant_writer_signoffs").select("note").eq("proposal_id", made.proposal_id)
+    const { data: release, error: releaseError } = await supabase.from("grant_writer_signoffs").select("note, recorded_by").eq("proposal_id", made.proposal_id)
       .eq("kind", "client_release_approved").contains("covers", JSON.stringify([`export:${data.exportId}`])).order("id", { ascending: false }).limit(1).maybeSingle();
     if (releaseError) throw dbFailure(releaseError, "read the release");
-    const { error, ...result } = await versionFromRelease(supabase, data.applicationId, data.exportId, release?.note ?? null);
+    const note = release?.recorded_by === userId ? release.note : null;
+    const { error, ...result } = await versionFromRelease(supabase, data.applicationId, data.exportId, note);
     refresh();
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
     if (error?.code === "22023") throw fail(PACKAGE_NOT_LAST);
@@ -193,21 +198,29 @@ const recordSchema = z.object({
 // changes requested: the stage stays and the lead gets a task. GR507: the approver is not a contact at the customer's company; GR515: a
 // phone call or meeting never counts as approval; GR514: the approver did not confirm their authority; GR506: no file attached, or one that
 // is not the client's approval of this version (ruling T7-a); GR504: a newer version; GR518: not approved inside the agency (ruling PF-3);
-// GR513: INELIGIBLE; GR014: archived; CR020: a sensitive number. A decision dated before the version was registered is about another file.
+// GR513: INELIGIBLE; GR014: archived; CR020: a sensitive number. A decision dated before the version was registered is about another file; a released
+// package is in front of the client from its release, so its moment is the release (fix round 1, I4). Both are cut to the minute the form can say.
+const minute = (iso: string) => Math.floor(Date.parse(iso) / 60_000) * 60_000;
 export async function recordClientApproval(input: z.input<typeof recordSchema>): Promise<ActionResult<{ approvalId: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(recordSchema, input);
     const { data: version, error: readError } = await supabase
       .from("grant_application_versions")
-      .select("client_id, created_at")
+      .select("client_id, created_at, grant_exports(consumed_at)")
       .eq("id", data.versionId)
       .maybeSingle();
     if (readError) throw dbFailure(readError, "read the version");
     if (!version) throw fail(VERSION_NOT_FOUND);
     await requireModule(version.client_id, "grant_desk");
     // ruling T7-a (c): the database refuses it too (22023); said here on the field
-    if (Date.parse(data.clientDecidedAt) < Date.parse(version.created_at))
-      throw invalid({ clientDecidedAt: "The client decided before this version was uploaded. Enter the date of their decision on this version" });
+    const released = one(version.grant_exports)?.consumed_at ?? null;
+    if (Date.parse(data.clientDecidedAt) < minute(released ?? version.created_at)) {
+      if (!released) throw invalid({ clientDecidedAt: "The client decided before this version was uploaded. Enter the date of their decision on this version" });
+      const { data: client, error: clientError } = await supabase.from("clients").select("timezone").eq("id", version.client_id).maybeSingle();
+      if (clientError) throw dbFailure(clientError, "read the client");
+      const when = formatDateTime(released, client?.timezone ?? "America/New_York");
+      throw invalid({ clientDecidedAt: `The client decided before this package was released (${when}). Enter the date of their decision on this version` });
+    }
     const { data: approvalId, error } = await supabase.rpc("grant_client_approval_record", {
       p: {
         version_id: data.versionId,
@@ -259,8 +272,9 @@ const signatureSchema = z.object({
 // Sends the approval statement of a version approved inside the agency (approval.ts, every placeholder filled) to the approver for
 // e-signature (spec §5.5): a written document titled APPROVAL_TITLE through the signing system's own send, unchanged (sendForSignature: the
 // vault's path, signing_create, the email through the send gate and its demo checks, the signing system's reminders). Refused before anything
-// is sent: GR504 superseded, WITHDRAWN, GR518 not approved inside the agency, NOT_AT_REVIEW, GR513 INELIGIBLE, GR507 an approver who is not a
-// contact at the customer's company, NO_PAGES when the file's pages are not counted. The signing system's own refusals (no email account, a
+// is sent: GR504 superseded, or (fix round 1, S M-3) older than a released package that is no version yet, WITHDRAWN, GR518 not approved inside the
+// agency, NOT_AT_REVIEW, GR513 INELIGIBLE, GR507 an approver who is not a contact at the customer's company, NO_PAGES when the file's pages are not
+// counted. The signing system's own refusals (no email account, a
 // contact with no email address, the funding copy rules) come back in its words. Once sent, the request is tied to the version
 // (grant_approval_request_link); if that fails the request can never be recorded, and NOT_TIED says to send again (fails safe).
 export async function sendApprovalForSignature(input: { versionId: number; approverContactId: number; expiresDays: number }): Promise<ActionResult<{ signingRequestId: number }>> {
@@ -268,7 +282,7 @@ export async function sendApprovalForSignature(input: { versionId: number; appro
     const { data, supabase } = await begin(signatureSchema, input);
     const { data: version, error } = await supabase
       .from("grant_application_versions")
-      .select("client_id, workspace_id, application_id, version_no, status, source, fingerprint, file_name, grant_document_id")
+      .select("client_id, workspace_id, application_id, version_no, status, source, fingerprint, file_name, grant_document_id, created_at, grant_exports(content_hash)")
       .eq("id", data.versionId)
       .maybeSingle();
     if (error) throw dbFailure(error, "read the version");
@@ -276,7 +290,17 @@ export async function sendApprovalForSignature(input: { versionId: number; appro
     await requireModule(version.client_id, "grant_desk");
     if (version.status === "superseded") throw fail(CODE_MESSAGES.GR504!);
     if (version.status === "withdrawn") throw fail(WITHDRAWN);
-    if (version.status !== "internal_approved" || !version.fingerprint) throw fail(CODE_MESSAGES.GR518!);
+    const fingerprint = clientFingerprint(version);
+    if (version.status !== "internal_approved" || !fingerprint) throw fail(CODE_MESSAGES.GR518!);
+    // S M-3: a package released since, whose registration failed, is the file in front of the client (grant_client_approval_release refuses the record)
+    const { data: newest, error: newestError } = await newestRelease(supabase, { id: version.application_id, workspace_id: version.workspace_id });
+    if (newestError) throw dbFailure(newestError, "read the released package");
+    if (newest?.consumed_at && Date.parse(newest.consumed_at) > Date.parse(version.created_at)) {
+      const { data: held, error: heldError } = await supabase.from("grant_application_versions").select("id").eq("workspace_id", version.workspace_id)
+        .eq("export_ref", newest.id).maybeSingle();
+      if (heldError) throw dbFailure(heldError, "read the version");
+      if (!held) throw fail(CODE_MESSAGES.GR504!);
+    }
 
     const [app, workspace, contact, file, client] = await Promise.all([
       supabase.from("grant_applications").select("stage, eligibility_decision, opportunity_id").eq("id", version.application_id).maybeSingle(),
@@ -313,7 +337,7 @@ export async function sendApprovalForSignature(input: { versionId: number; appro
         grantTitle: grant.data.title,
         fileName: version.file_name,
         pages,
-        fingerprint: version.fingerprint,
+        fingerprint,
         company: company.data.name,
         agencyName: agency.data.name,
       }),

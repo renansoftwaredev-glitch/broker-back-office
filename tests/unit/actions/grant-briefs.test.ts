@@ -84,7 +84,7 @@ test("a brief refused while the application is being written, or after the relea
   for (const stage of ["drafting", "internal_review"]) {
     at(stage);
     expect(await requestBrief({ application_id: 5 })).toMatchObject({ error: "The strategy brief is in force, or waits for its approval. It is built again only once it is out of date or approved as Investigate further." });
-    expect(await submitBrief({ brief_id: 9 })).toMatchObject({ error: "Only a ready brief of an application in strategy work, or being written, is submitted for approval." });
+    expect(await submitBrief({ brief_id: 9 })).toMatchObject({ error: "Only a ready brief of an application in strategy work, or being written, is submitted for approval, and only once." });
     expect(await approve()).toMatchObject({ error: "Submit the brief for approval first." });
   }
   for (const stage of ["client_review", "ready_to_submit"]) {

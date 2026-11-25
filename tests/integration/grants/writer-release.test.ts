@@ -31,7 +31,7 @@ vi.mock("@/lib/grants/writer/data", async (importOriginal) => {
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { recordSignoff, releaseToClient } from "@/lib/actions/grant-release";
-import { registerReleasedPackage } from "@/lib/actions/grant-versions";
+import { approveVersionInside, registerReleasedPackage } from "@/lib/actions/grant-versions";
 import { professionalPoints } from "@/lib/grants/writer/approve/points";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { loadComplianceState, loadExportRows, loadPointsState, loadWriterSnapshot, loadWriting } from "@/lib/grants/writer/data";
@@ -47,6 +47,7 @@ const stamp = Date.now();
 let fx: Fixture;
 let staff: Member;
 let owner: Member;
+let second: Member; // an admin who did not release (fix round 1, S I-2)
 let clientId = 0;
 let liveApp = 0;
 let fixtureApp = 0;
@@ -78,6 +79,7 @@ beforeAll(async () => {
   await fx.ownAccount(clientId);
   staff = await fx.member("staff", [clientId]);
   owner = await fx.owner();
+  second = await fx.member("admin");
 
   const raw = JSON.parse(readFileSync("tests/fixtures/grants/writer/packets/nsf-rubric-full.json", "utf8")) as Record<string, unknown> & { opportunity: Record<string, unknown> };
   const fixture = JSON.stringify(raw);
@@ -356,6 +358,28 @@ it("a released package that is no version yet is used later, by an owner or admi
   expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toMatchObject({ ok: true, data: { version: "approved" } }); // again changes nothing
   expect(superuserQuery(`select version_no, status, internal_note from public.grant_application_versions where application_id = ${liveApp}`))
     .toEqual([{ version_no: 1, status: "internal_approved", internal_note: "Released after the internal review." }]);
+});
+
+// Fix round 1 (S I-2): the release's note is its releaser's; another admin approves in their own name and words
+it("another admin's use of the package never carries the releaser's note, and asks for theirs while the checklist is incomplete", async () => {
+  const exportId = sql1<{ id: number }>(`select id from public.grant_exports e where e.consumed_at is not null and e.proposal_id = ${proposalId}`).id;
+  const versionRow = () => superuserQuery(`select status, internal_approved_by, internal_note, file_name from public.grant_application_versions where application_id = ${liveApp}`);
+  superuserExec(`delete from public.grant_application_versions where application_id = ${liveApp}`); // as if the registration had failed
+  superuserExec(`insert into public.grant_package_items (client_id, workspace_id, application_id, kind, title, required, source, test_data)
+    select a.client_id, a.workspace_id, a.id, 'other', 'Letter from the bank', true, 'staff', false from public.grant_applications a where a.id = ${liveApp}`);
+  session.client = second.client;
+  expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toEqual({ ok: true, data: { version: "registered",
+    words: `The released package is version 1, but it is not approved inside the agency yet. ${CODE_MESSAGES.GR516} Then press Approve for the client on the application.` } });
+  expect(versionRow()).toMatchObject([{ status: "registered", internal_approved_by: null, internal_note: null }]);
+  expect(versionRow()).toMatchObject([{ file_name: expect.stringMatching(/^Live-release-test-\d+-client-package-v1\.zip$/) }]); // S M-4
+  const { id: versionId } = sql1<{ id: number }>(`select id from public.grant_application_versions where application_id = ${liveApp}`);
+  expect(await approveVersionInside({ versionId, note: "The bank sends the letter with the form." })).toMatchObject({ ok: true });
+  expect(versionRow()).toMatchObject([{ status: "internal_approved", internal_approved_by: second.id, internal_note: "The bank sends the letter with the form." }]);
+  // with the checklist complete nothing is asked, and no one's words stand in for theirs
+  superuserExec(`delete from public.grant_package_items where application_id = ${liveApp}`);
+  superuserExec(`delete from public.grant_application_versions where application_id = ${liveApp}`);
+  expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toMatchObject({ ok: true, data: { version: "approved" } });
+  expect(versionRow()).toMatchObject([{ status: "internal_approved", internal_approved_by: second.id, internal_note: null }]);
 });
 
 // fix wave round 1 (I1): the guide's step 16 counts the newest round's open findings as SQL's GR110 does: the reviewer's critical ones (origin

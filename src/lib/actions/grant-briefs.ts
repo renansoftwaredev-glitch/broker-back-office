@@ -186,7 +186,7 @@ export async function submitBrief(input: z.input<typeof briefSchema>): Promise<A
     const { brief, app } = await briefOf(supabase, data.brief_id);
     if (app.eligibility_decision === null) throw fail(NO_DECISION);
     const { error } = await supabase.rpc("grant_brief_submit", { p_brief_id: brief.id });
-    if (error?.code === "22023") throw fail("Only a ready brief of an application in strategy work, or being written, is submitted for approval.");
+    if (error?.code === "22023") throw fail("Only a ready brief of an application in strategy work, or being written, is submitted for approval, and only once.");
     if (error) throw dbFailure(error, "submit the brief"); // GR035, GR034, GR006
     refresh();
     return { ok: true, data: { id: brief.id } };
