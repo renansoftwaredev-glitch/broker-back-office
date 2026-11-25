@@ -19,7 +19,8 @@ import { coverageRows } from "./discovery/coverage";
 import { monitorAgent } from "./discovery/watch";
 import { DISCLOSURE_VERSION, mayCoverServices, type PaymentBasis } from "./discovery/services";
 import { citableFacts, knownFacts } from "./evidence";
-import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
+import { type FactKey, type FactRow } from "./facts";
+import { keyOfLabel } from "./findings";
 import { type GuideSnapshot, type GuideStep, guideFor, WRITING_STAGES } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
 import { withOpsSteps } from "./ops/guide";
@@ -36,6 +37,7 @@ import { httpsUrl, plainText, reviewedDeadlines, statusInput } from "./search";
 import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
 import { BUILT, currentBriefs, openGapIds } from "./strategy-state";
 import { PLATFORM_EXPORT_KIND } from "./writer/kinds";
+import { writingChecks } from "./writing-check";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
 // owners and admins read every workspace of their agency's clients, staff only the ones they are assigned to. A workspace the caller does
@@ -1439,13 +1441,12 @@ export function professionalOf(signoffs: readonly Signoff[], points: readonly st
   if (signoffs.some((s) => s.kind === "professional_reviewed" && covers(s))) return "reviewed";
   return signoffs.some((s) => s.kind === "professional_waived" && covers(s)) ? "waived" : "none";
 }
-const keyOfLabel = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[]).find((k) => FACT_CATALOGUE[k].label === label) ?? null;
 
 // Task 38 (ruling T38-a): the rows one application's guide is built from, read for one application (loadGuideSnapshot) or for every open
 // application of many workspaces at once (loadNextSteps). Both read the same columns and both build through guideSnapshotOf.
 const GUIDE_APP = "id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id, prep_track";
 const GUIDE_FINDINGS = "check_id, fact_id, outcome, missing";
-const GUIDE_BRIEFS = "id, application_id, version, status, built_at, recommendation, professional_points, test_data";
+const GUIDE_BRIEFS = "id, application_id, version, status, built_at, stale_reason, recommendation, professional_points, test_data";
 const GUIDE_PROFILES = "id, opportunity_id, version, status, inputs_hash";
 const GUIDE_PROFILE_REVIEWS = "profile_id, inputs_hash, approved_at";
 const GUIDE_REVIEWS = "opportunity_id, content_hash, deadline_at, deadline_tz, outcome";
@@ -1460,7 +1461,7 @@ export type GuideRows = {
   timeZone: string;
   /** the latest check's */
   findings: readonly { fact_id: number | null; outcome: string; missing: string | null }[];
-  briefs: readonly { id: number; version: number; status: string; built_at: string | null; recommendation: string | null; professional_points: unknown; test_data: boolean }[];
+  briefs: readonly { id: number; version: number; status: string; built_at: string | null; stale_reason?: string | null; recommendation: string | null; professional_points: unknown; test_data: boolean }[];
   /** the grant's research, ready or building; the agency's reviews of research (narrowed here to the current version's) */
   profiles: readonly { id: number; version: number; status: string; inputs_hash: string | null }[];
   profileReviews: readonly { profile_id: number; inputs_hash: string | null; approved_at: string | null }[];
@@ -1520,6 +1521,7 @@ export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): Guid
     professionalPoints: points.map((key) => ({ key, text: pointText(key) ?? key })),
     testData: record.data_origin !== "live" || (built?.test_data ?? false),
     outside: app.prep_track === "outside",
+    staleReason: built?.status === "stale" ? (built.stale_reason ?? null) : null,
   };
 }
 
@@ -1552,8 +1554,10 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
       .then((r) => rows(r, "load the brief's missing items")) : [],
     disclosureStates(supabase, client.agency_id, [app]),
   ]);
-  return guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents,
-    services: services(app) }, new Date());
+  const now = new Date();
+  const snapshot = guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents,
+    services: services(app) }, now);
+  return { ...snapshot, check: (await writingChecks(supabase, client, [{ snapshot, latestCheckId: app.latest_check_id }], now)).get(app.id) };
 }
 
 export type NextStep = GuideStep & { applicationId: number; grantTitle: string };
@@ -1611,12 +1615,11 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
   const factsBy = Map.groupBy(facts, (f) => f.workspace_id);
   const documentsBy = Map.groupBy(documents, (d) => d.workspace_id);
   const now = new Date();
-  const ranked = open.flatMap((app) => {
+  const snapshots = open.flatMap((app) => {
     const record = recordBy.get(app.opportunity_id);
     if (!record) return []; // a grant the caller does not read: its page is the house 404 too
     // profile reviews and gaps are narrowed by guideSnapshotOf itself (to the current research and the built brief, ids of their own)
-    // bridge B2-e: the same track filter as the application page, so an outside-track application is never told to build research or a brief
-    const guide = withOpsSteps(guideFor(guideSnapshotOf(clientId, {
+    const snapshot = guideSnapshotOf(clientId, {
       app, record, timeZone: client.timezone, profileReviews, gaps,
       findings: (app.latest_check_id !== null && findingsBy.get(app.latest_check_id)) || [],
       briefs: briefsBy.get(app.id) ?? [],
@@ -1626,10 +1629,16 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
       facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
       documents: documentsBy.get(app.workspace_id) ?? [],
       services: servicesOf(app),
-    }, now)), { track: app.prep_track as "platform" | "outside" | null, stage: app.stage as GrantStage, base: `/clients/${clientId}/grants/applications/${app.id}` }, null);
+    }, now);
+    return [{ app, record, snapshot, latestCheckId: app.latest_check_id }];
+  });
+  const checks = await writingChecks(supabase, client, snapshots, now);
+  const ranked = snapshots.map(({ app, record, snapshot }) => {
+    // bridge B2-e: the same track filter as the application page, so an outside-track application is never told to build research or a brief
+    const guide = withOpsSteps(guideFor({ ...snapshot, check: checks.get(app.id) }), { track: app.prep_track as "platform" | "outside" | null, stage: app.stage as GrantStage, base: `/clients/${clientId}/grants/applications/${app.id}` }, null);
     // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
     const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
-    return [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }];
+    return { app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } };
   });
   // ruling T38-b: an action first, then the nearest close date (none last), then the lowest id
   ranked.sort((a, b) => Number(b.step.action !== null) - Number(a.step.action !== null)

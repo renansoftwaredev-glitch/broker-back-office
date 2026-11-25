@@ -16,15 +16,14 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
-import { inputCurrent } from "@/lib/grants/writer/contract/currency";
-import { getWriting, loadPacket } from "@/lib/grants/writer/data";
+import { getWriting, loadPacket, loadResearchNote } from "@/lib/grants/writer/data";
 import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, limitOf } from "@/lib/grants/writer/plan/skeleton";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { TakeResearch } from "../sections/[sectionId]/editor";
+import { ResearchNote } from "../research-note";
 import { SendBack } from "../stage-moves";
 import { BuildPlanButton, ConfirmPlanButton, type LimitOption, MoveButtons, NotesForm, type PlanSection, SectionForm, UnplacedForm, WriteNotesButton } from "./plan-form";
 
@@ -49,7 +48,6 @@ const HAND_CHECK: Readonly<Record<string, string>> = {
 // Task 7 fix round 1 (I2): a section without a limit never says none exists while one of the funder's limits waits under Check by hand
 const NOT_APPLIED = "No limit applied. Check the funder's instructions, or apply one of the limits listed under Check by hand.";
 const NONE_FOUND = "No word limit found in the funder's documents we read.";
-const CHANGED = "The research changed. Take the new research to go on."; // global constraints, fixed words
 const NOT_DRAFTING = "The plan can be changed only while the application is at drafting.";
 const TIPS = {
   limit: "The most this part may hold, as the funder's documents state it.",
@@ -76,7 +74,8 @@ export default async function PlanPage({ params }: Props) {
   if (!found) notFound();
   const { app, proposal, input, sections } = found;
   const ids = { clientId: client.id, applicationId: app.id };
-  const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
+  const base = `/clients/${client.id}/grants/applications/${app.id}`;
+  const writing = `${base}/writing`;
   const header = (actions?: ReactNode) => (
     <PageHeader
       back={{ href: writing, label: "Writing" }}
@@ -87,8 +86,10 @@ export default async function PlanPage({ params }: Props) {
   );
   const note = input && <TestDataNote dataOrigin={input.data_origin} source="the grant research" />;
   const supabase = await createServerSupabase();
-  // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken
-  const [packet, fresh] = proposal && input ? await Promise.all([loadPacket(supabase, input.id), inputCurrent(supabase, input)]) : [null, false];
+  // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken. Phase 5 bridge
+  // B6 (fix round 1, I6): when it is not, the Writing page's words and way
+  const [packet, { note: changed }] = proposal && input ? await Promise.all([loadPacket(supabase, input.id), loadResearchNote(supabase, found, base)])
+    : [null, { note: null }];
   if (!proposal || !input || !packet) {
     return (
       <div className="flex min-w-0 flex-col gap-6">
@@ -144,17 +145,12 @@ export default async function PlanPage({ params }: Props) {
 
   const unasked = sections.filter((s) => s.plan_notes === null && s.notes_requested_at === null).map((s) => s.id);
   const placedIn = (key: string) => sections.find((s) => s.criterion_ref_keys.includes(key))?.title;
-  const stale = fresh ? null : CHANGED; // why Confirm plan and Write plan notes cannot be used now (both are refused on stale research)
+  const stale = changed?.words ?? null; // why Confirm plan and Write plan notes cannot be used now (both are refused on stale research)
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {header(editable && !confirmed ? <ConfirmPlanButton {...ids} writing={writing} blocked={stale} /> : null)}
       {note}
-      {stale && (
-        <div role="note" className="flex flex-col items-start gap-3 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
-          <p>{CHANGED}</p>
-          {editable && <TakeResearch {...ids} />}
-        </div>
-      )}
+      {changed && <ResearchNote {...ids} note={changed} />}
 
       <Section id="plan-state" title="Where the plan stands">
         <p className="text-sm">

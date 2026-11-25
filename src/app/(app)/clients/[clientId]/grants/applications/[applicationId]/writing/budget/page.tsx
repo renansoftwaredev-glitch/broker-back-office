@@ -17,16 +17,15 @@ import { plainText } from "@/lib/grants/search";
 import { type BudgetFinding, checkBudget } from "@/lib/grants/writer/budget/check";
 import { type BasisKind, BUDGET_CATEGORIES, type BudgetCategory, type BudgetLine, CATEGORY_LABELS, type FundingSource, sourceTotal, totalsOf } from "@/lib/grants/writer/budget/lines";
 import { reconcile } from "@/lib/grants/writer/budget/reconcile";
-import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { itemsOf, refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
-import { getWriting, loadAiScope, loadBudget, loadPacket } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadBudget, loadPacket, loadResearchNote } from "@/lib/grants/writer/data";
 import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
 import { sourceViews } from "@/lib/grants/writer/sources";
 import { namedFew } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { TakeResearch } from "../sections/[sectionId]/editor";
+import { ResearchNote } from "../research-note";
 import { SendBack } from "../stage-moves";
 import { AddLine, ConfirmBudget, LineItem, type LineView, ProposalRequest, type SentenceOption, StartBudget } from "./budget-table";
 
@@ -41,13 +40,12 @@ export async function generateMetadata({ params }: Props) {
 }
 
 // Global constraints, fixed words
-const CHANGED = "The research changed. Take the new research to go on.";
 const NOT_DRAFTING = "The budget can change only while the application is at drafting.";
 const OLD_RESEARCH = "This budget was built on earlier research. Start a new budget on the new research to go on."; // ruling T14-d: staff rebuild
 const PROPOSING = "A budget structure is being proposed. It appears here when it is ready, and you are told.";
 const PROPOSAL_ERROR: Readonly<Record<string, string>> = {
   scope_refused: "A budget structure was not proposed: this funder's rule does not allow AI-written text, or it is not recorded yet. Add the lines by hand.",
-  stale: CHANGED,
+  stale: "A budget structure was not proposed: the research changed while it was being made. Ask again once the new research is taken.",
   changed: "This budget changed while its structure was being proposed, so the proposal was not saved. Add the lines by hand.",
   too_large: "A budget structure was not proposed: the research for this budget is too large to send in one piece, so add the lines by hand.", // FW-f-d
 };
@@ -93,7 +91,8 @@ export default async function BudgetPage({ params }: Props) {
   const found = await getWriting(client.id, parseId(applicationId));
   if (!found) notFound();
   const { app, proposal, input, sections, current } = found;
-  const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
+  const base = `/clients/${client.id}/grants/applications/${app.id}`;
+  const writing = `${base}/writing`;
   const intro = "Build the application's budget line by line. People supply each amount; the page adds them up and checks them against the funder's rules.";
   if (!proposal || !input) {
     return (
@@ -105,8 +104,8 @@ export default async function BudgetPage({ params }: Props) {
   }
 
   const supabase = await createServerSupabase();
-  const [loaded, scope, roles, fresh] = await Promise.all([loadBudget(supabase, app.workspace_id, proposal.id), loadAiScope(supabase, app.id), getMemberRoles(),
-    inputCurrent(supabase, input)]);
+  const [loaded, scope, roles, { fresh, note: changed }] = await Promise.all([loadBudget(supabase, app.workspace_id, proposal.id), loadAiScope(supabase, app.id), getMemberRoles(),
+    loadResearchNote(supabase, found, base)]);
   const budget = loaded?.budget ?? null;
   const packet = await loadPacket(supabase, budget?.input_id ?? proposal.input_id);
   const confirmedBy = budget?.confirmed_by ? (await getClientTeam(client.id)).find((m) => m.userId === budget.confirmed_by)?.email ?? "a former team member" : null;
@@ -220,7 +219,8 @@ export default async function BudgetPage({ params }: Props) {
         <p>{NOT_DRAFTING}</p>
         {BACK_STAGES.has(app.stage) && (app as Record<string, unknown>).prep_track !== "outside" && <SendBack clientId={client.id} applicationId={app.id} />}
       </>, "info")}
-      {drafting && !proposalCurrent && note(<><p>{CHANGED}</p><TakeResearch clientId={client.id} applicationId={app.id} /></>)}
+      {/* Phase 5 bridge B6 (fix round 1, I6): the Writing page's words and way */}
+      {changed && <ResearchNote clientId={client.id} applicationId={app.id} note={changed} />}
       {/* fix round 1 (M1): no new budget while this one's proposal request is open (build-budget.ts finds a request's runs by time) */}
       {drafting && proposalCurrent && oldResearch && note(<><p>{OLD_RESEARCH}</p>{requested ? <p>{PROPOSING_OLD}</p> : <StartBudget clientId={client.id} applicationId={app.id} again />}</>)}
       {requested && note(PROPOSING, "info")}
@@ -239,7 +239,7 @@ export default async function BudgetPage({ params }: Props) {
       {!budget ? (
         <Section id="start" title="Start the budget">
           <p className="max-w-[70ch] text-sm">Choose how many periods the grant runs. Lines are added next, by hand or from a proposed structure.</p>
-          {drafting && proposalCurrent ? <StartBudget clientId={client.id} applicationId={app.id} /> : <p className="meta">{drafting ? CHANGED : NOT_DRAFTING}</p>}
+          {drafting && proposalCurrent ? <StartBudget clientId={client.id} applicationId={app.id} /> : <p className="meta">{drafting ? changed?.words : NOT_DRAFTING}</p>}
         </Section>
       ) : (
         <>

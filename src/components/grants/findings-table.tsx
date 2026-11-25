@@ -1,9 +1,9 @@
 import { APP_LINK, AppLink } from "@/components/app-link";
-import { ONBOARDING_STEPS, stepOf } from "@/components/grants/completeness-panel";
 import { SourceLink } from "@/components/grants/source-line";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { findingWay } from "@/lib/grants/findings";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 
 export type FindingRow = {
@@ -19,11 +19,10 @@ const OUTCOME: Readonly<Record<string, { words: string; tone: ChipTone }>> = {
 };
 const TEXT_MAX = 400; // the funder's whole eligibility text is a finding too: its start here, all of it on the grant's page
 const clip = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX).trimEnd()}…` : s);
-const keyOf = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[]).find((k) => FACT_CATALOGUE[k].label === label) ?? null;
 
 // The latest check's findings (spec §10): each requirement as the funder words it with its citation, whether it is met, the fact it used,
-// the engine's explanation, what is missing and the next step. A next step that a page does is a link to it (spec §9.4): a missing fact to
-// its onboarding step, a fact to confirm to Evidence, an unreviewed rule set to the requirement review. A fact cited is the workspace's
+// the engine's explanation, what is missing and the next step. A next step that a page does is a link to it (spec §9.4; findingWay, which the guide of
+// an application being written reads too). A fact cited is the workspace's
 // own (the database's foreign key, R1). Its state is the one the check read (the check's facts_used, `checkedStates`), and says so when it
 // changed since, as a confirm does in place until the re-check lands (review 1, Minor 5). An `other` rule's fact is its staff judgement,
 // whose next step is the page's own "Judged by hand" (ruling T23-e).
@@ -84,19 +83,13 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
           className: "md:min-w-44",
           cell: (f) => {
             if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
-            if (f.kind === "review" || f.kind === "eligibility_text") return <AppLink href={links.requirements}>{f.action}</AppLink>;
+            const way = findingWay(f, links);
             // T23-e: an `other` rule is judged under "Judged by hand" on this page
-            if (f.kind === "other" && f.requirement_id !== null) return <a href={`#judge-${f.requirement_id}`} className={APP_LINK}>{f.action}</a>;
-            const key = keyOf(f.missing);
-            const step = key ? ONBOARDING_STEPS[stepOf(key)] : undefined;
+            if (way?.whole) return way.href.startsWith("#") ? <a href={way.href} className={APP_LINK}>{way.label}</a> : <AppLink href={way.href}>{way.label}</AppLink>;
             return (
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="[overflow-wrap:anywhere]"><span className="font-medium md:hidden">Next step: </span>{f.action}</span>
-                {step ? (
-                  <AppLink href={`${links.workspace}/onboarding/${step.key}`} className="w-fit">Add in {step.words}</AppLink>
-                ) : f.action.includes("Confirm this fact") ? (
-                  <AppLink href={`${links.workspace}/evidence`} className="w-fit">Confirm in Evidence</AppLink>
-                ) : null}
+                {way && <AppLink href={way.href} className="w-fit">{way.label}</AppLink>}
               </span>
             );
           },

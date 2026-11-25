@@ -7,7 +7,8 @@ import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { INTERNAL_MARK } from "@/lib/grants/writer/export/package";
 import { SUBMISSION_LINE } from "@/lib/grants/writer/export/checklist";
-import { type GuideStepView, sectionsLead, writerGuide, type WriterSnapshot } from "@/lib/grants/writer/guide/steps";
+import { guideFor } from "@/lib/grants/guide/steps";
+import { type GuideStepView, researchNote, sectionsLead, writerGuide, type WriterSnapshot } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { scoreSentence } from "@/lib/grants/writer/review/score";
 
@@ -50,7 +51,7 @@ describe("writerGuide step 12 on research that waits (Polish 1)", () => {
     expect(step(writerGuide(READY), 12)).toMatchObject({ state: "current", action: { label: "Start writing", href: `${base}/writing#start` }, blockedBy: null });
   });
   it.each(["brief_stale", "disclosure_missing"] as const)("shows Phase 3's words and step for %s", (block) => {
-    const s = step(writerGuide({ ...NO_INPUT, blocked: { block, way } }), 12);
+    const s = step(writerGuide({ ...NO_INPUT, blocked: { block, way, words: null } }), 12);
     expect(s).toMatchObject({ state: "current", action: way, blockedBy: PACKET_BLOCK_WORDS[block] });
     expect(s.blockedBy).not.toBe(WRITER_WORDS.notReady);
   });
@@ -184,22 +185,54 @@ describe("writerGuide (spec §17)", () => {
   // Phase 5 bridge B6 (B6-c): while Phase 3 holds its research back, the step says what comes first and links Phase 3's own step; the take comes
   // after (at drafting), or the way back to drafting (at internal review)
   it("research that changed while Phase 3 holds it back: eligibility, then the brief, then the research, with Phase 3's step as the way", () => {
-    const again = { label: "Check eligibility again", href: base };
     const brief = { label: "Build the brief again", href: `${base}/strategy` };
     for (const stage of ["drafting", "internal_review"]) {
-      const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"], way: typeof again | null) =>
-        current(writerGuide({ ...PLANNED, stage, input: { current: false }, blocked: { block, way } }))[0]!;
-      expect(held("not_eligible", again), stage).toMatchObject({ action: again,
-        blockedBy: "The research changed. The customer is not marked eligible for this grant. Check eligibility again first, then build the strategy brief again and have it approved, then take the new research." });
+      const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"], way: typeof brief | null, words: string | null = null) =>
+        current(writerGuide({ ...PLANNED, stage, input: { current: false }, blocked: { block, way, words } }))[0]!;
+      // fix round 1 (I1, I2): what eligibility needs, or a closed grant, in the words of the guide's own current step, so no two pages differ
+      const snapshot = { base, clientId: 7, applicationId: 5, opportunityId: 9, workspaceId: 3, stage, decision: "needs_verification" as const, closed: false, missingFactKeys: [],
+        unconfirmedRuleFacts: 0, reviewApproved: true, mayCoverServices: false, disclosureReviewed: false, profileState: "approved" as const,
+        brief: { state: "stale" as const, recommendation: null }, signoffs: { objectives: true, budget: true, professional: "reviewed" as const }, openEvidence: 0,
+        professionalPoints: [], testData: false };
+      for (const over of [{ check: { queued: true, outdated: false, needs: {} } }, { check: { queued: false, outdated: true, needs: {} } }, {}, { closed: true }, { decision: "ineligible" as const }]) {
+        const now = guideFor({ ...snapshot, ...over }).find((s) => s.state === "current")!;
+        expect(held("not_eligible", now.action, `${now.title}. ${now.why}`), `${stage} ${JSON.stringify(over)}`)
+          .toMatchObject({ blockedBy: `${now.title}. ${now.why}`, action: now.action ?? { label: "Open the application", href: base } });
+      }
       expect(held("brief_stale", brief)).toMatchObject({ action: brief,
         blockedBy: "The research changed. The strategy brief is out of date. Build it again and have it approved first, then take the new research." });
       expect(held("brief_missing", brief).blockedBy).toBe("The research changed. The strategy brief is being built again. Have it approved when it is ready, then take the new research.");
       expect(held("brief_not_approved", brief).blockedBy).toBe("The research changed. The strategy brief is not approved. Have it approved first, then take the new research.");
       expect(held("recommendation_not_proceed", brief)).toMatchObject({ action: brief,
         blockedBy: "The research changed. The approved recommendation is not Proceed. Settle what the Strategy page lists, or withdraw the application." });
-      expect(held("grant_closed", null)).toMatchObject({ blockedBy: "The research changed. The grant is closed.", action: { label: "Open the application", href: base } });
     }
     for (const words of Object.values(WRITER_WORDS.held)) expect(words.startsWith("The research changed. ")).toBe(true);
+  });
+
+  // fix round 1 (I6): the one note every page of the writing shows, with its way; nothing where the guide says nothing
+  it("researchNote: the same words and way as the guide's stop; only B6-d's note from the release on, and nothing once submitted", () => {
+    const changed = { ...PLANNED, input: { current: false } };
+    for (const s of [changed, { ...changed, stage: "internal_review" }, { ...changed, blocked: { block: "brief_stale" as const, way: { label: "Build the brief again", href: `${base}/strategy` }, words: null } },
+      { ...changed, blocked: { block: "not_eligible" as const, way: null, words: "Eligibility is being checked again. Something changed." } }]) {
+      const at = current(writerGuide(s))[0]!;
+      expect(researchNote(s)).toEqual({ words: at.blockedBy, way: at.action });
+    }
+    expect(researchNote({ ...changed, blocked: { block: "brief_stale", way: null, words: null } })?.way).toEqual({ label: "Open the application", href: base });
+    expect(researchNote(PLANNED)).toBeNull(); // current research
+    expect(researchNote({ ...READY, input: null })).toBeNull(); // not started
+    const NOTE = "Something the brief rests on changed after the client package was made. If it matters, send the writing back to drafting.";
+    expect(researchNote({ ...RELEASED, input: { current: false }, changedAfterRelease: NOTE })).toEqual({ words: NOTE, way: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
+    expect(researchNote({ ...RELEASED, stage: "ready_to_submit", input: { current: false }, changedAfterRelease: NOTE })?.way).toEqual({ label: "Open the versions", href: `${base}#ops-versions` });
+    for (const stage of ["client_review", "ready_to_submit", "submitted", "awarded", "declined", "withdrawn"]) {
+      expect(researchNote({ ...RELEASED, stage, input: { current: false }, blocked: { block: "brief_stale", way: null, words: null } }), stage).toBeNull();
+    }
+    expect(researchNote({ ...changed, outside: true })).toBeNull(); // the outside track writes nothing here
+  });
+
+  // fix round 1 (M8): one instruction, the application page's
+  it("an ineligible decision after the release: step 20 says the guide's own words, and its way is Withdraw", () => {
+    expect(current(writerGuide({ ...RELEASED, ineligible: true }))[0]).toMatchObject({ n: 20, action: { label: "Withdraw", href: base },
+      blockedBy: "This customer no longer meets a hard rule. A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client." });
   });
 
   it("outside the platform, withdrawn, or before the strategy is approved: the step says so", () => {

@@ -12,7 +12,7 @@ import { SourceLink } from "@/components/grants/source-line";
 import { ThreeResults } from "@/components/grants/three-results";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
-import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatDateTime, humanize } from "@/lib/format";
 import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
@@ -20,16 +20,11 @@ import { getWorkspace, loadApplication, loadAssessment, loadDisclosure, loadDocu
 import { TOLD_HOW } from "@/lib/grants/discovery/services";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
-import { guideFor } from "@/lib/grants/guide/steps";
-import { CHANGED_AFTER_RELEASE } from "@/lib/grants/guide/words";
-import { withOpsSteps } from "@/lib/grants/ops/guide";
-import { opsNextStep, type Stage, writesHere } from "@/lib/grants/ops/next-step";
-import { getOpsSnapshot } from "@/lib/grants/ops/snapshot";
+import { changedAfterRelease, noteStage } from "@/lib/grants/guide/words";
+import { applicationGuide } from "@/lib/grants/ops/application-guide";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
 import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, triggerWords, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
-import { getWriting, loadWriterSnapshot } from "@/lib/grants/writer/data";
-import { writerGuide } from "@/lib/grants/writer/guide/steps";
 import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -71,21 +66,13 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   if (!workspace) notFound();
   const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen, judgements } = found;
   const supabase = await createServerSupabase();
-  // shortcut: OpsSections reads the operations snapshot again for its own sections (B2); one shared read if this page gets slow
-  const [team, roles, snapshot, assessment, ops, agencyRole] = await Promise.all([
+  const [team, roles, snapshot, assessment] = await Promise.all([
     getClientTeam(client.id), getMemberRoles(), loadGuideSnapshot(supabase, client.id, app.id), loadAssessment(supabase, app),
-    getOpsSnapshot(supabase, app.id), getAgencyRole(client.agency_id),
   ]);
-  // bridge B2 and the Phase 4 merge: one guide of Phase 3's steps, Phase 4's writing (read until the release) and Phase 5's next step
   const base = `/clients/${client.id}/grants/applications/${app.id}`;
-  const stage = app.stage as Stage;
-  const track = ops?.prepTrack ?? null;
-  const opsStep = ops ? opsNextStep(ops, stage, agencyRole === "owner" || agencyRole === "admin" ? agencyRole : "staff") : null;
-  const writing = writesHere(track, stage) ? await getWriting(client.id, app.id) : null;
-  const writer = writing && writerGuide((await loadWriterSnapshot(supabase, writing, base, client.timezone)).snapshot);
-  const steps = withOpsSteps(guideFor(snapshot), { track, stage, base, writer }, opsStep);
+  const steps = await applicationGuide(supabase, client, snapshot, base);
   // bridge B6-d: from the release on nothing is reopened; a note says what changed, with the way back
-  const released = snapshot.brief.state === "stale" && (stage === "client_review" || stage === "ready_to_submit") ? stage : null;
+  const released = snapshot.brief.state === "stale" ? noteStage(snapshot) : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
   // the customer's stored documents a disclosure may point to as its evidence (never a vault listing, nor a client package made here: fix round 1, S M-2)
@@ -158,7 +145,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
 
       {released && (
         <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
-          {CHANGED_AFTER_RELEASE[released]}{" "}
+          {changedAfterRelease(released, snapshot.staleReason ?? null)}{" "}
           {released === "client_review" ? <AppLink href={`${base}/writing#send-back`}>Open Writing</AppLink> : <AppLink href="#ops-versions">Open the versions</AppLink>}
         </p>
       )}

@@ -27,7 +27,7 @@ const START: WriterSnapshot = {
   sections: [], budget: { needed: false, state: "none", earlierResearch: false, askClient: false },
   review: { state: "none", roundNo: 0, onCurrentText: false, openCritical: 0, codeCritical: [], openJudgement: 0 }, pointsOpen: 1, handChecksOpen: 1, released: false,
 };
-const WAITS: WriterSnapshot = { ...START, input: null, blocked: { block: "brief_not_approved", way: null } };
+const WAITS: WriterSnapshot = { ...START, input: null, blocked: { block: "brief_not_approved", way: null, words: null } };
 const DRAFT: WriterSnapshot = { ...START, stage: "drafting", started: true, planConfirmed: true, sections: [{ id: 31, title: "Project Summary", required: true, status: "Not started" }] };
 const REVIEW: WriterSnapshot = {
   ...DRAFT, stage: "internal_review", sections: [{ id: 31, title: "Project Summary", required: true, status: "Done" }],
@@ -80,10 +80,13 @@ describe("withOpsSteps on the platform track", () => {
     expect(current(steps).map((s) => s.key)).toEqual(["decide"]);
     expect(steps.slice(steps.findIndex((s) => s.key === "ops")).every((s) => s.state === "upcoming")).toBe(true);
   });
-  it("a block that holds live writing stays in Phase 3's words: a grant that closed while it was written", () => {
-    const steps = withOpsSteps(snap({ stage: "drafting", closed: true }), on({ ...DRAFT, input: { current: false } }), null);
-    expect(current(steps).map((s) => [s.key, s.why])).toEqual([["writing", PACKET_BLOCK_WORDS.grant_closed]]);
-    expect(steps.find((s) => s.key === "write")).toMatchObject({ state: "upcoming", action: null, blockedBy: null });
+  it("a grant that closed while it was written: the guide is Phase 3's one Withdraw step, on the application page and in the lists (I1)", () => {
+    for (const stage of ["drafting", "internal_review"] as const) {
+      const only = snap({ stage, closed: true, brief: { state: "stale", recommendation: null } });
+      expect(only.map((s) => [s.why, s.action?.label])).toEqual([[`${PACKET_BLOCK_WORDS.grant_closed} Withdraw the application and tell the client.`, "Withdraw"]]);
+      expect(withOpsSteps(only, on({ ...DRAFT, stage, input: { current: false } }), lead)).toEqual(only);
+      expect(withOpsSteps(only, { track: null, stage, base }, null)).toEqual(only);
+    }
   });
   it("a fact to confirm while the writing runs comes first, and Ready for writing is not listed beside it", () => {
     const steps = withOpsSteps(snap({ stage: "drafting", unconfirmedRuleFacts: 1 }), on(DRAFT), null);
@@ -93,9 +96,9 @@ describe("withOpsSteps on the platform track", () => {
   // bridge B6-c: a fact changed while the application is written: eligibility, then the brief, then the research, one current step at a time
   it("a fact changed while the application is written: eligibility again, then the brief, then the new research", () => {
     for (const [w, way] of [[DRAFT, "Take the new research"], [REVIEW, "Send back to drafting"]] as const) {
-      const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"]) => on({ ...w, input: { current: false }, blocked: { block, way: null } });
+      const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"]) => on({ ...w, input: { current: false }, blocked: { block, way: null, words: null } });
       const stale = { state: "stale", recommendation: null } as const;
-      const first = withOpsSteps(snap({ stage: w.stage, decision: "needs_verification", brief: stale }), held("not_eligible"), null);
+      const first = withOpsSteps(snap({ stage: w.stage, decision: "needs_verification", brief: stale, check: { queued: false, outdated: true, needs: {} } }), held("not_eligible"), null);
       expect(current(first).map((s) => [s.key, s.action?.label]), w.stage).toEqual([["eligibility", "Check eligibility again"]]);
       const second = withOpsSteps(snap({ stage: w.stage, brief: stale }), held("brief_stale"), null);
       expect(current(second).map((s) => [s.key, s.action?.label])).toEqual([["brief", "Build the brief again"]]);
@@ -103,14 +106,14 @@ describe("withOpsSteps on the platform track", () => {
       expect(current(third).map((s) => [s.blockedBy, s.action?.label])).toEqual([[WRITER_WORDS.researchChanged, way]]);
     }
   });
-  it("an ineligible application being written keeps its one step: check eligibility again, or withdraw", () => {
+  it("an ineligible application being written keeps its one step, Withdraw", () => {
     const only = snap({ stage: "drafting", decision: "ineligible" });
     expect(withOpsSteps(only, on({ ...DRAFT, input: { current: false } }), lead)).toEqual(only);
-    expect(only[0]!.action?.label).toBe("Check eligibility again");
+    expect(only[0]!.action?.label).toBe("Withdraw");
   });
   it("a strategy approved as Decline keeps Phase 3's guide, which ends with Withdraw", () => {
     const declined = snap({ brief: { state: "approved", recommendation: "decline" } });
-    expect(withOpsSteps(declined, on({ ...WAITS, blocked: { block: "recommendation_not_proceed", way: null } }), lead)).toEqual(declined);
+    expect(withOpsSteps(declined, on({ ...WAITS, blocked: { block: "recommendation_not_proceed", way: null, words: null } }), lead)).toEqual(declined);
     expect(last(declined).action?.label).toBe("Withdraw");
   });
   it("asks for the lead, the dates and the checklist before the writing starts", () => {
@@ -153,9 +156,11 @@ describe("withOpsSteps on the platform track", () => {
     }
   });
   // the customers' list and the Strategy page, which read neither Phase 4's guide nor Phase 5's step
-  it("without Phase 4's guide it names the writing stages in words: Writing, Our own review, With the client; before the writing Phase 3's guide stands", () => {
+  it("without Phase 4's guide it names the writing stages by the application page's own titles (M2), then With the client; before the writing Phase 3's guide stands", () => {
+    const titles = (w: WriterSnapshot) => withOpsSteps(snap({ stage: w.stage }), on(w), null).map((s) => s.title);
     const listed = (stage: GuideOf["stage"], over: Partial<GuideSnapshot> = {}) => withOpsSteps(snap({ stage, ...over }), { track: null, stage, base }, null);
-    expect(last(listed("drafting"))).toMatchObject({ key: "write", title: "Writing", state: "current", who: "you", action: { label: "Open Writing", href: `${base}/writing` } });
+    expect(last(listed("drafting"))).toMatchObject({ key: "write", title: "Write the application", state: "current", who: "you", action: { label: "Open Writing", href: `${base}/writing` } });
+    for (const w of [DRAFT, REVIEW]) expect(titles(w)).toContain(last(listed(w.stage as "drafting")).title);
     expect(last(listed("internal_review"))).toMatchObject({ key: "own_review", title: "Our own review", state: "current", action: { label: "Open Writing", href: `${base}/writing` } });
     for (const stage of ["client_review", "ready_to_submit"] as const) {
       expect(last(listed(stage))).toMatchObject({ key: "client", title: "With the client", state: "current", who: "ask_client", action: null });
@@ -166,9 +171,9 @@ describe("withOpsSteps on the platform track", () => {
     }
     // what Phase 3 holds comes first; test data's own block never stops its writing
     expect(current(listed("drafting", { brief: { state: "stale", recommendation: null } })).map((s) => s.key)).toEqual(["brief"]);
-    expect(last(listed("drafting", { brief: { state: "stale", recommendation: null } }))).toMatchObject({ title: "Writing", state: "upcoming", action: null });
-    expect(current(listed("drafting", { closed: true })).map((s) => s.title)).toEqual(["Not ready for writing"]);
-    expect(current(listed("drafting", { testData: true })).map((s) => s.title)).toEqual(["Writing"]);
+    expect(last(listed("drafting", { brief: { state: "stale", recommendation: null } }))).toMatchObject({ title: "Write the application", state: "upcoming", action: null });
+    expect(listed("drafting", { closed: true }).map((s) => [s.title, s.action?.label])).toEqual([["Not ready for writing", "Withdraw"]]);
+    expect(current(listed("drafting", { testData: true })).map((s) => s.title)).toEqual(["Write the application"]);
     expect(withOpsSteps(snap(), { track: null, stage: "strategy_approval" }, null)).toEqual(snap());
   });
   it("appends nothing to a withdrawn or closed-out application, nor to an ineligible one, whose only step is Withdraw", () => {

@@ -306,7 +306,8 @@ it("a closed grant: the research is no longer current, step 16 says so, and noth
     const found = await loadWriting(owner.client as never, clientId, liveApp);
     const { snapshot } = await loadWriterSnapshot(owner.client as never, found!, `/clients/${clientId}/grants/applications/${liveApp}`, "America/Chicago");
     expect(snapshot.input).toEqual({ current: false });
-    expect(writerGuide(snapshot).find((s) => s.n === 16)).toMatchObject({ state: "current", blockedBy: WRITER_WORDS.held.grant_closed });
+    expect(writerGuide(snapshot).find((s) => s.n === 16)).toMatchObject({ state: "current", action: { label: "Withdraw" },
+      blockedBy: "Not ready for writing. The grant is closed. Withdraw the application and tell the client." }); // the guide's own words (Phase 5 bridge B6, fix round 1, I1)
     expect((await releaseToClient(clientId, liveApp, "Released after the internal review.")).ok).toBe(false);
     expect(exportsOf(liveApp)).toBe(0);
   } finally {

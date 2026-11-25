@@ -53,6 +53,7 @@ export const WRITER_WORDS = {
     approval: "Go to Versions and client approval", // step 20: Phase 5's section of the application page (Phase 5 bridge B4)
     takeResearch: "Take the new research",
     sendBack: "Send back to drafting",
+    versions: "Open the versions",
   },
   // what stops the current step, when something does
   notReady: "Writing starts after the strategy brief is approved as Proceed.", // spec §18, the empty state of no proposal
@@ -76,10 +77,9 @@ export const WRITER_WORDS = {
   dropped: "N sentences were removed because they could not be traced to a source.",
   researchChanged: "The research changed. Take the new research to go on.",
   reviewOnly: "Write this section by hand. This funder's rule does not allow AI-written text.",
-  // Phase 5 bridge B6-c: the research changed while Phase 3 holds it back; what comes first (its step is the way), then the take
+  // Phase 5 bridge B6-c: the research changed while Phase 3 holds it back; what comes first (its step is the way), then the take. What eligibility needs,
+  // and a closed grant, are said in the guide's own step's words (WriterSnapshot.blocked.words).
   held: {
-    not_eligible: "The research changed. The customer is not marked eligible for this grant. Check eligibility again first, then build the strategy brief again and have it approved, then take the new research.",
-    grant_closed: "The research changed. The grant is closed.",
     profile_not_approved: "The research changed. The funder research is not approved. Have it approved first, then take the new research.",
     brief_missing: "The research changed. The strategy brief is being built again. Have it approved when it is ready, then take the new research.",
     brief_not_approved: "The research changed. The strategy brief is not approved. Have it approved first, then take the new research.",
@@ -87,7 +87,7 @@ export const WRITER_WORDS = {
     recommendation_not_proceed: "The research changed. The approved recommendation is not Proceed. Settle what the Strategy page lists, or withdraw the application.",
     disclosure_missing: "The research changed. The client has not been told, and a second person has not reviewed it, that this grant may pay for our services. Record it first, then take the new research.",
     test_data: "The research changed. This grant's records are test data.",
-  } satisfies Record<PacketBlock, string>,
+  } satisfies Record<Exclude<PacketBlock, "not_eligible" | "grant_closed">, string>,
   submissionLine: "The client reviews, signs and submits. We never submit or certify for them.",
   internalMark: "Internal: do not submit",
   awardLine:

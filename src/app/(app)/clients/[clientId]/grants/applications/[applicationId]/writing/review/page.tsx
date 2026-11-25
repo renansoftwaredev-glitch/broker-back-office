@@ -16,16 +16,15 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
-import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { SectionBodySchema } from "@/lib/grants/writer/draft/body";
-import { getWriting, loadAiScope, loadPacket, loadReviews, loadVersionTexts } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadPacket, loadResearchNote, loadReviews, loadVersionTexts } from "@/lib/grants/writer/data";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
 import { SCORE_RULE, scoreLine, scoreSentence } from "@/lib/grants/writer/review/score";
 import { sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { TakeResearch } from "../sections/[sectionId]/editor";
+import { ResearchNote } from "../research-note";
 import { SendBack } from "../stage-moves";
 import { FindingActions, RequestReview } from "./findings";
 
@@ -40,7 +39,6 @@ export async function generateMetadata({ params }: Props) {
 }
 
 // Global constraints and spec §13.3, §18: fixed words
-const CHANGED = "The research changed. Take the new research to go on.";
 const NOT_NOW = "A review runs only while the application is at drafting or internal review, on the platform.";
 // final merge fix round 1 (ruling M-g): a round an AI switch stopped, in the words that name the switch and who turns it back on
 const AI_OFF: Readonly<Record<string, string>> = { AI_OFF: AI_OFF_WORDS, ...JOB_OFF_WORDS };
@@ -92,7 +90,8 @@ export default async function ReviewPage({ params }: Props) {
   const found = await getWriting(client.id, parseId(applicationId));
   if (!found) notFound();
   const { app, proposal, input, sections, current } = found;
-  const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
+  const base = `/clients/${client.id}/grants/applications/${app.id}`;
+  const writing = `${base}/writing`;
   const intro = "A separate reviewer reads the draft the way the funder's reviewers will. People decide what to do with each finding.";
   if (!proposal || !input) {
     return (
@@ -104,9 +103,9 @@ export default async function ReviewPage({ params }: Props) {
   }
 
   const supabase = await createServerSupabase();
-  const [packet, reviews, scope, roles, team, fresh] = await Promise.all([
+  const [packet, reviews, scope, roles, team, { fresh, note: research }] = await Promise.all([
     loadPacket(supabase, proposal.input_id), loadReviews(supabase, app.workspace_id, proposal.id), loadAiScope(supabase, app.id), getMemberRoles(), getClientTeam(client.id),
-    inputCurrent(supabase, input),
+    loadResearchNote(supabase, found, base),
   ]);
   const { rounds, shown, results, findings } = reviews;
   const latest = rounds[0] ?? null;
@@ -136,7 +135,6 @@ export default async function ReviewPage({ params }: Props) {
   const canReview = app.stage === "drafting" || app.stage === "internal_review";
   // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken
   const researchCurrent = fresh;
-  const drafting = app.stage === "drafting";
   const running = latest?.status === "running";
   const anyText = sections.some((s) => s.current_version_id !== null && sentencesOf(current.get(s.current_version_id)?.body).length > 0);
   // fix wave FW-e M3: a plan confirmed again since the round (other titles, order or sections) is a change too
@@ -155,7 +153,7 @@ export default async function ReviewPage({ params }: Props) {
   const reviewerOf = (severity: string) => open.filter((f) => f.severity === severity && f.origin !== "code").length;
   // the Flow: the next step, from what blocks first
   const next = !canReview ? "None here until the application is back at drafting or internal review."
-    : !researchCurrent ? (drafting ? "Take the new research." : "Send the text back to drafting, then take the new research.")
+    : !researchCurrent ? research?.words
     : running ? `Wait for round ${latest.round_no} to finish. You are told when it is done.`
     : !anyText ? "Write a section before asking for a review. A section with no words is not reviewed."
     : !shown ? "Ask for a review of the current text."
@@ -170,7 +168,7 @@ export default async function ReviewPage({ params }: Props) {
     ? <>This month&apos;s AI limit is reached, so round {latest?.round_no} was not finished. <AppLink href={`/clients/${client.id}/settings/connections`}>Raise the limit</AppLink></>
     : `This month's AI limit is reached, so round ${latest?.round_no} was not finished. Ask an owner or admin.`;
   const failed = latest?.status !== "failed" ? null
-    : latest.error === "cap_reached" ? capWords : latest.error === "stale" ? CHANGED
+    : latest.error === "cap_reached" ? capWords : latest.error === "stale" ? `Round ${latest.round_no} was not finished: the research changed while it ran. Ask for a new review once the new research is taken.`
     : latest.error === "input_too_large" // FW-f-d
       ? `Round ${latest.round_no} was not finished: the research and text for one criterion are too large to send in one piece, so a person should judge that criterion by reading it.`
     : `Round ${latest.round_no} could not be finished. ${AI_OFF[latest.error ?? ""] ?? "Ask for a new review."}`;
@@ -204,11 +202,8 @@ export default async function ReviewPage({ params }: Props) {
       {header(canReview && researchCurrent && !running && anyText ? <RequestReview clientId={client.id} applicationId={app.id} advice={advice} /> : undefined)}
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
       {!canReview && note(NOT_NOW, "info")}
-      {/* delta review M1: the way on, as the writing guide gives it: take the new research at drafting, else send the text back first */}
-      {canReview && !researchCurrent && note(<>
-        <p>{CHANGED}</p>
-        {drafting ? <TakeResearch clientId={client.id} applicationId={app.id} /> : <AppLink href={`${writing}#send-back`}>{WRITER_WORDS.actions.sendBack}</AppLink>}
-      </>)}
+      {/* delta review M1, Phase 5 bridge B6 (fix round 1, I6): the way on, as the writing guide gives it */}
+      {research && <ResearchNote clientId={client.id} applicationId={app.id} note={research} />}
       {running && note(RUNNING, "info")}
       {failed && note(<p>{failed}</p>)}
       {advice && !running && note(advice)}

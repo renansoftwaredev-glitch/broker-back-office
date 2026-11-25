@@ -18,12 +18,11 @@ import { type BudgetCategory, CATEGORY_LABELS } from "@/lib/grants/writer/budget
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { plainText } from "@/lib/grants/search";
-import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import type { Flag } from "@/lib/grants/writer/draft/check";
 import { diffBodies } from "@/lib/grants/writer/draft/diff";
-import { getWriting, loadAiScope, loadBudget, loadPacket, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadBudget, loadPacket, loadResearchNote, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
@@ -31,6 +30,8 @@ import { aiTextKept } from "@/lib/grants/writer/status";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { WRITING_STAGES } from "@/lib/grants/guide/steps";
+import { ResearchNote } from "../../research-note";
 import { SendBack } from "../../stage-moves";
 import { type NeedOption, SectionEditor, StartOver, TakeResearch, UnsavedChanges } from "./editor";
 import { History } from "./history";
@@ -59,7 +60,7 @@ const REFUSED: Readonly<Record<string, string>> = {
 };
 const WRITE_ERROR: Readonly<Record<string, string>> = {
   scope_refused: "This section was not written: this funder's rule does not allow AI-written text, or it is not recorded yet. Write it by hand.",
-  stale: CHANGED,
+  stale: "This section was not written: the research changed while it was being written. Ask again once the new research is taken.",
   changed: "This section changed while it was being written, so the new text was not saved. Ask again.",
   too_large: "This section was not written: the research for it is too large to send in one piece, so write it by hand.", // FW-f-d
 };
@@ -99,16 +100,17 @@ export default async function SectionPage({ params, searchParams }: Props) {
   if (!found?.proposal || !found.input || index < 0) notFound();
   const { app, proposal, input, sections, current } = found;
   const section = sections[index]!;
-  const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
+  const base = `/clients/${client.id}/grants/applications/${app.id}`;
+  const writing = `${base}/writing`;
   const supabase = await createServerSupabase();
-  const [packet, versions, scope, team, roles, currentBudget, fresh] = await Promise.all([
+  const [packet, versions, scope, team, roles, currentBudget, { fresh, note: changed }] = await Promise.all([
     loadPacket(supabase, input.id),
     loadVersionsOf(supabase, app.workspace_id, section.id),
     loadAiScope(supabase, app.id),
     getClientTeam(client.id),
     getMemberRoles(),
     loadBudget(supabase, app.workspace_id, proposal.id),
-    inputCurrent(supabase, input),
+    loadResearchNote(supabase, found, base),
   ]);
   const header = (
     <PageHeader
@@ -183,7 +185,9 @@ export default async function SectionPage({ params, searchParams }: Props) {
       </>, "info")}
       {drafting && !confirmed && note(<>{CODE_MESSAGES.GR103} <AppLink href={`${writing}/plan`}>Open the plan</AppLink></>)}
       {/* fix round 1 (I1): AI-drafted text the take could not move (GR043, GR046) goes on only by starting over; taking again cannot help */}
-      {!researchCurrent && (locked && leftBehind
+      {/* Phase 5 bridge B6 (fix round 1, I6): research that changed says the Writing page's words and way; from the release on only B6-d's note */}
+      {changed && <ResearchNote clientId={client.id} applicationId={app.id} note={changed} />}
+      {leftBehind && WRITING_STAGES.includes(app.stage) && (locked
         ? note(<p>This section&apos;s AI-drafted text stayed on the earlier research: it cannot move to the new research {kept}. Start it over by hand to go on.</p>)
         : note(<><p>{CHANGED}</p>{drafting && <TakeResearch clientId={client.id} applicationId={app.id} />}</>))}
       {!full && note(

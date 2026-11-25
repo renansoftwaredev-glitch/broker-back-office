@@ -4,8 +4,8 @@ import { dbFailure, type Supabase } from "@/lib/actions/common";
 import { one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
-import { WRITING_STAGES } from "@/lib/grants/guide/steps";
-import { CHANGED_AFTER_RELEASE } from "@/lib/grants/guide/words";
+import { beingWritten } from "@/lib/grants/guide/steps";
+import { changedAfterRelease, noteStage } from "@/lib/grants/guide/words";
 import { getWriterPacket } from "@/lib/grants/handoff/packet";
 import { sha256Hex } from "@/lib/grants/research/split";
 import { BUILT } from "@/lib/grants/strategy-state";
@@ -18,7 +18,7 @@ import type { Flag } from "./draft/check";
 import { exportHandChecks } from "./export/checklist";
 import { type DataOrigin, type ExportBudgetLine, type ExportRows, type ExportSection, type ExportSignoff, type ExportVersion, type Manifest, RENDERER_VERSION }
   from "./export/manifest";
-import type { WriterSnapshot } from "./guide/steps";
+import { researchNote, type WriterSnapshot } from "./guide/steps";
 import type { Limit } from "./plan/skeleton";
 import { type ComplianceState, compliance, documentsOf, unrejectedCritical } from "./review/compliance";
 import { sectionStatus } from "./status";
@@ -362,21 +362,42 @@ type Writing = NonNullable<Awaited<ReturnType<typeof loadWriting>>>;
 // before it. The research that waits is Phase 3's: ready when getWriterPacket (under the member's session) blocks nothing, else its block and
 // step. Phase 3 failing leaves neither (the page shows "Open the application"; the code only is logged).
 type Waiting = { ready: true } | { ready: false; blocked?: NonNullable<WriterSnapshot["blocked"]> };
+// the guide's steps said in their own words (Phase 5 bridge B6, fix round 1, I1, I2): what eligibility needs, a closed grant, a strategy declined
+const OWN_WORDS = new Set<string>(["profile", "documents", "rules", "eligibility", "writing"]);
 async function phase3Ready(supabase: Supabase, app: { id: number }): Promise<Waiting> {
   try {
     const p = await getWriterPacket(supabase, app.id);
-    return "blocked" in p ? { ready: false, blocked: { block: p.blocked, way: p.step.action } } : { ready: true };
+    if (!("blocked" in p)) return { ready: true };
+    return { ready: false, blocked: { block: p.blocked, way: p.step.action, words: OWN_WORDS.has(p.step.key) ? `${p.step.title}. ${p.step.why}` : null } };
   } catch (e) {
     console.error("Phase 3's packet failed for a waiting application", (e as { code?: string })?.code ?? "unknown");
     return { ready: false };
   }
 }
 
-// B6-d: whether the newest built strategy brief is out of date
-async function briefStale(supabase: Supabase, applicationId: number): Promise<boolean> {
-  const brief = row(await supabase.from("grant_strategy_briefs").select("status").eq("application_id", applicationId).in("status", [...BUILT])
+// Phase 5 bridge B6: research that changed. While the application is written, live, Phase 3 may hold the new research back (B6-c: eligibility, the brief);
+// after the release, what B6-d's note says once the newest built strategy brief is out of date.
+const isOutside = (app: object) => (app as Record<string, unknown>).prep_track === "outside"; // Phase 5's column, read only when there (R-b)
+async function changedResearch(supabase: Supabase, { app, opportunity, proposal, input }: Writing, fresh: boolean): Promise<Pick<WriterSnapshot, "blocked" | "changedAfterRelease">> {
+  if (!proposal || !input || fresh) return {};
+  const outside = isOutside(app);
+  if (beingWritten({ stage: app.stage, outside })) {
+    const held = opportunity?.data_origin === "live" ? await phase3Ready(supabase, app) : null;
+    return held && !held.ready ? { blocked: held.blocked } : {};
+  }
+  const stage = noteStage({ stage: app.stage, outside, decision: app.eligibility_decision });
+  if (!stage) return {};
+  const brief = row(await supabase.from("grant_strategy_briefs").select("status, stale_reason").eq("application_id", app.id).in("status", [...BUILT])
     .order("version", { ascending: false }).limit(1).maybeSingle(), "load the strategy brief");
-  return brief?.status === "stale";
+  return { changedAfterRelease: brief?.status === "stale" ? changedAfterRelease(stage, brief.stale_reason) : null };
+}
+
+/** Fix round 1 (I6): whether the research of a page of the writing is current, and what the page says when it is not (researchNote). */
+export async function loadResearchNote(supabase: Supabase, found: Writing, base: string) {
+  const { app, proposal, input } = found;
+  const fresh = input ? await inputCurrent(supabase, input) : false;
+  return { fresh, note: researchNote({ base, stage: app.stage, outside: isOutside(app), started: proposal !== null, input: input && { current: fresh },
+    ...(await changedResearch(supabase, found, fresh)) }) };
 }
 
 export async function loadWriterSnapshot(supabase: Supabase, found: Writing, base: string, timeZone: string) {
@@ -391,8 +412,7 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     proposal ? loadComplianceState(supabase, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
     waits ? phase3Ready(supabase, app) : null,
   ]);
-  // Phase 5 bridge B6-c: research that changed while the application is written may be held back by Phase 3 (eligibility, the brief)
-  const held = proposal && input && !fresh && opportunity?.data_origin === "live" && WRITING_STAGES.includes(app.stage) ? await phase3Ready(supabase, app) : ready;
+  const changed = await changedResearch(supabase, found, fresh);
   const inputId = proposal?.input_id ?? 0;
   const aiAllowed = ai?.scope === "full_drafting";
   const open = review?.open ?? [];
@@ -402,10 +422,10 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
   const snapshot: WriterSnapshot = {
     base,
     stage: app.stage,
-    outside: (app as Record<string, unknown>).prep_track === "outside", // Phase 5's column, read only when there (R-b)
+    outside: isOutside(app),
     testData: [input?.data_origin, proposal?.data_origin, opportunity?.data_origin].some((o) => o !== undefined && o !== "live"),
     input: input ? { current: fresh } : ready?.ready ? { current: true } : null,
-    blocked: held && !held.ready ? held.blocked : undefined,
+    blocked: ready && !ready.ready ? ready.blocked : changed.blocked,
     started: proposal !== null,
     scope: ai?.scope ?? "strategy_outline_review_only",
     planConfirmed: proposal?.plan_confirmed_at != null,
@@ -434,7 +454,8 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     pointsOpen: release?.points.filter((p) => p.by === null).length ?? 1,
     handChecksOpen: release?.handChecks.filter((c) => c.by === null).length ?? 1,
     released: release?.released != null,
-    changedAfterRelease: input !== null && !fresh && app.stage in CHANGED_AFTER_RELEASE && await briefStale(supabase, app.id),
+    changedAfterRelease: changed.changedAfterRelease,
+    ineligible: app.stage === "client_review" && app.eligibility_decision === "ineligible",
   };
   return { snapshot, ai, budget, review, release };
 }

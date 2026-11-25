@@ -11,13 +11,11 @@ import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
+import { dayIn, formatCount, formatDateTime, humanize, plural } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
-import { WRITING_STAGES } from "@/lib/grants/guide/steps";
-import { CHANGED_AFTER_RELEASE } from "@/lib/grants/guide/words";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
-import { BACK_STAGES, sectionsLead, writerGuide } from "@/lib/grants/writer/guide/steps";
+import { BACK_STAGES, researchNote, sectionsLead, writerGuide } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -51,7 +49,6 @@ const AI_SCOPE: Readonly<Record<string, string>> = {
   strategy_outline_review_only: "Here, AI helps only with the plan and the review. The sections are written by hand.",
 };
 const LIMIT_UNIT: Readonly<Record<string, string>> = { words: "words", characters: "characters", pages: "pages" };
-const CHANGED = WRITER_WORDS.researchChanged; // global constraints, fixed words
 
 // Task 13 (spec §11): where each section stands (sectionStatus), as a chip of words and tone
 const STATE_TONE: Readonly<Record<SectionStatus, ChipTone>> = { "Not started": "neutral", Draft: "info", Flagged: "warning", "Over limit": "danger", Done: "success" };
@@ -146,10 +143,9 @@ export default async function WritingPage({ params }: Props) {
   // otherwise the way back to drafting sits under the steps, closed, wherever the text can go back
   const sendBack = here !== "send-back" && BACK_STAGES.has(app.stage) && proposal !== null && !snapshot.outside;
   const released = steps.find((s) => s.n === 19)?.state === "done";
-  // Phase 5 bridge B6: what the research note says: while it is written, what comes first (B6-c); after the release, only that a fact changed (B6-d)
-  const changed = !input || snapshot.input?.current ? null
-    : WRITING_STAGES.includes(app.stage) ? (snapshot.blocked ? WRITER_WORDS.held[snapshot.blocked.block] : CHANGED)
-    : snapshot.changedAfterRelease ? CHANGED_AFTER_RELEASE[app.stage as keyof typeof CHANGED_AFTER_RELEASE] : null;
+  // Phase 5 bridge B6: what the research note says, as every page of the writing does (researchNote): while it is written, what comes first (B6-c), whose
+  // way is the guide's own control above; after the release, only what changed, with the way back (B6-d)
+  const changed = researchNote(snapshot);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -179,10 +175,8 @@ export default async function WritingPage({ params }: Props) {
             {!input && <p className="text-sm">The research is taken from the application when you start writing.</p>}
             {changed && (
               <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
-                {changed}
-                {snapshot.changedAfterRelease && <>{" "}
-                  {app.stage === "client_review" ? <AppLink href="#send-back">Send back to drafting</AppLink> : <AppLink href={`${base}#ops-versions`}>Open the versions</AppLink>}
-                </>}
+                {changed.words}
+                {snapshot.changedAfterRelease && <>{" "}<AppLink href={changed.way.href}>{changed.way.label}</AppLink></>}
               </p>
             )}
             {input && ai && (
@@ -198,8 +192,8 @@ export default async function WritingPage({ params }: Props) {
             <p className="text-sm">
               {!proposal ? "Start writing to make the plan from the funder's own instructions and criteria."
                 : sections.length === 0 ? "No plan yet."
-                : confirmed ? `${formatCount(sections.length)} sections. Confirmed on ${formatDateTime(confirmed, client.timezone)} by ${who}.`
-                : `${formatCount(sections.length)} sections. Not confirmed yet.`}
+                : confirmed ? `${plural(sections.length, "section")}. Confirmed on ${formatDateTime(confirmed, client.timezone)} by ${who}.`
+                : `${plural(sections.length, "section")}. Not confirmed yet.`}
             </p>
             {next && <p className="text-sm font-medium">Next step: {next}</p>}
             {proposal && confirmed && <p className="text-sm"><AppLink href={planHref}>Open the plan</AppLink></p>}
@@ -225,7 +219,8 @@ export default async function WritingPage({ params }: Props) {
                             s.write_requested_at ? "Being written" : null].filter(Boolean).join(" · ")}
                         </p>
                       </div>
-                      <Chip tone={STATE_TONE[status]} dot>{status}</Chip>
+                      {/* fix round 1 (M12): what was released is never a draft */}
+                      {released && status !== "Not started" ? <Chip tone="success" dot>Released</Chip> : <Chip tone={STATE_TONE[status]} dot>{status}</Chip>}
                     </li>
                   );
                 })}

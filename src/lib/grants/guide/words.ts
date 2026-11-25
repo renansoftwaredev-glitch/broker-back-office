@@ -29,20 +29,34 @@ export const INELIGIBLE_STEP = {
   why: "A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client.",
 };
 
-// Phase 5 bridge B6 (B6-c): while the application is being written, a fact change can undo what the writing rests on: eligibility first, then the
-// brief, then the research
+// Phase 5 bridge B6 (B6-c): while the application is being written, a change can undo what the writing rests on: eligibility first, then the brief,
+// then the research. Fix round 1 (I2): the check again only when it can answer differently; else what the latest one lists, with who settles it and where.
 export const CHECK_AGAIN = "Check eligibility again";
+export const CHECK_RUNNING = {
+  title: "Eligibility is being checked again",
+  why: "Something the decision rests on changed, so eligibility is being checked again by itself. It takes about a minute: open this page again then.",
+} as const;
+export const SETTLE_TITLE = "Settle what the eligibility check lists";
+export const SETTLE_THEN = "Eligibility is checked again by itself after that. Next: the strategy brief, then the new research.";
+export const SEE_FINDINGS = "See what the check lists";
 export const WRITING_WHY = {
-  eligibility: "A fact changed while the application was being written, so the decision has to be made again. Next: the strategy brief, then the new research.",
-  ineligible: "A hard rule of this grant is not met, so the writing cannot go on. If the changed fact is wrong, correct it and check eligibility again. If it is right, withdraw the application and tell the client.",
-  brief: "A fact changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
+  eligibility: "Something the decision rests on changed after the latest check, so check eligibility again. Next: the strategy brief, then the new research.",
+  ineligible: "A hard rule of this grant is not met, so the writing cannot go on. If a fact is wrong, correct it on the customer's profile: eligibility is checked again by itself. If it is right, withdraw the application and tell the client.",
   investigate: "The brief was approved as Investigate further. Settle what it lists, build it again and have it approved as Proceed. Next: take the new research on the Writing page.",
+  closed: "The grant is closed. Withdraw the application and tell the client.", // PACKET_BLOCK_WORDS.grant_closed first (guide.test.ts holds them equal)
 } as const;
+/** "The funder research changed." as the end of a sentence that names what changed: ": the funder research changed". */
+const because = (reason: string | null) => (reason ? `: ${reason.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase())}` : "");
+/** Fix round 1 (M3): the brief step's reason, with the true one the brief was marked out of date for (stale_reason, as the Strategy page says it). */
+export const changedWhy = (reason: string | null) =>
+  `Something the brief rests on changed while the application was being written${because(reason)}. Build the brief again and have it approved. Next: take the new research on the Writing page.`;
 /** B6-d: from the release on nothing is reopened; this note only says what changed and the way back. */
-export const CHANGED_AFTER_RELEASE = {
-  client_review: "A fact changed after the client package was made. If it matters, send the writing back to drafting.",
-  ready_to_submit: "A fact changed after the client package was made. If it matters, withdraw the version first, then send the writing back to drafting.",
-} as const;
+export const changedAfterRelease = (stage: "client_review" | "ready_to_submit", reason: string | null) =>
+  `Something the brief rests on changed after the client package was made${because(reason)}. If it matters, ${
+    stage === "client_review" ? "send" : "withdraw the version first, then send"} the writing back to drafting.`;
+/** The stages that note shows at; none on the outside track, and none beside an ineligible decision, whose one step is Withdraw (fix round 1, M8). */
+export const noteStage = (s: { stage: string; outside?: boolean; decision: string | null }) =>
+  !s.outside && s.decision !== "ineligible" && (s.stage === "client_review" || s.stage === "ready_to_submit") ? s.stage : null;
 
 // final review I-4: the writing step's title while the packet is blocked (its reason is the block's words, PACKET_BLOCK_WORDS)
 export const NOT_READY_FOR_WRITING = "Not ready for writing";

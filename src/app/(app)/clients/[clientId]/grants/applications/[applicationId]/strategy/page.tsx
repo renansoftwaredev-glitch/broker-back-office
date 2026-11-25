@@ -23,9 +23,8 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, humanize } from "@/lib/format";
 import { getWorkspace, loadAssessment, loadGuideSnapshot, loadStrategyPage, professionalOf } from "@/lib/grants/data";
 import { beingWritten, guideFor } from "@/lib/grants/guide/steps";
-import { CHANGED_AFTER_RELEASE, CHECK_AGAIN, clientQuestions, TERM_TOOLTIPS, WRITING_WHY } from "@/lib/grants/guide/words";
-import { withOpsSteps } from "@/lib/grants/ops/guide";
-import type { Stage } from "@/lib/grants/ops/next-step";
+import { changedAfterRelease, clientQuestions, noteStage, TERM_TOOLTIPS } from "@/lib/grants/guide/words";
+import { applicationGuide } from "@/lib/grants/ops/application-guide";
 import { loadResearchProgress } from "@/lib/grants/progress";
 import { RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { plainText, sourceName } from "@/lib/grants/search";
@@ -46,6 +45,9 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 // Fixed words (spec §10.3, §13.3, §16.2; global constraints)
 const SUBMISSION = "The client reviews, signs and submits. We never submit or certify for them.";
 const ENDED = new Set<string>(ENDED_STAGES);
+const AFTER_RELEASE = new Set<string>(["client_review", "ready_to_submit"]);
+// the guide's steps this page does; while the application is written, any other comes before the brief (bridge B6, fix round 1, I2)
+const HERE = new Set<string>(["brief", "ask_client", "professional", "decide"]);
 const reasonWords = (reason: string) => reason.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase());
 const FAILED: Readonly<Record<string, string>> = {
   inputs_changed: "The brief could not be built: its facts or research changed while it was being built. Build it again.",
@@ -70,7 +72,8 @@ async function startReserve(clientId: number, opportunityId: number): Promise<nu
 // twelve sections with their labels and sources, the client's confirmations and the professional review, and the decision. One primary
 // action per state (strategyState): Start strategy research, Build the strategy brief, Submit for approval, Approve (owners and admins), or,
 // after Investigate further, Build the brief again (fix round 1, T37-c). Phase 5 bridge B6: while the application is being written a stale brief is
-// built, submitted and approved again here without moving the stage, eligibility first; from client review on only a note says what changed. Task 42c (carries T37-m6-a, T37-m6-b): in strategy work with no
+// built, submitted and approved again here without moving the stage, after what the guide puts first (eligibility, a check that runs, a closed grant), said
+// in its words; from client review on only a note says what changed. The guide is the application page's own list (fix round 1, M2). Task 42c (carries T37-m6-a, T37-m6-b): in strategy work with no
 // research ready (none started, or a version stuck building), Research this funder, as the Funder research page offers it. A stale brief
 // keeps its words and loses its standing: it says why, and cannot be approved. Test data says so (F4). Funding clients only (404 otherwise),
 // the locked page without the grant desk; an application the caller does not reach is the house 404.
@@ -101,7 +104,14 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   // the snapshot's one definition (openGapIds, ruling T37-b), the same the guide counts
   const outside = app.prep_track === "outside";
   const writing = beingWritten({ stage: app.stage, outside }); // bridge B6: written on the platform, where the brief is approved again in place
-  const released = app.stage === "client_review" || app.stage === "ready_to_submit" ? app.stage : null; // B6-d: nothing is reopened, a note only
+  const released = noteStage(snapshot); // B6-d: nothing is reopened, a note only
+  const ineligibleAfter = snapshot.decision === "ineligible" && !writing;
+  // fix round 1 (I1, I2): what the guide puts before the brief while it is written, said here in its own words
+  const guideNow = writing && !snapshot.testData ? (guideFor(snapshot).find((s) => s.state === "current") ?? null) : null;
+  const held = guideNow !== null && !HERE.has(guideNow.key) ? guideNow : null;
+  // the application page's own list, its sections' steps linked from here
+  const steps = (await applicationGuide(supabase, client, snapshot, appHref))
+    .map((s) => (s.action?.href.startsWith("#") ? { ...s, action: { ...s.action, href: `${appHref}${s.action.href}` } } : s));
   const ended = ENDED.has(app.stage) ? `This application has ended: ${humanize(app.stage)}.` : null;
   const building = pending?.status === "building";
   const failed = pending?.status === "failed" ? pending : null;
@@ -114,7 +124,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   const openGaps = new Set(snapshot.openGapIds);
   const confirmedSteps = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
   const state = strategyState({
-    stage: app.stage, decision: snapshot.decision, outside, ended: ended !== null, archived: workspace.archived, closed: snapshot.closed, profileState: snapshot.profileState, admin,
+    stage: app.stage, decision: snapshot.decision, outside, held: held !== null, ended: ended !== null, archived: workspace.archived, closed: snapshot.closed, profileState: snapshot.profileState, admin,
     brief: brief && {
       status: brief.status, recommendation: brief.recommendation as Recommendation | null, cap: brief.recommendation_cap as Recommendation | null, testData: brief.test_data,
       professionalReview: brief.professional_review, submitted: brief.submitted_at !== null,
@@ -153,22 +163,23 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
       />
       <TestDataNote dataOrigin={r.data_origin} source={sourceName(r.source_key)} />
 
-      <GuideSteps steps={withOpsSteps(guideFor(snapshot), { track: outside ? "outside" : null, stage: app.stage as Stage, base: appHref }, null)} here={here} anchors={{ ask_client: "#signoffs", professional: "#signoffs", "*": "#brief-status" }} primary={false}
+      <GuideSteps steps={steps} here={here} anchors={{ ask_client: "#signoffs", professional: "#signoffs", "*": "#brief-status" }} primary={false}
         openEvidence={brief ? snapshot.openEvidence : null} waived={waived} questions={questions} />
 
       <AssessmentsRow data={assessment} />
 
       <Section id="brief-status" title="Status and approval">
         {ended && <p className="text-sm font-medium">{ended}</p>}
-        {!ended && app.eligibility_decision === "ineligible" && (writing ? (
-          <p className="text-sm">{WRITING_WHY.ineligible} <AppLink href={withdraw}>Open the application</AppLink></p>
-        ) : (
+        {!ended && ineligibleAfter && (
           <p className="text-sm">
             This customer does not meet a hard rule of this grant, so strategy work stops here. <AppLink href={withdraw}>Withdraw</AppLink> the application on its page.
           </p>
-        ))}
-        {writing && app.eligibility_decision === "needs_verification" && !snapshot.testData && (
-          <p className="text-sm font-medium text-warning">{WRITING_WHY.eligibility} <AppLink href={withdraw}>{CHECK_AGAIN}</AppLink></p>
+        )}
+        {held && (
+          <p className="text-sm font-medium text-warning">
+            {held.title}. {held.why}{" "}
+            {held.action && <AppLink href={held.action.href === appHref ? withdraw : held.action.href}>{held.action.label}</AppLink>}
+          </p>
         )}
         {open && !brief && !pending && (app.stage === "eligibility_review" || app.stage === "client_information_needed") && (
           <p className="text-sm">
@@ -188,16 +199,16 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
           : <p className="text-sm font-medium text-warning">{FAILED[failed.fail_code ?? ""] ?? FAILED.job_failed}</p>)}
         {status === "stale" && !ended && (released ? (
           <p role="note" className="text-sm">
-            {CHANGED_AFTER_RELEASE[released]}{" "}
+            {changedAfterRelease(released, brief!.stale_reason)}{" "}
             {released === "client_review" ? <AppLink href={`${appHref}/writing#send-back`}>Open Writing</AppLink> : <AppLink href={`${appHref}#ops-versions`}>Open the versions</AppLink>}
           </p>
-        ) : (
+        ) : !AFTER_RELEASE.has(app.stage) && !outside && (
           <p className="text-sm font-medium text-warning">
-            This brief is out of date: {reasonWords(brief!.stale_reason ?? "its inputs changed")}. Build it again.
-            {writing && <> Once it is approved, take the new research on the <AppLink href={`${appHref}/writing`}>Writing page</AppLink>.</>}
+            This brief is out of date: {reasonWords(brief!.stale_reason ?? "its inputs changed")}.{!held && " Build it again."}
+            {writing && !held && <> Once it is approved, take the new research on the <AppLink href={`${appHref}/writing`}>Writing page</AppLink>.</>}
           </p>
         ))}
-        {status === "ready" && (app.stage === "strategy_in_progress" || (writing && !brief!.submitted_at)) && (
+        {status === "ready" && (app.stage === "strategy_in_progress" || (writing && !brief!.submitted_at && !held)) && (
           <p className="text-sm">Ready. Check each statement and its sources, record the client&apos;s confirmations, then submit it for approval.</p>
         )}
         {status === "ready" && (app.stage === "strategy_approval" || (writing && brief!.submitted_at)) && (
@@ -226,7 +237,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
                 <ul aria-label="Still open" className="flex list-disc flex-col gap-0.5 pl-5">{openItems.map((t) => <li key={t} className="[overflow-wrap:anywhere]">{t}</li>)}</ul>
               </>
             ) : <p>Nothing listed is still open.{primary === "rebuild" && " Build the brief again to check the rest."}</p>)}
-            {brief.recommendation === "proceed" && writing && open && (
+            {brief.recommendation === "proceed" && writing && open && !held && (
               <p>Next: open <AppLink href={`${appHref}/writing`}>Writing</AppLink>. If the research changed, take the new research there.</p>
             )}
             {brief.recommendation === "decline" && open && (

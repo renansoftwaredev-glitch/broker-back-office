@@ -1,8 +1,8 @@
 // Phase 3 Task 36 (spec §13): the guided mode over one application's stored state. Pure; nothing here is stored but the sign-offs.
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import {
-  ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CHECK_AGAIN, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS, INELIGIBLE_STEP,
-  NOT_READY_FOR_WRITING, PACKET_BLOCK_WORDS, WITHDRAW_LABEL, WRITING_WHY,
+  ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CHECK_AGAIN, CHECK_RUNNING, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS,
+  INELIGIBLE_STEP, NOT_READY_FOR_WRITING, PACKET_BLOCK_WORDS, SEE_FINDINGS, SETTLE_TITLE, SETTLE_THEN, WITHDRAW_LABEL, WRITING_WHY, changedWhy,
 } from "./words";
 
 export const GUIDE_STEP_KEYS = ["profile", "documents", "rules", "eligibility", "disclosure", "research", "brief", "ask_client", "professional", "decide", "writing"] as const;
@@ -24,7 +24,15 @@ export type GuideSnapshot = {
   openEvidence: number; professionalPoints: { key: string; text: string }[]; testData: boolean;
   /** Prepared outside the platform (Phase 5's prep_track): the strategy steps and bridge B6 do not apply there. */
   outside?: boolean;
+  /** Why the newest built brief is out of date, in the Strategy page's words (bridge B6, fix round 1, M3); null when it is not. */
+  staleReason?: string | null;
+  /** Bridge B6 (fix round 1, I2): the eligibility check of an application being written, read only where it decides the next step (none for an Eligible
+   *  one whose brief is in force): `queued`, a check waits or runs; `outdated`, a check now would answer differently; `needs`, what the latest one lists
+   *  that a person settles, under the guide step it belongs to. */
+  check?: { queued: boolean; outdated: boolean; needs: Partial<Record<"profile" | "documents" | "eligibility", CheckNeed>> };
 };
+/** One thing the latest check lists: the finding's words, who settles it, and the place the finding links. */
+export type CheckNeed = { words: string; who: NonNullable<GuideStep["who"]>; action: { label: string; href: string } };
 
 type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
 // Task 51 fix rounds 1 and 2 (rulings T51-b, the T33 carry, and T51-d M-8): an approved brief is the one in force only from strategy_approval to
@@ -68,20 +76,33 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     writing: app,
   };
   const writing = beingWritten(s);
+  const only = (step: Pick<GuideStep, "key" | "title" | "why" | "who" | "action">): GuideStep[] => [{ ...step, state: "current", blockedBy: null }];
+  const withdraw = { label: WITHDRAW_LABEL, href: app };
+  // fix round 1 (I1): a grant that closed while it was written has nothing left but Withdraw (GR006 refuses the check and the brief); test data is
+  // written to the end whatever its dates
+  if (writing && s.closed && !s.testData) return only({ key: "writing", title: NOT_READY_FOR_WRITING, why: WRITING_WHY.closed, who: "you", action: withdraw });
+  // B6-c: while it is written on the platform, live (test data is never decided Eligible, GR047), what the decision needs comes first. Fix round 1 (I2):
+  // a check that waits or runs, then the check again when it would answer differently, then what the latest one lists for a person
+  const check = writing && !s.testData ? s.check : undefined;
+  const running = { key: "eligibility" as const, ...CHECK_RUNNING, who: null, action: null };
+  const recheckStep = { key: "eligibility" as const, title: CHECK_AGAIN, why: WRITING_WHY.eligibility, who: "you" as const, action: { label: CHECK_AGAIN, href: app } };
   if (s.decision === "ineligible") {
-    return [{ key: "eligibility", ...INELIGIBLE_STEP, ...(writing && { why: WRITING_WHY.ineligible }), state: "current", who: "you",
-      action: { label: writing ? CHECK_AGAIN : WITHDRAW_LABEL, href: app }, blockedBy: null }];
+    return only(check?.queued ? running : check?.outdated ? recheckStep
+      : { key: "eligibility", ...INELIGIBLE_STEP, ...(writing && { why: WRITING_WHY.ineligible }), who: "you", action: withdraw });
   }
-  // B6-c: the writing rests on Eligible, so a decision that needs verification again comes first (test data is never decided Eligible, GR047)
-  const recheck = writing && s.decision === "needs_verification" && !s.testData;
+  const unsettled = writing && s.decision === "needs_verification" && !s.testData;
   // B6-f: approved again as Investigate further, the brief is the step to do (test data is never Proceed)
   const again = writing && s.brief.state === "approved" && s.brief.recommendation === "investigate" && !s.testData;
   const rebuild = writing && s.brief.state === "stale";
+  const checking = check?.queued === true && (unsettled || rebuild || again); // GR058 refuses the brief meanwhile
+  const recheck = unsettled && !checking && check?.outdated === true;
+  const settle = unsettled && !checking && !recheck;
+  const listed = !checking && !recheck; // an outdated check's list is no one's step
   const done: Record<GuideStepKey, boolean> = {
-    profile: s.missingFactKeys.length === 0,
-    documents: s.unconfirmedRuleFacts === 0,
-    rules: s.reviewApproved,
-    eligibility: s.decision !== null && !recheck,
+    profile: !listed || s.missingFactKeys.length === 0,
+    documents: !listed || s.unconfirmedRuleFacts === 0,
+    rules: !listed || s.reviewApproved,
+    eligibility: s.decision !== null && !unsettled && !checking,
     disclosure: s.disclosureReviewed,
     research: s.profileState === "approved",
     brief: (s.brief.state === "ready" || s.brief.state === "approved") && !movedBack(s) && !again, // spec §15.4: the step to redo
@@ -95,23 +116,30 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   // final review I-4: while the packet is blocked the writing step says so, with the block's words as its reason; after an approved Decline in
   // force its action is Withdraw (on the application page), whatever block comes first (FR-1 fix round 1: a closed grant, test data)
   const block = packetBlock(s);
+  const need = (key: GuideStepKey): CheckNeed | undefined => (!settle ? undefined
+    : key === "eligibility" ? (check?.needs.eligibility ?? { words: SETTLE_TITLE + ".", who: "you", action: { label: SEE_FINDINGS, href: `${app}#findings-heading` } })
+    : key === "profile" || key === "documents" ? check?.needs[key] : undefined);
   const words = (key: GuideStepKey) => (key === "writing" && block !== null ? { title: NOT_READY_FOR_WRITING, why: PACKET_BLOCK_WORDS[block] }
-    : key === "eligibility" && recheck ? { title: CHECK_AGAIN, why: WRITING_WHY.eligibility }
-    : key === "brief" && (rebuild || again) ? { title: GUIDE_WORDS.brief.title, why: again ? WRITING_WHY.investigate : WRITING_WHY.brief } : GUIDE_WORDS[key]);
+    : key === "eligibility" && checking ? CHECK_RUNNING
+    : key === "eligibility" && recheck ? recheckStep
+    : key === "eligibility" && settle ? { title: SETTLE_TITLE, why: need("eligibility")!.words }
+    : key === "brief" && (rebuild || again) ? { title: GUIDE_WORDS.brief.title, why: again ? WRITING_WHY.investigate : changedWhy(s.staleReason ?? null) } : GUIDE_WORDS[key]);
   const declined = s.brief.state === "approved" && s.brief.recommendation === "decline" && BRIEF_IN_FORCE.includes(s.stage);
   return keys.map((key, i): GuideStep => {
     let { why } = words(key);
     let label = ACTION_LABELS[key];
     let state: GuideStep["state"] = i < currentAt || currentAt === -1 ? "done" : i === currentAt ? "current" : "upcoming";
     let blockedBy: string | null = null;
+    const own = state === "current" ? need(key) : undefined;
+    if (own) why = `${own.words} ${SETTLE_THEN}`;
     if (key === "eligibility" && recheck) label = CHECK_AGAIN;
     if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
     if (key === "brief") label = s.brief.state === "stale" || movedBack(s) || again ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
     if (s.closed && i > keys.indexOf("eligibility") && key !== "writing") why = `${why} ${CLOSED_DECIDE_NOTE}`;
     if (key === "decide" && s.closed) label = DECLINE_LABEL;
     if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }
-    const action = key !== "writing" ? { label, href: HREF[key] } : declined ? { label: WITHDRAW_LABEL, href: app } : null;
-    return { key, title: words(key).title, why, state, who: WHO[key], action, blockedBy };
+    const action = own ? own.action : key === "eligibility" && checking ? null : key !== "writing" ? { label, href: HREF[key] } : declined ? withdraw : null;
+    return { key, title: words(key).title, why, state, who: own ? own.who : key === "eligibility" && checking ? null : WHO[key], action, blockedBy };
   });
 }
 

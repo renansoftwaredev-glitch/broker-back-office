@@ -20,15 +20,15 @@ const WRITING: readonly { key: GuideStep["key"]; title: string; steps: readonly 
   { key: "release", title: WRITER_WORDS.steps[19].title, steps: [19] },
 ];
 const CLIENT: GuideStep = { key: "client", ...WRITER_WORDS.steps[20], state: "current", who: "ask_client", action: null, blockedBy: null };
-// without Phase 4's guide (the customers' list, the Strategy page): where the application stands from the writing on
+// without Phase 4's guide (the customers' list, the contact's Grants card): where the application stands from the writing on, by the same titles
 const LISTED: Partial<Record<Stage, Pick<GuideStep, "key" | "title" | "why">>> = {
-  drafting: { key: "write", title: "Writing", why: "The application is being written from the approved research." },
-  internal_review: { key: "own_review", title: "Our own review", why: "The text is checked the way the funder's reviewers will read it, then an owner or admin releases it to the client." },
+  drafting: { key: "write", title: WRITING[0]!.title, why: "The application is being written from the approved research." },
+  internal_review: { key: "own_review", title: WRITING[1]!.title, why: "The text is checked the way the funder's reviewers will read it, then an owner or admin releases it to the client." },
 };
 const WITH_CLIENT: GuideStep = { ...CLIENT, title: "With the client" };
 
-/** `writer`: Phase 4's writing guide (writerGuide), read by the application page on the platform track until the release; without it (the
- *  customers' list, the Strategy page) the guide ends with Phase 3's steps before the writing, then with the writing stage in words (LISTED).
+/** `writer`: Phase 4's writing guide (writerGuide), read by the application and Strategy pages on the platform track until the release; without it (the
+ *  customers' list, the contact's Grants card) the guide ends with Phase 3's steps before the writing, then with the writing stage in words (LISTED).
  *  `base`: the application page's address. */
 export type GuideOf = { track: "platform" | "outside" | null; stage: Stage; base?: string; writer?: readonly GuideStepView[] | null };
 

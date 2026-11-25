@@ -86,6 +86,8 @@ export type StrategyInput = {
   admin: boolean;
   /** the newest built brief (ready, approved or stale) */
   brief: { status: string; recommendation: Recommendation | null; cap: Recommendation | null; testData: boolean; professionalReview: string | null; submitted: boolean } | null;
+  /** Phase 5 bridge B6 (fix round 1, I2): while it is written, the guide's step comes before the brief (eligibility, a check that runs, a closed grant) */
+  held?: boolean;
   /** a newer brief still building, or one that failed */
   pending: "building" | "failed" | null;
   /** the brief's live missing items, and those still open (openGapIds) */
@@ -120,18 +122,17 @@ export function strategyState(i: StrategyInput): StrategyState {
   const buildable = i.profileState === "approved" && !i.closed;
   const before = i.stage === "eligibility_review" || i.stage === "client_information_needed";
   // Phase 5 bridge B6: at drafting and internal review a brief that went stale (or was approved to investigate) is built, submitted and approved
-  // again where the application stands, eligibility first (B6-c); from client review on nothing is reopened here (B6-d)
+  // again where the application stands, after what the guide puts first (`held`, B6-c); from client review on nothing is reopened here (B6-d)
   const writing = beingWritten(i);
   const past = !writing && !before && i.stage !== "strategy_in_progress" && i.stage !== "strategy_approval";
-  const again = buildable && !(writing && i.decision !== "eligible" && !i.brief?.testData);
   const primary: StrategyState["primary"] =
-    !open || past ? null
+    !open || past || (writing && i.held) ? null
       : before ? (i.decision !== null && !i.closed ? "start" : null)
       : i.pending === "building" ? null
       : status === "ready" ? (i.stage === "strategy_in_progress" || (writing && !i.brief!.submitted) ? "submit" : i.admin ? "approve" : null)
-      : status === "stale" ? (again ? "build" : null)
+      : status === "stale" ? (buildable ? "build" : null)
       // T37-c: an approved brief to investigate further is built again from here, once the open items are settled
-      : status === "approved" ? (i.brief!.recommendation === "investigate" && again ? "rebuild" : null)
+      : status === "approved" ? (i.brief!.recommendation === "investigate" && buildable ? "rebuild" : null)
       : i.stage === "strategy_in_progress" && buildable ? "build"
       : null;
 

@@ -8,7 +8,8 @@
 // approval); any other later step is `done` when its own condition holds already (a sign-off given early), else `upcoming`.
 // An action's href is a page of this application; one that ends in #start, #take-research, #send-to-review or #send-back is a control on
 // the Writing page itself, which the page draws as a button.
-import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
+import { beingWritten } from "@/lib/grants/guide/steps";
+import { INELIGIBLE_STEP, PACKET_BLOCK_WORDS, WITHDRAW_LABEL } from "@/lib/grants/guide/words";
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import type { SectionStatus } from "../status";
 import { type GuideN, WRITER_WORDS } from "./words";
@@ -30,8 +31,9 @@ export type WriterSnapshot = {
   outside: boolean; // prepared outside the platform (Phase 5's prep_track), where no Phase 4 move is allowed
   testData: boolean; // the research, its grant or the proposal is not live (fixture or simulated)
   input: { current: boolean } | null; // the research the writing is on (else the one waiting for Start writing); current: no newer research waits
-  // Phase 3's block on the research that waits, with its step's action: live, before Start writing, or (B6-c) while the writing's research is not current
-  blocked?: { block: PacketBlock; way: { label: string; href: string } | null };
+  // Phase 3's block on the research that waits, with its step's action: live, before Start writing, or (B6-c) while the writing's research is not current;
+  // words: the guide's own step, when what eligibility needs or a closed grant comes first (fix round 1, I1, I2), so the two never differ
+  blocked?: { block: PacketBlock; way: { label: string; href: string } | null; words: string | null };
   started: boolean; // the writing started: a proposal exists
   scope: string; // what the funder's AI rule allows now: full_drafting, or strategy_outline_review_only
   planConfirmed: boolean;
@@ -43,7 +45,8 @@ export type WriterSnapshot = {
   pointsOpen: number; // professional points no counting review or waiver covers
   handChecksOpen: number; // "Check by hand" items no counting sign-off ticks
   released: boolean; // released to the client: a release was recorded and the stage is client review or later
-  changedAfterRelease?: boolean; // B6-d: the strategy brief went stale after the release (client review, ready to submit); a note only
+  changedAfterRelease?: string | null; // B6-d: what the note says once the strategy brief went stale after the release (client review, ready to submit)
+  ineligible?: boolean; // fix round 1 (M8): the decision is ineligible after the release, so the one step is Phase 3's Withdraw
 };
 
 const W = WRITER_WORDS;
@@ -54,6 +57,21 @@ export const BACK_STAGES: ReadonlySet<string> = new Set(["internal_review", "cli
 /** The way past research Phase 3 holds back: its step's own action, else Open the application (`base`); step 12 shows it, and (delta review
  *  M4) so do Start writing and Take the new research under their refusal. */
 export const blockedWay = (action: { label: string; href: string } | null, base: string) => action ?? { label: WRITER_WORDS.actions.openApplication, href: base };
+
+/** Phase 5 bridge B6 (fix round 1, I6): what every page of the writing says about its research, with the one way on, as the guide's stop: while it is
+ *  written, the take (at drafting), the send-back, or what Phase 3 asks first; from the release on only B6-d's note; nothing while it is current, on the
+ *  outside track, or once submitted. */
+export function researchNote(s: Pick<WriterSnapshot, "base" | "stage" | "outside" | "started" | "input" | "blocked" | "changedAfterRelease">)
+  : { words: string; way: { label: string; href: string } } | null {
+  if (!s.started || !s.input || s.input.current || s.outside) return null;
+  const sendBack = { label: W.actions.sendBack, href: `${s.base}/writing#send-back` };
+  if (beingWritten(s)) {
+    return s.blocked ? { words: s.blocked.words ?? (W.held as Partial<Record<PacketBlock, string>>)[s.blocked.block] ?? PACKET_BLOCK_WORDS[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
+      : { words: W.researchChanged, way: s.stage === "drafting" ? { label: W.actions.takeResearch, href: `${s.base}/writing#take-research` } : sendBack };
+  }
+  if (!s.changedAfterRelease) return null;
+  return { words: s.changedAfterRelease, way: s.stage === "client_review" ? sendBack : { label: W.actions.versions, href: `${s.base}#ops-versions` } };
+}
 
 export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   const writing = `${s.base}/writing`;
@@ -104,12 +122,8 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     : s.stage === "withdrawn" ? { words: W.withdrawn, way: null }
     : !s.started && !s.input && s.blocked ? { words: PACKET_BLOCK_WORDS[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
     : !s.started && (!s.input || s.stage !== "strategy_approval") ? { words: W.notReady, way: act(W.actions.openApplication, s.base) }
-    // B6-c: Phase 3 holds the new research back, so its step comes first (eligibility, then the brief)
-    : s.started && s.input && !s.input.current && at < 20 && s.blocked ? { words: W.held[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
-    : s.started && s.input && !s.input.current && at < 20 ? {
-      words: W.researchChanged,
-      way: s.stage === "drafting" ? act(W.actions.takeResearch, `${writing}#take-research`) : act(W.actions.sendBack, `${writing}#send-back`),
-    }
+    // B6-c: research that changed comes first, or what Phase 3 asks before it (eligibility, then the brief)
+    : at < 20 && researchNote(s) ? researchNote(s)
     // fix wave FW-b: at internal review nothing a step needs changed can change; the way is back to drafting
     : s.stage === "internal_review" && (at === 13 || at === 14 || at === 15) ? { words: W.toDrafting, way: act(W.actions.sendBack, `${writing}#send-back`) }
     : s.stage === "internal_review" && at === 16 && r.state === "done" && r.openCritical > 0
@@ -119,6 +133,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     : at === 16 && r.state === "done" && r.codeCritical.length > 0 ? { words: [...new Set(r.codeCritical), W.codeCriticalWays].join(" ") }
     : at === 16 && r.state === "running" ? { words: W.running }
     : at === 19 && s.testData ? { words: W.testData, way: null } // never released: no action that cannot succeed
+    : at === 20 && s.ineligible ? { words: `${INELIGIBLE_STEP.title}. ${INELIGIBLE_STEP.why}`, way: act(WITHDRAW_LABEL, s.base) }
     : at === 20 ? { words: W.takesOver }
     : null;
   if (at !== undefined && stop?.way !== undefined) action[at] = stop.way;

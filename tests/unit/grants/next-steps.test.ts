@@ -170,13 +170,13 @@ describe("loadNextSteps", () => {
   });
 
   // Phase 5 bridge B4's flow fixes: an application past the strategy is named by its writing stage, never left at Ready for writing
-  it("names the writing stages in words", async () => {
+  it("names the writing stages by the application page's titles, then With the client", async () => {
     const { loadNextSteps } = await import("@/lib/grants/data");
     const named = async (stage: string) => {
       const tables = { ...TABLES, grant_applications: TABLES.grant_applications!.map((a) => (a.id === 71 ? { ...a, stage } : a)) };
       return (await loadNextSteps(fakeDb(tables).client as never, 1, [107])).get(107);
     };
-    expect(await named("drafting")).toMatchObject({ applicationId: 71, title: "Writing", state: "current", action: { label: "Open Writing", href: "/clients/1/grants/applications/71/writing" } });
+    expect(await named("drafting")).toMatchObject({ applicationId: 71, title: "Write the application", state: "current", action: { label: "Open Writing", href: "/clients/1/grants/applications/71/writing" } });
     expect(await named("internal_review")).toMatchObject({ title: "Our own review", state: "current" });
     expect(await named("client_review")).toMatchObject({ title: "With the client", state: "current", action: null });
   });

@@ -129,8 +129,9 @@ describe("strategyState: the one primary action of each state", () => {
       const at = (o: Partial<StrategyInput>) => state({ stage, decision: "eligible", ...o }).primary;
       expect(at({ brief: brief({ status: "stale" }) }), stage).toBe("build");
       expect(at({ brief: brief({ status: "stale" }), profileState: "ready" })).toBeNull();
-      expect(at({ brief: brief({ status: "stale" }), decision: "needs_verification" })).toBeNull(); // eligibility is checked again first
-      expect(at({ brief: brief({ status: "stale", testData: true }), decision: "needs_verification" })).toBe("build"); // never decided Eligible
+      // fix round 1 (I2): held while the guide's step comes before the brief (eligibility, a closed grant, a check that runs), never beside it
+      for (const b of [brief({ status: "stale" }), brief({}), brief({ status: "approved", recommendation: "investigate" })]) expect(at({ brief: b, held: true })).toBeNull();
+      expect(at({ brief: brief({ status: "stale" }), held: false })).toBe("build");
       expect(at({ brief: brief({ status: "stale" }), outside: true })).toBeNull();
       expect(at({ brief: brief({}) })).toBe("submit");
       expect(at({ brief: brief({}), admin: true })).toBe("submit");

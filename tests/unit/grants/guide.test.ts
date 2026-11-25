@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { APP_ROUTES } from "@/lib/monitoring/app-routes";
 import { guideFor, nextStep, packetBlock, type GuideSnapshot } from "@/lib/grants/guide/steps";
-import { BRIEF_AGAIN_LABEL, PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
+import { BRIEF_AGAIN_LABEL, changedAfterRelease, noteStage, PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 
 const BASE = "/clients/7/grants/applications/42";
 const ready: GuideSnapshot = {
@@ -163,23 +163,85 @@ describe("an approved brief moved back to strategy work", () => {
   });
 });
 
-// Phase 5 bridge B6 (B6-c): a fact changed while the application is being written (drafting, internal review, on the platform)
+// Phase 5 bridge B6 (B6-c): something the brief rests on changed while the application is being written (drafting, internal review, on the platform)
 describe("guideFor while the application is being written (B6)", () => {
   const WRITING = ["drafting", "internal_review"] as const;
-  it("makes eligibility the step to do first when the decision needs verification, then the brief", () => {
+  const stale = { state: "stale", recommendation: null } as const;
+  const NEXT = "Next: the strategy brief, then the new research.";
+  const judge = { words: "The project must be in a rural area: not settled yet. Next: Confirm the judgement again.", who: "you" as const,
+    action: { label: "Confirm the judgement again", href: `${BASE}#judge-80` } };
+  it("eligibility comes first when the decision needs verification, then the brief, whose reason is the true one (M3)", () => {
     for (const stage of WRITING) {
-      const s = snap({ stage, decision: "needs_verification", brief: { state: "stale", recommendation: null } });
-      expect(nextStep(s), stage).toMatchObject({
-        key: "eligibility", title: "Check eligibility again", state: "current", action: { label: "Check eligibility again", href: BASE },
-        why: "A fact changed while the application was being written, so the decision has to be made again. Next: the strategy brief, then the new research.",
-      });
+      const s = snap({ stage, decision: "needs_verification", brief: stale, check: { queued: false, outdated: true, needs: {} } });
+      expect(nextStep(s)?.key, stage).toBe("eligibility");
+      expect(cur(s)).toHaveLength(1);
       expect(step(s, "brief").state).toBe("upcoming");
     }
-    const eligible = snap({ stage: "drafting", brief: { state: "stale", recommendation: null } });
+    const eligible = snap({ stage: "drafting", brief: stale });
     expect(nextStep(eligible)).toMatchObject({
       key: "brief", action: { label: BRIEF_AGAIN_LABEL, href: `${BASE}/strategy` },
-      why: "A fact changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
+      why: "Something the brief rests on changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
     });
+    expect(nextStep({ ...eligible, staleReason: "The funder research changed." })?.why)
+      .toBe("Something the brief rests on changed while the application was being written: the funder research changed. Build the brief again and have it approved. Next: take the new research on the Writing page.");
+  });
+  // fix round 1 (I2): the step leads somewhere that ends it
+  it("Check eligibility again is the step only when a new check can answer differently and none is queued", () => {
+    for (const stage of WRITING) {
+      const s = snap({ stage, decision: "needs_verification", brief: stale, missingFactKeys: ["state"], unconfirmedRuleFacts: 1, check: { queued: false, outdated: true, needs: {} } });
+      expect(nextStep(s), stage).toMatchObject({ key: "eligibility", title: "Check eligibility again", who: "you", action: { label: "Check eligibility again", href: BASE },
+        why: `Something the decision rests on changed after the latest check, so check eligibility again. ${NEXT}` });
+      expect(cur(s)).toHaveLength(1); // never the profile or the documents on what an outdated check listed
+    }
+  });
+  it("while a check is queued or running the step says so, whatever the latest one lists, and before a brief the database would refuse (GR058)", () => {
+    for (const stage of WRITING) {
+      for (const over of [{ decision: "needs_verification" as const, missingFactKeys: ["state"] }, { decision: "eligible" as const, brief: stale },
+        { decision: "eligible" as const, brief: { state: "approved", recommendation: "investigate" } as const }]) {
+        const s = snap({ stage, ...over, check: { queued: true, outdated: false, needs: { profile: judge } } });
+        expect(nextStep(s), JSON.stringify(over)).toMatchObject({ key: "eligibility", title: "Eligibility is being checked again", who: null, action: null, blockedBy: null,
+          why: "Something the decision rests on changed, so eligibility is being checked again by itself. It takes about a minute: open this page again then." });
+        expect(cur(s)).toHaveLength(1);
+      }
+    }
+    // a check that waits while nothing rests on its answer changes nothing
+    expect(nextStep(snap({ stage: "drafting", check: { queued: true, outdated: false, needs: {} } }))).toBeNull();
+  });
+  it("what only a person settles is the step, with who does it and the place it is done", () => {
+    for (const stage of WRITING) {
+      const s = snap({ stage, decision: "needs_verification", brief: stale, check: { queued: false, outdated: false, needs: { eligibility: judge } } });
+      expect(nextStep(s), stage).toMatchObject({ key: "eligibility", title: "Settle what the eligibility check lists", who: "you", action: judge.action,
+        why: `${judge.words} Eligibility is checked again by itself after that. ${NEXT}` });
+    }
+    const admin = { ...judge, who: "owner_or_admin" as const };
+    expect(nextStep(snap({ stage: "drafting", decision: "needs_verification", check: { queued: false, outdated: false, needs: { eligibility: admin } } }))?.who).toBe("owner_or_admin");
+    // nothing named: the findings themselves
+    expect(nextStep(snap({ stage: "drafting", decision: "needs_verification", check: { queued: false, outdated: false, needs: {} } }))).toMatchObject({
+      key: "eligibility", title: "Settle what the eligibility check lists", who: "you", action: { label: "See what the check lists", href: `${BASE}#findings-heading` } });
+  });
+  it("a missing fact and a fact to confirm keep their own steps, with the place the finding links", () => {
+    const fill = { words: "Located in Texas: State is missing. Next: Add State to the customer's profile.", who: "you" as const,
+      action: { label: "Add in Organization", href: "/clients/7/grants/customers/3/onboarding/organization" } };
+    const confirm = { words: "Located in Texas: not settled yet. Next: Confirm this fact.", who: "you" as const,
+      action: { label: "Confirm in Evidence", href: "/clients/7/grants/customers/3/evidence" } };
+    const base = { stage: "drafting", decision: "needs_verification" as const, brief: stale };
+    expect(nextStep(snap({ ...base, missingFactKeys: ["state"], check: { queued: false, outdated: false, needs: { profile: fill, documents: confirm } } })))
+      .toMatchObject({ key: "profile", title: "Complete the customer profile", action: fill.action, why: `${fill.words} Eligibility is checked again by itself after that. ${NEXT}` });
+    expect(nextStep(snap({ ...base, unconfirmedRuleFacts: 1, check: { queued: false, outdated: false, needs: { documents: confirm } } })))
+      .toMatchObject({ key: "documents", title: "Add documents and confirm facts", action: confirm.action });
+  });
+  // fix round 1 (I1): nothing but Withdraw is left on a closed grant (GR006 refuses the check and the brief)
+  it("a closed grant while the application is written: the one step is Withdraw, whatever is stale or undecided", () => {
+    for (const stage of WRITING) {
+      for (const over of [{}, { brief: stale }, { decision: "needs_verification" as const }, { decision: "ineligible" as const },
+        { decision: "needs_verification" as const, brief: stale, check: { queued: true, outdated: true, needs: {} } },
+        { brief: { state: "approved", recommendation: "investigate" } as const }]) {
+        expect(guideFor(snap({ stage, closed: true, ...over })), `${stage} ${JSON.stringify(over)}`).toEqual([{ key: "writing", title: "Not ready for writing", state: "current", who: "you",
+          why: "The grant is closed. Withdraw the application and tell the client.", action: { label: "Withdraw", href: BASE }, blockedBy: null }]);
+      }
+    }
+    expect(guideFor(snap({ stage: "drafting", closed: true, outside: true })).length).toBeGreaterThan(1); // the outside track has its own steps
+    expect(guideFor(snap({ stage: "drafting", closed: true, testData: true })).length).toBeGreaterThan(1); // test data is written to the end, whatever its dates
   });
   it("B6-f: a brief approved again as Investigate further makes the brief the step to do, never a dead end; Decline keeps Withdraw", () => {
     for (const stage of WRITING) {
@@ -193,14 +255,20 @@ describe("guideFor while the application is being written (B6)", () => {
     expect(step(snap({ stage: "drafting", testData: true, brief: { state: "approved", recommendation: "investigate" } }), "brief").state).toBe("done"); // test data is never Proceed
     expect(step(snap({ brief: { state: "approved", recommendation: "investigate" } }), "brief").state).toBe("done"); // at strategy approval, as before
   });
-  it("says what to do about an ineligible decision: check again, or withdraw", () => {
+  it("an ineligible decision keeps its one step, Withdraw, and says what else can be true; the check again only when it can answer differently", () => {
     for (const stage of WRITING) {
       const g = guideFor(snap({ stage, decision: "ineligible" }));
       expect(g, stage).toHaveLength(1);
       expect(g[0]).toMatchObject({
-        key: "eligibility", title: "This customer no longer meets a hard rule", state: "current", action: { label: "Check eligibility again", href: BASE },
-        why: "A hard rule of this grant is not met, so the writing cannot go on. If the changed fact is wrong, correct it and check eligibility again. If it is right, withdraw the application and tell the client.",
+        key: "eligibility", title: "This customer no longer meets a hard rule", state: "current", action: { label: "Withdraw", href: BASE },
+        why: "A hard rule of this grant is not met, so the writing cannot go on. If a fact is wrong, correct it on the customer's profile: eligibility is checked again by itself. If it is right, withdraw the application and tell the client.",
       });
+      const again = guideFor(snap({ stage, decision: "ineligible", check: { queued: false, outdated: true, needs: {} } }));
+      expect(again).toHaveLength(1);
+      expect(again[0]).toMatchObject({ key: "eligibility", title: "Check eligibility again", action: { label: "Check eligibility again", href: BASE } });
+      const running = guideFor(snap({ stage, decision: "ineligible", check: { queued: true, outdated: true, needs: {} } }));
+      expect(running).toHaveLength(1);
+      expect(running[0]).toMatchObject({ key: "eligibility", title: "Eligibility is being checked again", action: null });
     }
   });
   it("changes nothing at strategy approval, on the outside track, for test data (never decided Eligible, GR047), or with a decision in force", () => {
@@ -210,6 +278,25 @@ describe("guideFor while the application is being written (B6)", () => {
     expect(step(snap({ stage: "drafting" }), "eligibility")).toMatchObject({ state: "done", title: "Check eligibility" });
     expect(guideFor(snap({ stage: "drafting", decision: "ineligible", outside: true }))[0]!.action?.label).toBe("Withdraw");
     expect(step(snap({ brief: { state: "stale", recommendation: null } }), "brief").why).toBe("Puts the funder's rules next to the customer's verified facts.");
+  });
+});
+
+// B6-d (fix round 1, M3, M8): the note after the release
+describe("changedAfterRelease and noteStage", () => {
+  it("says what changed in the Strategy page's words, and the way back of each stage", () => {
+    expect(changedAfterRelease("client_review", "The eligibility decision changed to Needs verification."))
+      .toBe("Something the brief rests on changed after the client package was made: the eligibility decision changed to Needs verification. If it matters, send the writing back to drafting.");
+    expect(changedAfterRelease("ready_to_submit", null))
+      .toBe("Something the brief rests on changed after the client package was made. If it matters, withdraw the version first, then send the writing back to drafting.");
+  });
+  it("shows at client review and ready to submit only, on the platform track, and never beside an ineligible decision's one step", () => {
+    for (const stage of ["client_review", "ready_to_submit"]) {
+      expect(noteStage({ stage, decision: "eligible" })).toBe(stage);
+      expect(noteStage({ stage, decision: "needs_verification", outside: false })).toBe(stage);
+      expect(noteStage({ stage, decision: "eligible", outside: true })).toBeNull();
+      expect(noteStage({ stage, decision: "ineligible" })).toBeNull();
+    }
+    for (const stage of ["drafting", "internal_review", "submitted", "awarded", "declined", "withdrawn"]) expect(noteStage({ stage, decision: "eligible" }), stage).toBeNull();
   });
 });
 
