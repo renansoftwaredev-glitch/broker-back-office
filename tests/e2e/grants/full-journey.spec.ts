@@ -161,6 +161,9 @@ test.describe.serial("grant full journey", () => {
 
   test("the client's approval, the submission and the award, recorded by S; the analytics show the days and the rounds", async ({ page, browser }: { page: Page; browser: Browser }) => {
     test.setTimeout(600_000);
+    // the form takes whole minutes and the client decides after the version was made (ruling T7-a): the minute after it, as grants-ops-journey waits
+    const made = one<{ s: number }>(`select extract(epoch from greatest(created_at, internal_approved_at))::float8 as s from grant_application_versions where application_id = ${live.j.appId}`).s;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.ceil(made / 60) * 60_000 - Date.now() + 1_000)));
     await loginWithMfa(page, live.j.staff);
     const form = await upload(page);
     const receipt = await upload(page);
