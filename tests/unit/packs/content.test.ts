@@ -686,7 +686,7 @@ describe("funding and credit-repair packs", () => {
       ...b2b.compliance_flags, "glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159",
     ]);
     expect(p.extensions.kpis).toEqual(["funded_volume", "fees_collected", "commissions_received", "complete_docs_7d", "days_to_fund", "approval_rate"]);
-    expect(p.extensions.modules).toEqual({ core: ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub", "grant_desk"], optional: ["ai_agents", "attribution", "website_forms", "integrations"] });
+    expect(p.extensions.modules).toEqual({ core: ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub"], optional: ["ai_agents", "attribution", "website_forms", "integrations"] });
     expect(p.extensions.ai_scripts).toEqual(b2b.extensions.ai_scripts);
   });
 
