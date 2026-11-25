@@ -492,13 +492,14 @@ test.describe.serial("WL2 part B, the brief", () => {
     stamp(s, "B7 done");
   });
 
-  // The test owner's reading of research version 216 (ruling WL2-d): all 344 statements read against their quotes, and where a statement says
-  // more than its quote, against the stored text around it. These three say the documents leave out what the notice states; every other
-  // statement stands (wl2-prep-report.md, Part B, step 8).
-  const REMOVE = [
-    { id: 1938, why: "The notice says what the letter must contain (Section 4.B.10): an acknowledgment that the applicant plans to conduct assessment activities and plans to apply for FY27 Brownfields Grant funds." },
-    { id: 1939, why: "The notice sets out all four threshold criteria in Section 2.B (applicant eligibility, community involvement, expenditure of existing grant funds, contractors and named subrecipients), and the statements above cover each one." },
-    { id: 1942, why: "The notice lists the Regional Contacts with names, email addresses and phone numbers in Section 1.E; only the NOFO Clauses are outside the documents read." },
+  // The test owner's reading of the research (ruling WL2-d) is of one version: every statement read against its quote, and where a statement
+  // says more than its quote, against the stored text around it. WL2_READ names the version read (its profile id), and B8 stops on any other,
+  // so a rebuilt research is read again first. In version 216 (344 statements) these three said the documents leave out what the notice states,
+  // and every other statement stood (wl2-prep-report.md, Part B, step 8); each is known by its words, since a rebuilt research has new ids.
+  const REMOVE: { words: RegExp; why: string }[] = [
+    { words: /do not state what the letter must contain/, why: "The notice says what the letter must contain (Section 4.B.10): an acknowledgment that the applicant plans to conduct assessment activities and plans to apply for FY27 Brownfields Grant funds." },
+    { words: /^The full threshold eligibility criteria are referenced by section but not set out/, why: "The notice sets out all four threshold criteria in Section 2.B (applicant eligibility, community involvement, expenditure of existing grant funds, contractors and named subrecipients), and the statements above cover each one." },
+    { words: /neither the clauses nor the contact details appear/, why: "The notice lists the Regional Contacts with names, email addresses and phone numbers in Section 1.E; only the NOFO Clauses are outside the documents read." },
   ];
 
   test("B8 (step 8): the research review, each statement read against its quote, then its approval", async ({ page, request }) => {
@@ -506,20 +507,24 @@ test.describe.serial("WL2 part B, the brief", () => {
     const s = load();
     if (s.times["B8 done"]) return;
     const clientId = s.clientId!;
+    const profile = one<{ id: number }>(`select id from public.grant_funder_profiles where opportunity_id = ${s.grantId} and status = 'ready' order by version desc limit 1`).id;
+    expect(profile, "WL2_READ: the research version the test owner read").toBe(Number(process.env.WL2_READ));
     await loginWithMfa(page, s.owner!);
     const research = `/clients/${clientId}/grants/${s.grantId}/research`;
     await open(page, research);
     const main = page.getByRole("main");
-    for (const r of REMOVE) {
-      const text = one<{ text: string }>(`select text from public.grant_profile_items where id = ${r.id}`).text;
+    const statements = query<{ id: number; text: string }>(`select id, text from public.grant_profile_items where profile_id = ${profile} order by position`);
+    for (const { id, text } of statements) {
+      const why = REMOVE.find((r) => r.words.test(text))?.why;
+      if (why === undefined) continue;
       const item = main.getByRole("listitem", { name: text.slice(0, 120), exact: true });
       if ((await item.count()) === 0) continue; // removed on an earlier run
       await item.locator("summary", { hasText: "Remove" }).click();
       const form = item.getByRole("form", { name: `Remove: ${text.slice(0, 80)}` });
-      await form.getByRole("textbox", { name: "Why it is wrong (required)" }).fill(r.why);
+      await form.getByRole("textbox", { name: "Why it is wrong (required)" }).fill(why);
       await form.getByRole("button", { name: "Remove the statement" }).click();
       await expect(item).toHaveCount(0, { timeout: 60_000 });
-      stamp(s, `B8 removed ${r.id}`);
+      stamp(s, `B8 removed ${id}`);
     }
     const review = page.getByRole("region", { name: "Review and approval" });
     await review.getByRole("checkbox", { name: /^Each source listed is the funder's own official document/ }).check();
@@ -531,22 +536,48 @@ test.describe.serial("WL2 part B, the brief", () => {
     stamp(s, "B8 research approved");
     // approval drafts the rules and queues the application's re-check: free work, run now
     show("worker runs (re-check)", await drain(request, freePlatformJob, "the re-check after the research approval"));
-    s.evidence.b8_review = one(`select id, removed_item_ids, removed_notes, licence_checked, reviewed_at, approved_at from public.grant_profile_reviews where profile_id = 216`);
+    s.evidence.b8_review = one(`select id, removed_item_ids, removed_notes, licence_checked, reviewed_at, approved_at from public.grant_profile_reviews where profile_id = ${profile}`);
     s.evidence.b8_drafted = query(`select id, kind, review_state, requirement_text from public.grant_requirements where opportunity_id = ${s.grantId} order by id`);
     show("research review", s.evidence.b8_review);
     show("drafted rules", s.evidence.b8_drafted);
     stamp(s, "B8 done");
   });
 
-  // The test owner's reading of the 25 drafted rules against their sentences (ruling WL2-d). The eligibility engine (decide.ts) requires each
-  // approved hard rule on its own, so a single entry of Section 2.A's list of eligible entities, or a definition, approved as a rule would
-  // refuse every applicant of another type: their source admits a type, it does not limit applicants to it. Every other rule is approved.
-  const LIST_ENTRY = "One entry in Section 2.A's list of eligible entities: it admits this type of applicant, it does not limit applicants to it. Who may apply is the approved rule built from the whole list.";
-  const REJECT_RULES: Record<number, string> = {
-    1061: "This sentence defines a local government; it does not limit who may apply. Section 2.A also admits 501(c)(3) nonprofit organizations and other entity types.",
-    1062: LIST_ENTRY, 1063: LIST_ENTRY, 1064: LIST_ENTRY, 1065: LIST_ENTRY, 1066: LIST_ENTRY, 1067: LIST_ENTRY, 1069: LIST_ENTRY, 1070: LIST_ENTRY, 1071: LIST_ENTRY,
+  // The test owner's reading of the drafted rules against their sentences (ruling WL2-d), under Phase 3's FR-7: Section 2.A's list of eligible
+  // entities, the definition of a local government inside it, is one `other` rule judged by hand, so no entry of it is a rule of its own and
+  // every rule drafted is approved. Each rule is known by its words (a rebuilt research has new ids). `judge` is what its judgement rests on
+  // (step 10); null for a rule the engine compares with the customer's facts. A rule this reading does not know stops the run: it is read first.
+  const MEETS_2A = "Met: the customer is a 501(c)(3) nonprofit organization (its confirmed type of organization), an eligible entity under Section 2.A, and its application answers each Section 2.B threshold item.";
+  const NOT_C4 = "Met: the customer is a 501(c)(3) nonprofit organization, not a 501(c)(4) organization (its confirmed type of organization).";
+  const LIST = {
+    words: /Land Clearance Authority[\s\S]*Nonprofit organization described in section 501\(c\)\(3\)[\s\S]*Qualified community development entity/,
+    judge: "Met: the customer is a 501(c)(3) nonprofit organization (its confirmed type of organization), which Section 2.A lists as an eligible entity.",
   };
-  const APPROVE_RULES = [1058, 1059, 1060, 1068, 1072, 1073, 1074, 1075, 1076, 1077, 1078, 1079, 1080, 1081, 1082];
+  const READING: { words: RegExp; judge: string | null }[] = [
+    LIST,
+    { words: /^Eligible entities include government organizations, Federally recognized Tribes, and 501\(c\)\(3\) nonprofit organizations/, judge: null },
+    { words: /^Note, individuals, for-profit organizations, and nonprofit organizations that are not tax-exempt/, judge: null },
+    { words: /^Applications must meet all threshold eligibility criteria in Section 2\.B/, judge: MEETS_2A },
+    { words: /^Applications must meet all requirements in this section/, judge: MEETS_2A },
+    { words: /^Applications must meet the following threshold eligibility criteria/, judge: MEETS_2A },
+    { words: /^Only those applications that pass all the threshold eligibility criteria/, judge: MEETS_2A },
+    { words: /^Applications must meet the eligibility requirements described in Section 2/, judge: MEETS_2A },
+    { words: /^Note, if a 501\(c\)\(4\) organization lobbies the Federal government/, judge: NOT_C4 },
+    { words: /^Note, organizations with 501\(c\)\(4\) tax-exempt status that do not lobby/, judge: NOT_C4 },
+    { words: /^Entities with an open award \(or pending an award for\)/, judge: "Met: the customer has no open or pending Community-wide Assessment Grant for States and Tribes; it has had no EPA Brownfields grant." },
+    { words: /^Applications from entities that are excluded from participation/, judge: "Met: the customer is not excluded from participation in Federal Assistance programs (checked by hand by the test owner)." },
+    { words: /^All members of the Intertribal consortium must authorize/, judge: "Met: the customer is not an Intertribal consortium, so this does not apply to it." },
+    { words: /^Current EPA Brownfields Assessment Grant recipients/, judge: "Met: the customer has no open EPA Brownfields Assessment or Multipurpose Grant, so the drawdown test does not apply to it." },
+    { words: /^The UEI listed on the application must be registered/, judge: "Met: the customer's UEI is registered to its own SAM.gov account (checked by hand by the test owner)." },
+  ];
+  type Drafted = { id: number; kind: string; review_state: string; requirement_text: string };
+  const drafted = (grantId: number) => query<Drafted>(`select id, kind, review_state, requirement_text from public.grant_requirements
+    where opportunity_id = ${grantId} and origin = 'document_extract' order by id`);
+  const readingOf = (r: Drafted) => {
+    const known = READING.filter((x) => x.words.test(r.requirement_text));
+    if (known.length !== 1) throw new Error(`Stopped: rule ${r.id} (${r.kind}) is not one the test owner read: ${r.requirement_text}`);
+    return known[0]!;
+  };
   const ruleState = (id: number) => one<{ review_state: string }>(`select review_state from public.grant_requirements where id = ${id}`).review_state;
 
   test("B9 (step 9): the requirement review, each drafted rule read against its sentence", async ({ page, request }) => {
@@ -570,19 +601,13 @@ test.describe.serial("WL2 part B, the brief", () => {
       stamp(s, "B9 review saved");
     }
     const decisions = main.getByRole("region", { name: "Your decisions" });
-    for (const id of [...APPROVE_RULES, ...Object.keys(REJECT_RULES).map(Number)]) {
-      if (ruleState(id) !== "pending") continue;
-      const text = one<{ requirement_text: string }>(`select requirement_text from public.grant_requirements where id = ${id}`).requirement_text;
-      const item = decisions.getByRole("listitem").filter({ hasText: text.slice(0, 70) });
-      if (APPROVE_RULES.includes(id)) {
-        await item.getByRole("button", { name: "Approve", exact: true }).click();
-      } else {
-        await item.locator("summary", { hasText: "Reject" }).click();
-        const reject = item.getByRole("form", { name: /^Reject: / });
-        await reject.getByLabel("Why it is rejected (required)").fill(REJECT_RULES[id]!);
-        await reject.getByRole("button", { name: "Reject the rule" }).click();
-      }
-      await expect.poll(() => ruleState(id), { timeout: 60_000 }).toBe(APPROVE_RULES.includes(id) ? "approved" : "rejected");
+    const rules = drafted(s.grantId!);
+    // every rule read before any is decided; the list is one rule judged by hand, and only a statement of its own has applicant codes
+    expect(rules.filter((r) => readingOf(r) === LIST).map((r) => r.kind)).toEqual(["other"]);
+    for (const { id, requirement_text: text, review_state } of rules) {
+      if (review_state !== "pending") continue;
+      await decisions.getByRole("listitem").filter({ hasText: text.slice(0, 70) }).getByRole("button", { name: "Approve", exact: true }).click();
+      await expect.poll(() => ruleState(id), { timeout: 60_000 }).toBe("approved");
       await open(page, path); // the refreshed list, for the next rule
     }
     stamp(s, "B9 rules decided");
@@ -602,16 +627,6 @@ test.describe.serial("WL2 part B, the brief", () => {
 
   // Step 10: each approved rule with no comparator of its own (`other`) is judged by hand on the application page and confirmed, as a fact
   // the test owner checked for this local test application; then the check runs again until it reads Eligible.
-  const MEETS_2A = "Met: the customer is a 501(c)(3) nonprofit organization (its confirmed type of organization), an eligible entity under Section 2.A, and its application answers each Section 2.B threshold item.";
-  const NOT_C4 = "Met: the customer is a 501(c)(3) nonprofit organization, not a 501(c)(4) organization (its confirmed type of organization).";
-  const JUDGE: Record<number, string> = {
-    1058: MEETS_2A, 1059: MEETS_2A, 1073: MEETS_2A, 1074: MEETS_2A, 1082: MEETS_2A, 1075: NOT_C4, 1076: NOT_C4,
-    1077: "Met: the customer has no open or pending Community-wide Assessment Grant for States and Tribes; it has had no EPA Brownfields grant.",
-    1078: "Met: the customer is not excluded from participation in Federal Assistance programs (checked by hand by the test owner).",
-    1079: "Met: the customer is not an Intertribal consortium, so this does not apply to it.",
-    1080: "Met: the customer has no open EPA Brownfields Assessment or Multipurpose Grant, so the drawdown test does not apply to it.",
-    1081: "Met: the customer's UEI is registered to its own SAM.gov account (checked by hand by the test owner).",
-  };
   const CONFIRM = "Checked by the test owner against the customer's confirmed facts and the notice, for a local test application.";
 
   test("B10 (step 10): the rules judged by hand, then the check again until it reads Eligible", async ({ page, request }) => {
@@ -622,10 +637,11 @@ test.describe.serial("WL2 part B, the brief", () => {
     const path = `/clients/${s.clientId}/grants/applications/${s.appId}`;
     const judgement = (id: number) => query<{ state: string }>(`select f.state from public.grant_facts f where f.workspace_id = ${s.workspaceId}
       and f.requirement_id = ${id} and f.state in ('unconfirmed', 'confirmed') order by f.id desc limit 1`)[0]?.state ?? null;
-    for (const [key, note] of Object.entries(JUDGE)) {
-      const id = Number(key);
-      if (judgement(id) === "confirmed") continue;
-      const text = one<{ requirement_text: string }>(`select requirement_text from public.grant_requirements where id = ${id}`).requirement_text;
+    for (const rule of drafted(s.grantId!)) {
+      const { id, requirement_text: text } = rule;
+      if (rule.kind !== "other" || rule.review_state !== "approved" || judgement(id) === "confirmed") continue;
+      const note = readingOf(rule).judge;
+      if (note === null) throw new Error(`Stopped: rule ${id} is judged by hand, and the test owner's reading has no judgement for it: ${text}`);
       await open(page, path);
       const item = page.getByRole("region", { name: "Judged by hand" }).getByRole("listitem").filter({ hasText: text.slice(0, 70) }).first();
       if (judgement(id) === null) {

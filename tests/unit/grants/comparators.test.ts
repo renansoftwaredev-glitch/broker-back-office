@@ -34,8 +34,8 @@ describe("applicant_type", () => {
     expect(run(req("applicant_type", { codes: ["00", "12"] }), ctx({ entity_type: "government" }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
   });
 
-  // FR-7 (ruling FR-bp): only grants.gov's own codes are a list by code; a list read from a document is judged by hand
-  it("grants.gov's own codes are met by any type they list", () => {
+  // FR-7 (ruling FR-bp): a rule with several codes is grants.gov's own, or one statement's; a list read from a document is judged by hand
+  it("a rule with several codes is met by any type they name", () => {
     const list = req("applicant_type", { codes: ["00", "01", "02", "04", "05", "06", "07", "08", "11", "12"] });
     for (const type of ["government", "school_district", "college_public", "tribal_government", "tribal_org", "nonprofit_501c3"]) {
       expect(run(list, ctx({ entity_type: type })).outcome, type).toBe("met");

@@ -467,9 +467,9 @@ update clients set timezone = 'Pacific/Pago_Pago' where name = 'F';
 select is(pg_temp.check(pg_temp.forged('{packet,client,facts,0}', jsonb_build_object('id', fact_west, 'claim_type', 'verified_fact',
             'claim', 'The office opens at nine.', 'quote', null))), 'ok', 'S3-e: a fact whose last day is the client''s day (UTC-11) still holds') from ox;
 update clients set timezone = 'UTC' where name = 'F';
--- sync S4 (Phase 3's FR-7 round 8, 20261124100212): a who-may-apply list read from the notice drafts one `other` rule judged by hand. Its ref
--- is the list's own words and its first statement's quote; the judgement that meets it is a fact with no key; a rule no longer approved
--- (a statement of it removed) is no ref. The rows are written here and deleted again.
+-- sync S4 (Phase 3's FR-7 rounds 8 and 9, 20261124100212): a who-may-apply list read from the notice drafts one `other` rule judged by hand.
+-- Its ref is the list's own words (from its lead-in) and its first statement's quote; the judgement that meets it is a fact with no key. A
+-- statement of it removed puts the rule back to pending and expires the judgement, so neither is a ref. The rows are written here and deleted.
 insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
   select v.id, v.item_id, 4, 'Who may apply', 0, char_length(t.body), repeat('4', 64), t.body
   from grant_knowledge_versions v, (values ('Eligible applicants: • Small businesses of the county. • Nonprofit organizations of the county.')) t (body)
@@ -481,7 +481,7 @@ insert into grant_profile_items (profile_id, position, origin, part, claim_type,
   from grant_knowledge_sections s, (values (40, 'Small businesses of the county.', '23'), (41, 'Nonprofit organizations of the county.', '12')) v (n, q, code)
   where s.id = pg_temp.sec(4);
 select is((select jsonb_agg(jsonb_build_array(d.kind, d.rule, d.quote, cardinality(d.item_ids))) from private.grant_profile_drafts(pg_temp.prof(), (select agency from fx)) d),
-  '[["other", {}, "Small businesses of the county. • Nonprofit organizations of the county.", 2]]'::jsonb, 'S4: the list drafts one rule judged by hand');
+  '[["other", {}, "Eligible applicants: • Small businesses of the county. • Nonprofit organizations of the county.", 2]]'::jsonb, 'S4: the list drafts one rule judged by hand');
 insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state,
                                 derived_from_hash, approved_hash, profile_item_id)
   select pg_temp.g(), x.agency, d.kind, d.rule, d.quote, d.citation_url, d.citation_section, 'hard', 'document_extract', 'approved', 'h-1', 'h-1', d.item_id
@@ -501,10 +501,17 @@ create function pg_temp.s4(p_quote text) returns text language sql as $$
 $$;
 select is(pg_temp.s4('Small businesses of the county.'), 'ok', 'S4: the list''s rule, cited by its first statement, and the judgement that meets it pass');
 select is(pg_temp.s4('Nonprofit organizations of the county.'), 'GR100 refs requirement:' || rule, 'S4: another entry of the list is not its citation') from s4;
-update grant_requirements set review_state = 'pending', approved_hash = null where id = (select rule from s4);
-select is(pg_temp.s4('Small businesses of the county.'), 'GR100 refs requirement:' || rule, 'S4: the list''s rule, back to pending, is no ref') from s4;
+-- the owner removes the list's second entry (the list's words stay as they are), and the research is approved again
+select set_config('request.jwt.claims', '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "11111111-1111-1111-1111-111111111111", "aal": "aal2"}', true);
+select grant_profile_item_remove((select id from grant_profile_items where section_id = pg_temp.sec(4) and position = 41), 'Partners only, not applicants.');
+select set_config('request.jwt.claims', '', true);
+update grant_profile_reviews set approved_by = '11111111-1111-1111-1111-111111111111', approved_at = now() where profile_id = pg_temp.prof() and approved_at is null;
+select pg_temp.restore();
+select is(pg_temp.s4('Small businesses of the county.'), 'GR100 refs fact:' || f.id || ',requirement:' || s4.rule,
+  'S4b: once a statement of the list is removed, its rule and the judgement on it are no refs') from s4 join grant_facts f on f.requirement_id = s4.rule;
 delete from grant_facts where requirement_id = (select rule from s4);
 delete from grant_requirements where id = (select rule from s4);
+update grant_profile_reviews set removed_item_ids = '{}', removed_notes = '{}' where profile_id = pg_temp.prof();
 delete from grant_profile_items where section_id = pg_temp.sec(4);
 delete from grant_knowledge_sections where id = pg_temp.sec(4);
 select pg_temp.restore();

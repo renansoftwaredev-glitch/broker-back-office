@@ -533,11 +533,11 @@ it("refsOf covers every id the packet holds, and the take's SQL check finds ever
     raise exception 'refused: % % %', sqlstate, v_hint, v_detail; end $$`)).not.toThrow();
 });
 
-// sync S4 (Phase 3's FR-7 round 8): a who-may-apply list read from the notice is one `other` rule judged by hand
+// sync S4 (Phase 3's FR-7 rounds 8 and 9): a who-may-apply list read from the notice is one `other` rule judged by hand
 it("a list read from the notice arrives as one rule judged by hand: the list's words, its first statement's citation, its finding met by the judgement", async () => {
   const input = await taken();
   const p = input.packet;
-  const words = LIST.join(" • ");
+  const words = S.list; // from its lead-in
   expect(p.requirements.rules.map((r) => r.kind).sort()).toEqual(["applicant_type", "other", "registration"]); // applicant_type: grants.gov's own codes
   expect(p.requirements.rules.find((r) => r.id === id.list)).toMatchObject({ kind: "other", rule: {}, text: words, severity: "hard", citation: { quote: LIST[0] } });
   expect(p.eligibility.findings.find((f) => f.requirementId === id.list)).toMatchObject({ kind: "other", outcome: "met", factId: id.judgement });

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(65);
+select plan(85);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -14,13 +14,14 @@ do $$ begin
 end $$;
 
 -- FR-7 (ruling FR-bp; WL2 on EPA-OLEM-OBLR-26-02): a list of who may apply drafts ONE rule judged by hand, whatever its wording, and so do
--- several applicant types of one quote. No drafted applicant_type rule has more than one statement behind it.
+-- several applicant types of one quote. No drafted applicant_type rule has more than one statement behind it (one statement may hold several
+-- codes). A grouped rule quotes its lead-in's sentence too, and goes back to a person whichever of its statements staff remove or add.
 -- Fixtures (superuser; rolled back): agency A has AA (admin) and AS (staff, assigned to the funding client FA, which has an open application
 -- on grant rg-pub). Its NOFO is one document of many sections, each at its own offset and each a case:
 --  * A: ten types, one per bullet, then a location sentence and one sentence naming two types. B: WL2's list in small (a definition inside the
 --    first bullet, entries no code names, a note inside a bullet, then two must-meet notes). S and V: WL2's shape.
---  * D to I, P, AC, AF, AU, DF, PL: how a list forms and ends (headings, 400 characters, a colon, two windows, one type per line, a sentence of
---    types before it, definitions, one too long to quote, one with no applicant type).
+--  * D to I, P, AC, AF, AU, DF, PL, OC, W3, WD: how a list forms and ends (headings, 400 characters, a colon, two and three windows, one type per
+--    line, a sentence of types before it, definitions, one too long to quote, one with no applicant type, code 25). LC, LL, Q3, TL: its quote.
 --  * The texts that earlier rounds drafted too loosely: C, J to Q and W to AA (fr7-fix1-re-review.md, fr7-fix2-re-review.md), AH to AM (cases A
 --    to D of fr7-round5-review.md), AN, AS, and T1 to T19 (the numbers of fr7-round7-review.md's table).
 -- Each section's quotes are its own: one agency's rules are unique by kind, rule and quote, so two sections quoting the same words would
@@ -159,7 +160,22 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
     (37, 'Section T19. A Bare Definition', 700000,
      'Eligible entity means a State or an Indian tribe.'),
     (38, 'Section DF. A Definition In A List', 710000,
-     'Eligible applicants: • States of the basin • Towns of the basin. Town means a place of under 2,500 people. • Tribes of the basin • Villages of the basin')
+     'Eligible applicants: • States of the basin • Towns of the basin. Town means a place of under 2,500 people. • Tribes of the basin • Villages of the basin'),
+    (60, 'Section T10. Numbered', 720000,
+     'An applicant must be: (1) a for-profit organization; and (2) a small business.'),
+    (61, 'Section T12. Partner With', 730000,
+     'The applicant must partner with: • A school district • A nonprofit organization'),
+    (62, 'Section OC. Others', 740000,
+     'Eligible applicants: • State agencies of the plain • Others named in Section IX of the notice'),
+    (63, 'Section LL. A Lead-in That Does Not Fit', 750000,
+     'Eligible applicants of this program are the organizations in the list that follows: • Nonprofits' || repeat(' of the hills', 125)
+     || ' • Port authorities' || repeat(' of the dales', 125) || ' • Regional councils' || repeat(' of the moors', 125)),
+    (64, 'Section Q3. One Quote, Three Types', 760000,
+     'The program is in its fourth year. Only rural nonprofits, tribes and small businesses of the delta that have a plan may apply. Funding is limited.'),
+    (65, 'Section TL. A Tail', 770000,
+     E'Eligible applicants: • State governments of the delta • Nonprofit organizations of the delta with budgets under 2.5 million dollars\n (and a plan). Funding is limited.'),
+    (69, 'Section LC. A Long Lead-in', 800000,
+     'Applicants' || repeat(' and their parents', 20) || ': • Harbors of the sound • Marinas of the sound')
   ) t (n, heading, at, body)
   where i.title = 'RG NOFO';
 -- F2: one list in two windows of the document at 50,000; the third entry is in both (the overlap), read in the first
@@ -171,6 +187,23 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
   cross join lateral (values (6, 0, left(d.doc, strpos(d.doc, d.e3) - 1 + char_length(d.e3))),
                              (7, strpos(d.doc, d.e3) - 1, substr(d.doc, strpos(d.doc, d.e3)))) w (n, at, body)
   where i.title = 'RG NOFO';
+-- one list in three windows of the document at 780,000: no two of them hold it whole
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, i.id, w.n, 'Section W3. Applicants', 780000 + w.a - 1, 780000 + w.b - 1, encode(sha256(convert_to(substr(d.doc, w.a, w.b - w.a), 'UTF8')), 'hex'),
+         substr(d.doc, w.a, w.b - w.a)
+  from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
+  cross join (select 'Eligible applicants • States of the cape. • Counties of the cape. • Cities of the cape. • Tribes of the cape.' as doc) d
+  cross join lateral (values (66, 1, strpos(d.doc, ' • Cities')), (67, strpos(d.doc, 'Counties'), strpos(d.doc, ' • Tribes')),
+                             (68, strpos(d.doc, 'Cities'), char_length(d.doc) + 1)) w (n, a, b)
+  where i.title = 'RG NOFO';
+-- a list whose entries are read twice, in three windows of the document at 790,000
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, i.id, w.n, 'Section WD. Read Twice', 790000 + w.a - 1, 790000 + w.b - 1, encode(sha256(convert_to(substr(d.doc, w.a, w.b - w.a), 'UTF8')), 'hex'),
+         substr(d.doc, w.a, w.b - w.a)
+  from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
+  cross join (select '• Cities' || repeat(' of the fen', 150) || ' • Towns' || repeat(' of the bog', 150) || ' • Villages' || repeat(' of the moss', 130) as doc) d
+  cross join lateral (values (70, 1, strpos(d.doc, ' • Towns')), (71, 3, strpos(d.doc, ' • Villages')), (72, strpos(d.doc, 'Towns'), char_length(d.doc) + 1)) w (n, a, b)
+  where i.title = 'RG NOFO';
 update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title = 'RG NOFO';
 
 create function pg_temp.as_user(p_id text) returns void language sql as $$
@@ -181,8 +214,10 @@ create function pg_temp.profile() returns bigint language sql security definer a
   select f.id from public.grant_funder_profiles f join public.grant_opportunities o on o.id = f.opportunity_id where o.source_id = 'rg-pub' $$;
 create function pg_temp.item(p_position int) returns bigint language sql security definer as $$
   select id from public.grant_profile_items where profile_id = pg_temp.profile() and position = p_position $$;
-create function pg_temp.group_rule() returns bigint language sql security definer as $$
-  select id from public.grant_requirements where origin = 'document_extract' and kind = 'other' and profile_item_id = pg_temp.item(13) $$;
+create function pg_temp.rule(p_position int) returns bigint language sql security definer as $$
+  select id from public.grant_requirements where origin = 'document_extract' and profile_item_id = pg_temp.item(p_position) $$;
+create function pg_temp.state(p_position int) returns text language sql security definer as $$
+  select concat_ws(': ', review_state, review_note) from public.grant_requirements where id = pg_temp.rule(p_position) $$;
 -- an eligibility statement quoting section p_n at its document offsets (the section's start plus the quote's place in its text)
 create function pg_temp.req(p_pos int, p_n int, p_quote text, p_value jsonb) returns jsonb language sql security definer as $$
   select jsonb_build_object('position', p_pos, 'origin', 'extract', 'part', 'eligibility', 'claim_type', 'official_requirement', 'text', left(p_quote, 600),
@@ -192,7 +227,7 @@ create function pg_temp.req(p_pos int, p_n int, p_quote text, p_value jsonb) ret
 $$;
 create function pg_temp.codes(variadic p text[]) returns jsonb language sql as $$
   select jsonb_build_object('kind', 'applicant_type', 'rule', jsonb_build_object('codes', to_jsonb(p))) $$;
-grant execute on function pg_temp.as_user(text), pg_temp.profile(), pg_temp.item(int), pg_temp.group_rule() to authenticated, service_role;
+grant execute on function pg_temp.as_user(text), pg_temp.profile(), pg_temp.item(int), pg_temp.rule(int), pg_temp.state(int) to authenticated, service_role;
 
 set local role service_role;
 select public.grant_profile_save(jsonb_build_object('opportunity_id', (select id from public.grant_opportunities where source_id = 'rg-pub'),
@@ -345,7 +380,32 @@ select public.grant_profile_save(jsonb_build_object('opportunity_id', (select id
     pg_temp.req(226, 38, 'Towns of the basin', pg_temp.codes('02')),
     pg_temp.req(227, 38, 'Town means a place of under 2,500 people.', '{"kind": "other", "rule": {}}'),
     pg_temp.req(228, 38, 'Tribes of the basin', pg_temp.codes('07')),
-    pg_temp.req(229, 38, 'Villages of the basin', pg_temp.codes('02')))));
+    pg_temp.req(229, 38, 'Villages of the basin', pg_temp.codes('02')),
+    pg_temp.req(230, 60, 'a for-profit organization', pg_temp.codes('22')),
+    pg_temp.req(231, 60, 'a small business.', pg_temp.codes('23')),
+    pg_temp.req(232, 61, 'A school district', pg_temp.codes('05')),
+    pg_temp.req(233, 61, 'A nonprofit organization', pg_temp.codes('12')),
+    pg_temp.req(234, 62, 'State agencies of the plain', pg_temp.codes('00')),
+    pg_temp.req(235, 62, 'Others named in Section IX of the notice', pg_temp.codes('25')),
+    pg_temp.req(236, 63, 'Nonprofits' || repeat(' of the hills', 125), pg_temp.codes('12')),
+    pg_temp.req(237, 63, 'Port authorities' || repeat(' of the dales', 125), '{"kind": "other", "rule": {}}'),
+    pg_temp.req(238, 63, 'Regional councils' || repeat(' of the moors', 125), '{"kind": "other", "rule": {}}'),
+    pg_temp.req(239, 64, 'nonprofits, tribes and small businesses of the delta', pg_temp.codes('12')),
+    pg_temp.req(240, 64, 'nonprofits, tribes and small businesses of the delta', pg_temp.codes('07')),
+    pg_temp.req(241, 64, 'nonprofits, tribes and small businesses of the delta', pg_temp.codes('23')),
+    pg_temp.req(242, 65, 'State governments of the delta', pg_temp.codes('00')),
+    pg_temp.req(243, 65, 'Nonprofit organizations of the delta', pg_temp.codes('12')),
+    pg_temp.req(244, 66, 'States of the cape.', pg_temp.codes('00')),
+    pg_temp.req(245, 66, 'Counties of the cape.', pg_temp.codes('01')),
+    pg_temp.req(246, 67, 'Cities of the cape.', pg_temp.codes('02')),
+    pg_temp.req(247, 68, 'Tribes of the cape.', pg_temp.codes('07')),
+    pg_temp.req(248, 70, 'Cities' || repeat(' of the fen', 150), pg_temp.codes('02')),
+    pg_temp.req(249, 71, 'Cities' || repeat(' of the fen', 150), pg_temp.codes('02')),
+    pg_temp.req(250, 71, 'Towns' || repeat(' of the bog', 150), pg_temp.codes('02')),
+    pg_temp.req(251, 72, 'Towns' || repeat(' of the bog', 150), pg_temp.codes('02')),
+    pg_temp.req(252, 72, 'Villages' || repeat(' of the moss', 130), pg_temp.codes('02')),
+    pg_temp.req(253, 69, 'Harbors of the sound', pg_temp.codes('04')),
+    pg_temp.req(254, 69, 'Marinas of the sound', pg_temp.codes('04')))));
 reset role;
 
 set local role authenticated;
@@ -371,20 +431,28 @@ select is_empty($$select d.item_ids, d.rule, d.quote
                   from private.grant_profile_drafts(pg_temp.profile(), (select id from agencies where name = 'agency-a')) d
                   where d.kind = 'applicant_type' and cardinality(d.item_ids) <> 1$$,
   'no text of this file drafts an applicant_type rule from more than one statement');
+select is_empty($$select i.position from grant_profile_items i
+                  left join private.grant_profile_drafts(pg_temp.profile(), (select id from agencies where name = 'agency-a')) d on i.id = any(d.item_ids)
+                  where i.profile_id = pg_temp.profile() group by i.position having count(d.item_id) <> 1$$,
+  'every kept eligibility statement is behind exactly one draft');
+select is_empty($$select i.position, i.quote, d.quote
+                  from private.grant_profile_drafts(pg_temp.profile(), (select id from agencies where name = 'agency-a')) d
+                  join grant_profile_items i on i.id = any(d.item_ids) where position(i.quote in d.quote) = 0$$,
+  'every statement''s quote lies inside its draft''s quote');
 select is((select array_agg(i.position order by i.position)
            from private.grant_profile_drafts(pg_temp.profile(), (select id from agencies where name = 'agency-a')) d
            join grant_profile_items i on i.id = d.item_id where d.kind = 'applicant_type'),
-  array[50, 55, 99], 'the applicant_type rules left are single statements outside a list (L, N), and an entry of a list too long to quote whole (AC)');
+  array[50, 55, 99, 248, 249, 250, 251, 252], 'the applicant_type rules left are single statements outside a list (L, N), and the entries of lists too long to quote whole (AC, WD)');
 select results_eq($$select i.position, d.kind, cardinality(d.item_ids)
                     from private.grant_profile_drafts(pg_temp.profile(), (select id from agencies where name = 'agency-a')) d
-                    join grant_profile_items i on i.id = d.item_id where i.position in (11, 134, 214, 223) order by i.position$$,
-  $$values (11, 'other'::text, 2), (134, 'other', 2), (214, 'other', 2), (223, 'other', 2)$$,
+                    join grant_profile_items i on i.id = d.item_id where i.position in (11, 134, 214, 223, 239) order by i.position$$,
+  $$values (11, 'other'::text, 2), (134, 'other', 2), (214, 'other', 2), (223, 'other', 2), (239, 'other', 3)$$,
   'several applicant types of one quote are one draft, a definition''s too');
 select is((select q.requirement_text from grant_requirements q where q.profile_item_id = pg_temp.item(0)),
-    'State governments. • County governments. • City or township governments. • Special district governments. • Public housing authorities/Indian housing authorities. • Independent school districts. • Public and State controlled institutions of higher education. • Native American tribal governments (Federally recognized). • Native American tribal organizations (other than Federally recognized tribal governments). • Nonprofits having a 501(c)(3) status with the IRS, other than institutions of higher education.',
-  'the list''s rule quotes the funder''s words from its first entry to its last');
-select is((select q.requirement_text from grant_requirements q where q.id = pg_temp.group_rule()),
-  'Local government means a county, borough, municipality, city, town, township or parish. • Land Clearance Authority or another '
+    'Only these types of organizations may apply: • State governments. • County governments. • City or township governments. • Special district governments. • Public housing authorities/Indian housing authorities. • Independent school districts. • Public and State controlled institutions of higher education. • Native American tribal governments (Federally recognized). • Native American tribal organizations (other than Federally recognized tribal governments). • Nonprofits having a 501(c)(3) status with the IRS, other than institutions of higher education.',
+  'the list''s rule quotes the funder''s words, its lead-in''s sentence through its last entry''s');
+select is((select q.requirement_text from grant_requirements q where q.id = pg_temp.rule(13)),
+  '• General Purpose Unit of Local Government. Local government means a county, borough, municipality, city, town, township or parish. • Land Clearance Authority or another '
   || 'quasi-governmental entity of a local government. • Federally recognized Indian Tribe other than in '
   || 'Alaska. (The exclusion of Tribes from Alaska is statutory. Intertribal Consortia, comprised of eligible Indian Tribes, are eligible for '
   || 'funding.) • Nonprofit organization described in section 501(c)(3) of the IRC. • Qualified community development entity as defined in '
@@ -415,7 +483,7 @@ select results_eq($$select * from pg_temp.drafted('Section I.')$$, $$values (43,
 select results_eq($$select * from pg_temp.drafted('Section S.')$$, $$values (70, 'other'::text, '{}'::text)$$,
   'WL2''s shape: a definition of applicant types just before a list joins it, ONE rule judged by hand that quotes the definition too');
 select is((select left(q.requirement_text, 40) || ' ... ' || right(q.requirement_text, 43) from grant_requirements q where q.profile_item_id = pg_temp.item(70)),
-  'Local government shall mean a county, bo ... Independent school districts of the region.', 'that rule quotes from the definition to the list''s last entry');
+  'Only these types of organizations may ap ... Independent school districts of the region.', 'that rule quotes from the sentence before the definition to the list''s last entry');
 select results_eq($$select * from pg_temp.drafted('Section V.')$$, $$values (80, 'other'::text, '{}'::text)$$,
   'WL2''s real shape, a definition inside the first bullet, then types with a code and without one, drafts ONE rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section AC.')$$, $$values (99, 'applicant_type'::text, '{"codes": ["12"]}'::text), (100, 'other', '{}'), (101, 'other', '{}')$$,
@@ -436,7 +504,7 @@ select results_eq($$select * from pg_temp.drafted('Section J.')$$, $$values (45,
 select results_eq($$select * from pg_temp.drafted('Section K.')$$, $$values (47, 'other'::text, '{}'::text)$$,
   'fix1 text 2: a sentence of types and the conditions bulleted after it draft one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section L.')$$, $$values (50, 'applicant_type'::text, '{"codes": ["12"]}'::text), (51, 'other', '{}'), (52, 'other', '{}')$$,
-  'fix1 text 3: a type whose quote holds the must-meet lead-in is no entry, so the list has no applicant type and nothing is grouped');
+  'fix1 text 3: a type before the list whose quote says must does not join it, so the list has no applicant type and nothing is grouped');
 select results_eq($$select * from pg_temp.drafted('Section M.')$$, $$values (53, 'other'::text, '{}'::text)$$,
   'fix1 text 4: two types under "must meet all" draft one rule judged by hand, never {12, 20}');
 select results_eq($$select * from pg_temp.drafted('Section N.')$$, $$values (55, 'applicant_type'::text, '{"codes": ["00"]}'::text), (56, 'other', '{}')$$,
@@ -476,9 +544,6 @@ select results_eq($$select * from pg_temp.drafted('Section AN.')$$, $$values (13
   'one sentence coded as two types that also sets a condition ("... that serve rural counties") drafts one rule judged by hand, never {12, 20}');
 select results_eq($$select * from pg_temp.drafted('Section AS.')$$, $$values (144, 'other'::text, '{}'::text)$$,
   'a condition after the last entry''s quote, in its sentence ("provided they ..."): one rule judged by hand, never {00, 01}');
-select is((select q.requirement_text from grant_requirements q where q.profile_item_id = pg_temp.item(144)),
-  'States • Counties, provided they have adopted a plan',
-  'and that rule quotes the list through the condition after its last entry, so staff judge it with the condition in front of them');
 
 -- ---------------------------------------------------------------- fr7-round7-review.md's eight Important findings (its text numbers)
 
@@ -504,31 +569,111 @@ select results_eq($$select * from pg_temp.drafted('Section T18.')$$, $$values (2
   'finding 7: a condition past the next statement: one rule judged by hand, never {00, 12}, and the place stays its own rule');
 select results_eq($$select * from pg_temp.drafted('Section T19.')$$, $$values (223, 'other'::text, '{}'::text)$$,
   'finding 8: a bare definition that is itself the rule drafts one rule judged by hand, never none');
+select results_eq($$select * from pg_temp.drafted('Section T10.')$$, $$values (230, 'other'::text, '{}'::text)$$,
+  'finding 3: "must be: (1) ...; and (2) ...": one rule judged by hand, never {22, 23}');
+select results_eq($$select * from pg_temp.drafted('Section T12.')$$, $$values (232, 'other'::text, '{}'::text)$$,
+  'finding 4: "must partner with:": one rule judged by hand, never {05, 12}');
+select results_eq($$select * from pg_temp.drafted('Section OC.')$$, $$values (234, 'other'::text, '{}'::text)$$,
+  'a type with code 25 in a list: one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section W3.')$$, $$values (244, 'other'::text, '{}'::text)$$,
+  'a list over three windows: one rule judged by hand');
+
+-- ---------------------------------------------------------------- what staff judge: the lead-in's sentence through the last entry's (round 9, Minors 1, 2, 5, 8)
+
 select results_eq($$select i.position, q.requirement_text from grant_requirements q join grant_profile_items i on i.id = q.profile_item_id
-                    where q.origin = 'document_extract' and i.position in (216, 218, 220) order by i.position$$,
-  $$values (216, 'State governments; • Nonprofit organizations; provided, however, that the organization has operated for three years'),
-           (218, E'State governments\n• Nonprofit organizations\nthat serve rural counties'),
-           (220, 'State governments • Nonprofit organizations located in Ohio that serve rural counties')$$,
-  'finding 7: the rule quotes the list through the end of its last entry''s sentence, so staff judge it with the condition in front of them');
+                    where q.origin = 'document_extract' and i.position in (11, 30, 37, 40, 129, 134, 144, 207, 209, 211, 214, 216, 218, 220, 223, 230, 232, 239, 242, 244)
+                    order by i.position$$,
+  $$values (11, 'State governments and county governments.'),
+           (30, 'The program has a long history of support for local services. ' || chr(61623) || ' Cities. ' || chr(61623) || ' Counties.'),
+           (37, E'Eligible applicants\nThe States\nThe counties\nThe cities'),
+           (40, 'Eligible applicants are listed below. Other tribal organizations. • Public and State controlled institutions of higher education. • Nonprofits having a 501(c)(3) status with the IRS.'),
+           (129, 'Lead applicants: • State agencies • Indian tribes. Each lead applicant applies together with one of • Nonprofits having a 501(c)(3) status with the IRS • Private colleges and universities'),
+           (134, 'Eligible applicants are nonprofits and universities that serve rural counties of the South.'),
+           (144, 'Eligible applicants: • States • Counties, provided they have adopted a plan'),
+           (207, 'To be eligible, an applicant must be: • A nonprofit organization; and • A private institution of higher education.'),
+           (209, 'Entities located in the Appalachian Region may apply: • Counties • Nonprofit organizations'),
+           (211, 'Applicants are State governments. Subapplicants are • Nonprofit organizations • School districts'),
+           (214, 'Nonprofit organizations and small businesses that have operated in the county for two years may apply'),
+           (216, 'Eligible applicants: • State governments; • Nonprofit organizations; provided, however, that the organization has operated for three years'),
+           (218, E'Eligible applicants:\n• State governments\n• Nonprofit organizations\nthat serve rural counties'),
+           (220, 'Eligible applicants: • State governments • Nonprofit organizations located in Ohio that serve rural counties'),
+           (223, 'Eligible entity means a State or an Indian tribe.'),
+           (230, 'An applicant must be: (1) a for-profit organization; and (2) a small business.'),
+           (232, 'The applicant must partner with: • A school district • A nonprofit organization'),
+           (239, 'Only rural nonprofits, tribes and small businesses of the delta that have a plan may apply'),
+           (242, E'Eligible applicants: • State governments of the delta • Nonprofit organizations of the delta with budgets under 2.5 million dollars\n (and a plan)'),
+           (244, 'Eligible applicants • States of the cape. Counties of the cape. Cities of the cape. Tribes of the cape.')$$,
+  'a grouped rule quotes from its lead-in''s sentence (never the sentence before one quote''s) through its last entry''s, or its statements'' own words when no two windows hold them');
+select is((select left(q.requirement_text, 130) from grant_requirements q where q.profile_item_id = pg_temp.item(80)),
+  'Organization types are consistent with definitions at CERCLA § 104(k)(1) and 2 CFR § 200.1: • General Purpose Unit of Local Govern', 'a full stop inside a number does not cut the lead-in (V)');
+select is((select char_length(q.requirement_text) - char_length('Harbors of the sound • Marinas of the sound') between 290 and 300 from grant_requirements q where q.profile_item_id = pg_temp.item(253)), true,
+  'a lead-in is at most its last 300 characters');
+select results_eq($$select * from pg_temp.drafted('Section WD.')$$,
+  $$values (248, 'applicant_type'::text, '{"codes": ["02"]}'::text), (250, 'applicant_type', '{"codes": ["02"]}'), (252, 'applicant_type', '{"codes": ["02"]}')$$,
+  'a list no two windows hold, whose statements'' words pass 5,000 characters together, keeps each entry''s own rule: no words are cut');
+select is((select left(q.requirement_text, 23) || ' ' || char_length(q.requirement_text) from grant_requirements q where q.profile_item_id = pg_temp.item(236)),
+  'Nonprofits of the hills 4924', 'a lead-in that would take the quote past 5,000 characters is left out, and the list stays one rule');
 
--- ---------------------------------------------------------------- removing one entry resets the list's rule (as T28a-a I-A)
+-- ---------------------------------------------------------------- removing or adding a statement resets the rule it is behind (round 9)
 
+-- AA approves seven grouped rules and AS's judgement of B's: a list (B), a two-entry list (AJ), two statements of one quote (AN), three (Q3),
+-- two lists with a definition between them (DF), and a list staff add to (AL)
 set local role authenticated;
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000002');
-select lives_ok($$select public.grant_requirement_decide(pg_temp.group_rule(), true, null)$$, 'the admin approves the list''s rule');
+select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(p), true, null) from unnest(array[13, 125, 129, 134, 225, 228, 239]) p$$, 'the admin approves seven grouped rules');
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
-select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(17), 'This entry is read with the others.')$$,
-  'staff remove a middle entry of the list');
+select lives_ok($$select public.grant_judgement_add((select id from public.grant_applications), pg_temp.rule(13), 'met', 'The customer is a nonprofit with its IRS letter.')$$,
+  'staff judge the customer against the list');
+select lives_ok($$select public.grant_judgement_add((select id from public.grant_applications), pg_temp.rule(129), 'met', 'The customer is a State agency.')$$,
+  'and against another list');
+select pg_temp.as_user('b0000000-0000-0000-0000-000000000002');
+select lives_ok($$select public.grant_fact_confirm((select id from public.grant_facts where requirement_id = pg_temp.rule(13)), 'Checked the letter')$$, 'the admin confirms it');
 reset role;
-select is((select review_state from grant_requirements where id = pg_temp.group_rule()), 'approved',
-  'removing a middle entry leaves the by-hand rule approved: it still quotes the same words of the document (a follow-up)');
 set local role authenticated;
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
-select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(18), 'This entry is read with the others.')$$,
-  'staff remove one entry that is not the list''s first (its last: the rule''s quote ends there, so the rule drafted changes)');
+select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(17), 'Partners only, not applicants.')$$, 'staff remove a middle entry of the list');
+select is(pg_temp.state(13),
+  'pending: The funder research changed. Check this rule again. Staff removed "Nonprofit organization described in section 501(c)(3) of the IRC.": Partners only, not applicants.',
+  'the list''s approved rule waits for a person again, though its quote is the same, and says which entry was removed and why');
 reset role;
-select is((select review_state || ' ' || review_note from grant_requirements where id = pg_temp.group_rule()),
-  'pending The funder research changed. Check this rule again.', 'the list''s approved rule waits for a person again, with its note');
+select results_eq($$select f.state from grant_facts f where f.requirement_id in (pg_temp.rule(13), pg_temp.rule(129)) order by f.requirement_id$$,
+  $$values ('expired'::text), ('unconfirmed')$$, 'and the judgement recorded on it no longer counts; the one on another rule stands');
+select is((select count(*)::int from audit_log where action = 'grant_fact.expire' and object_id = (select id::text from grant_facts where requirement_id = pg_temp.rule(13))), 1,
+  'the expired judgement is audited');
+set local role authenticated;
+select pg_temp.as_user('b0000000-0000-0000-0000-000000000002');
+select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(13), true, null)$$, 'the admin approves the rule again');
+reset role;
+select is((select count(*)::int from grant_facts where requirement_id = pg_temp.rule(13) and state <> 'expired'), 0, 'the customer must be judged again: no judgement counts');
+set local role authenticated;
+select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
+select lives_ok($$select public.grant_profile_item_remove(p, 'Not an applicant.') from unnest(array[pg_temp.item(18), pg_temp.item(125), pg_temp.item(135), pg_temp.item(240), pg_temp.item(227)]) p$$,
+  'staff remove a list''s last entry, a list''s first, one of two statements of one quote, one of three, and the definition between two lists');
+select lives_ok($$select public.grant_profile_item_add(pg_temp.profile(), jsonb_build_object('part', 'eligibility', 'text', 'Each lead applicant applies together with one of',
+    'quote', 'Each lead applicant applies together with one of', 'section_id', (select id from public.grant_knowledge_sections where section_no = 45)))$$,
+  'and add a statement inside a list');
+select results_eq($$select p, pg_temp.state(p) from unnest(array[13, 125, 129, 134, 225, 228, 239]) p$$,
+  $$select v.p, 'pending: The funder research changed. Check this rule again. Staff ' || v.why from (values
+      (13, 'removed "Qualified community development entity as defined in section 45D of the IRC.": Not an applicant.'),
+      (125, 'removed "State governments of the Northeast": Not an applicant.'),
+      (129, 'added "Each lead applicant applies together with one of".'),
+      (134, 'removed "Eligible applicants are nonprofits and universities that serve rural counties of the South.": Not an applicant.'),
+      (225, 'removed "Town means a place of under 2,500 people.": Not an applicant.'),
+      (228, 'removed "Town means a place of under 2,500 people.": Not an applicant.'),
+      (239, 'removed "nonprofits, tribes and small businesses of the delta": Not an applicant.')) v (p, why)$$,
+  'each approved rule whose statements changed waits for a person again, whichever statement it was');
+-- what is left is drafted at the next approval, as before: a rule still drafted in the same words stays one row
+select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(), '{"licence_checked": true}')$$, 'staff save the review again');
+select pg_temp.as_user('b0000000-0000-0000-0000-000000000002');
+select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile())$$, 'and the admin approves the research again');
+reset role;
+select results_eq($$select i.position, q.kind, q.rule::text, q.review_state from grant_requirements q join grant_profile_items i on i.id = q.profile_item_id
+                    where q.origin = 'document_extract' and q.citation_section ~ '^Section (AJ|AN|Q3|DF|AL)\.' order by i.position, q.id$$,
+  $$values (125, 'other'::text, '{}'::text, 'pending'::text), (126, 'applicant_type', '{"codes": ["12"]}', 'pending'), (129, 'other', '{}', 'pending'),
+           (134, 'other', '{}', 'pending'), (134, 'applicant_type', '{"codes": ["12"]}', 'pending'),
+           (225, 'other', '{}', 'pending'), (225, 'other', '{}', 'pending'), (227, 'other', '{}', 'pending'), (228, 'other', '{}', 'pending'), (239, 'other', '{}', 'pending')$$,
+  'the next approval drafts what is left (one entry alone its codes, two lists now one), and a rule with the same words is not drafted twice');
 
 -- ---------------------------------------------------------------- the re-created functions
 
@@ -537,10 +682,13 @@ select is((select array_agg(p.proname || ' ' || p.prosecdef || ' ' || array_to_s
                                                               where has_function_privilege(r, p.oid, 'execute') order by r), ','), '')
                             order by p.proname)
            from pg_proc p where p.oid in ('private.grant_profile_drafts(bigint, bigint)'::regprocedure, 'private.grant_is_definition(text)'::regprocedure,
-                                          'public.grant_profile_item_remove(bigint, text)'::regprocedure)),
-  array['grant_is_definition false search_path="" ', 'grant_profile_drafts false search_path="" ',
+                                          'public.grant_profile_item_remove(bigint, text)'::regprocedure, 'public.grant_profile_item_add(bigint, jsonb)'::regprocedure,
+                                          'private.grant_drafted_rules_reset(bigint, bigint, text, jsonb, text, text)'::regprocedure,
+                                          'private.grant_changed_drafts_reset(bigint, bigint, jsonb, text)'::regprocedure)),
+  array['grant_changed_drafts_reset true search_path="" ', 'grant_drafted_rules_reset true search_path="" ', 'grant_is_definition false search_path="" ',
+        'grant_profile_drafts false search_path="" ', 'grant_profile_item_add true search_path="" authenticated',
         'grant_profile_item_remove true search_path="" authenticated'],
-  'the helpers have an empty search_path and no API role; item_remove stays security definer, for members only');
+  'the helpers have an empty search_path and no API role; item_add and item_remove stay security definer, for members only');
 select is((select array_agg(v.q order by v.q) from (values
     ('Local government means a county, borough or city.'), ('The term "small business" means a firm with fewer than 500 employees.'),
     ('For purposes of this notice, tribe means a federally recognized tribe.'), ('Eligible entities include government organizations and tribes.'),

@@ -6,6 +6,7 @@
 // with every "<" escaped. The input holds one application's own research and sections, numbered from 1 (no record id), nothing else. Pure.
 import { z } from "zod";
 import { formatMoney } from "@/lib/money";
+import { modelView } from "../contract/model-view";
 import type { WriterInputV1 } from "../contract/packet-v1";
 import type { Ref } from "../contract/refs";
 import type { SectionBody } from "../draft/body";
@@ -59,7 +60,7 @@ export const moneyOf = (cents: number | null): string | null => (cents === null 
 /** The data the model proposes a budget from: JSON with every "<" in it escaped (final merge: JSON alone, as plan/prompt.ts says).
  *  Sections are numbered from 1. */
 export function buildBudgetInput(input: WriterInputV1, periods: number, sections: SectionText[]): string {
-  const p = input.packet;
+  const p = modelView(input).packet; // ruling M-k
   const item = (i: { id: number; text: string }) => ({ key: `item:${i.id}`, text: cut(i.text) });
   const data = {
     grant: { title: input.opportunity.title, funder: input.opportunity.funderName },

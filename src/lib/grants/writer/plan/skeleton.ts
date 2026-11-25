@@ -66,7 +66,6 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
   // every sub-criterion below it, at any depth (sync S4: a notice's "(2)" under 4.e under 4)
   const kids = (c: CriterionView): string[] => all.filter((k) => k.value?.parent_item_id === c.id).flatMap((k) => [key(k.id), ...kids(k)]);
   const sections: Work[] = [];
-  const unplacedCriteria: string[] = [];
 
   const parts = req.instructions.filter((i) => i.value?.name);
   if (parts.length > 0) {
@@ -78,8 +77,7 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
       const exact = sections.find((s) => fold(s.title) === n);
       const named = n === "" ? [] : sections.filter((s) => wordIn(n, fold(s.text)));
       const hit = exact ?? (named.length === 1 ? named[0] : undefined);
-      if (hit) hit.criterionRefKeys.push(key(c.id), ...kids(c));
-      else unplacedCriteria.push(key(c.id));
+      hit?.criterionRefKeys.push(key(c.id), ...kids(c));
     }
   } else {
     for (const c of top) {
@@ -88,6 +86,10 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
       sections.push(s);
     }
   }
+
+  // ruling M-j: every criterion no section answers, sub-criteria too (one whose parent the rubric does not hold among them), for staff to place
+  const placed = new Set(sections.flatMap((s) => s.criterionRefKeys));
+  const unplacedCriteria = all.map((c) => key(c.id)).filter((k) => !placed.has(k));
 
   const used = new Set<string>();
   for (const s of sections) {
