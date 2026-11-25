@@ -53,14 +53,14 @@ insert into sender_domains (client_id, domain, records) select id, 't1.example',
 insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today)
   select d.client_id, d.id, v.p::uuid, v.f, v.l, v.a, 'connected', true, 25 from sender_domains d, (values
     ('11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana@t1.example'), ('66666666-6666-6666-6666-666666666666', 'Priya', 'Nand', 'priya@t1.example')) v (p, f, l, a);
--- the day we read Harbor Air's site (Oct 26 in New York): a fresh finding, and one measured 40 days ago
+-- the day we read Harbor Air's site (yesterday): a fresh finding, and one measured 40 days ago
 insert into business_audits (client_id, company_id, url, mode, status) select client_id, id, 'https://harborair.example/', 'light', 'auto_done' from companies;
 insert into business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
-  select client_id, id, 'booking', 'pages_read', array['https://harborair.example/'], '2026-10-26 15:00+00' from business_audits;
+  select client_id, id, 'booking', 'pages_read', array['https://harborair.example/'], now() - interval '1 day' from business_audits;
 insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
   select a.client_id, a.id, a.company_id, v.c, v.k, 'lack', 3, v.s, array[e.id], v.at::timestamptz
   from business_audits a join business_audit_evidence e on e.audit_id = a.id, (values
-    ('booking', 'no_online_booking', 'We did not find a way to book online on the pages we read.', '2026-10-26 15:00+00'),
+    ('booking', 'no_online_booking', 'We did not find a way to book online on the pages we read.', (now() - interval '1 day')::text),
     ('tools', 'no_chat_or_text', 'We did not find a chat or text option on the pages we read.', (now() - interval '40 days')::text)) v (c, k, s, at);
 
 create temp table fx as
@@ -76,9 +76,11 @@ create function pg_temp.id(p_k text) returns bigint language sql as $$ select id
 create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2')::text, true);
 $$;
+-- the day we read the site: yesterday, because a fact older than 30 days of the real clock holds every email (a fixed date expires)
+create function pg_temp.read_on(p_days int default 1) returns text language sql as $$ select to_char((now() - make_interval(days => p_days)) at time zone 'America/New_York', 'Mon FMDD, YYYY') $$;
 create function pg_temp.footer(p_token text) returns text language sql as $$
   select 'Dana Reyes, Trifecta, 100 Main St, Tampa, FL 33602. This is a sales email from Trifecta. Why you got it: we looked at harborair.example '
-         || 'on Oct 26, 2026. Not interested? Reply "stop" or use this link and we will not email you again: https://app.example.test/u/' || p_token || '.'
+         || 'on ' || pg_temp.read_on() || '. Not interested? Reply "stop" or use this link and we will not email you again: https://app.example.test/u/' || p_token || '.'
 $$;
 create function pg_temp.token(p_k text) returns text language sql as $$ select rpad(p_k, 43, 'x') $$;
 -- a lead p_k of the run (its contact at harborair.example, number p_phone), its first email sent from p_box in thread th_<p_k> a day before T,

@@ -149,7 +149,7 @@ The grant job worker (job `grants-worker`, every minute; grants Task 5, grant sp
 select vault.create_secret('https://<app>/api/grants/worker', 'grants_worker_url');
 ```
 
-Without it no grant job runs: they wait queued. The job calls the route only while a job is due. Each run has a 35-second budget, and the route declares `maxDuration = 60`. Check, a minute after a job is queued: Vercel's logs show `POST /api/grants/worker` answered `200`, and `select kind, status, attempts, last_error_code from public.grant_jobs order by id desc limit 5;` shows the job `done` (a failed job keeps its code; `no_handler` means its kind's handler has not shipped yet).
+Without it no grant job runs: they wait queued. The job calls the route only while a job is due. Each run starts jobs for 35 seconds; a job started then may run on (one fact read takes up to 240 seconds), so the route declares `maxDuration = 300` and the Vercel plan must allow a 300-second function. Check, a minute after a job is queued: Vercel's logs show `POST /api/grants/worker` answered `200`, and `select kind, status, attempts, last_error_code from public.grant_jobs order by id desc limit 5;` shows the job `done` (a failed job keeps its code; `no_handler` means its kind's handler has not shipped yet).
 
 ## 4. Deleting a client deletes its secrets (hosted check)
 

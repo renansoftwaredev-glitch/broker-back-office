@@ -10,7 +10,7 @@ import { live as registryWith } from "../../fixtures/proposal";
 test("every key a pack uses is a module key, and the keys no pack uses are the plan-only ones", () => {
   const used = new Set(loadAllPacks().flatMap((p) => Object.values(p.extensions.modules as Record<string, string[]>).flat()));
   for (const key of used) expect(MODULE_KEYS, key).toContain(key);
-  expect(MODULE_KEYS.filter((k) => !used.has(k))).toEqual(["automations", "courses", "communities", "affiliates", "online_store", "gift_cards", "white_label"]);
+  expect(MODULE_KEYS.filter((k) => !used.has(k))).toEqual(["automations", "courses", "communities", "affiliates", "online_store", "gift_cards", "grant_desk", "white_label"]);
 });
 
 test("the FR79 keys are planned and GoHighLevel-included", () => {
