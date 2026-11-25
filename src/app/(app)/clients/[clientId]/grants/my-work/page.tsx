@@ -12,7 +12,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { humanize, plural } from "@/lib/format";
 import type { MilestoneKind } from "@/lib/grants/ops/contract";
-import { funderDeadlineWords, milestoneWords } from "@/lib/grants/ops/words";
+import { funderDeadlineWords, milestoneWords, USE_RELEASED } from "@/lib/grants/ops/words";
 import { plainText } from "@/lib/grants/search";
 import { zonedWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -24,7 +24,7 @@ const ROW = "flex min-w-0 flex-col gap-1 border-b py-2.5 first:pt-0 last:border-
 
 // My grant work (spec §10; rulings T11-c, T1-a, T11-a, C-8): one read (public.grant_ops_my_work) under the viewer's row-level security: their
 // open milestone tasks (overdue first, then by due time, each in its own zone), the applications they lead, and for owners and admins the
-// final files waiting for the agency's approval. Each milestone is a CRM task, so Mark done here ticks it there too. Funding clients only
+// final files waiting for the agency's approval and (bridge B4, fix round 1, M7) the released packages that are no version yet. Each milestone is a CRM task, so Mark done here ticks it there too. Funding clients only
 // (404 otherwise); the grant desk gates it.
 export default async function MyGrantWorkPage({ params }: PageProps<"/clients/[clientId]/grants/my-work">) {
   const client = await getClient(parseId((await params).clientId));
@@ -35,6 +35,7 @@ export default async function MyGrantWorkPage({ params }: PageProps<"/clients/[c
   const tasks = work.filter((w) => w.kind === "task");
   const leads = work.filter((w) => w.kind === "lead");
   const approvals = work.filter((w) => w.kind === "approval");
+  const packages = work.filter((w) => w.kind === "package");
   const overdue = tasks.filter((t) => t.overdue).length;
   const app = (id: number, hash = "") => `/clients/${client.id}/grants/applications/${id}${hash}`;
   const where = (w: (typeof work)[number]) => (
@@ -54,7 +55,7 @@ export default async function MyGrantWorkPage({ params }: PageProps<"/clients/[c
 
       {work.length === 0 ? (
         <EmptyState icon={ListChecks} title="Nothing waiting on you">
-          Milestone tasks given to you, the applications you lead and, for owners and admins, final files to approve show here.
+          Milestone tasks given to you, the applications you lead and, for owners and admins, final files to approve and released packages to use show here.
         </EmptyState>
       ) : (
         <>
@@ -101,6 +102,23 @@ export default async function MyGrantWorkPage({ params }: PageProps<"/clients/[c
                     </div>
                     <p className="meta">Registered {a.at ? zonedWords(new Date(a.at), client.timezone) : "at a time not recorded"}</p>
                     {where(a)}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
+          {packages.length > 0 && (
+            <Section id="my-packages" title="Released packages to use">
+              <p className="meta max-w-[70ch]">
+                These client packages were released but are not a version yet, so the client cannot approve them. Open each one and press {USE_RELEASED}.
+              </p>
+              <ul aria-label="Released packages to use" className="flex flex-col">
+                {packages.map((r) => (
+                  <li key={r.application_id} className={ROW}>
+                    <AppLink href={app(r.application_id, "#ops-versions")} className="w-fit text-sm font-medium">{USE_RELEASED}</AppLink>
+                    <p className="meta">Released {r.at ? zonedWords(new Date(r.at), client.timezone) : "at a time not recorded"}</p>
+                    {where(r)}
                   </li>
                 ))}
               </ul>

@@ -81,7 +81,9 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   const roleKey = role === "owner" || role === "admin" ? role : "staff";
   const admin = roleKey !== "staff";
   const step = opsNextStep(s, stage, roleKey);
-  const primary = step?.key ?? null;
+  // fix round 1 (M8): an ineligible application has one instruction, the guide's Withdraw; nothing here asks for an approval meanwhile (GR513)
+  const ineligible = app.eligibility_decision === "ineligible" && !AFTER.has(stage);
+  const primary = ineligible ? null : (step?.key ?? null);
   const now = new Date().getTime();
   const canWrite = !workspace.archived && stage !== "withdrawn";
   const test = (t: boolean) => (t ? "Test data: " : "");
@@ -124,7 +126,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
       })
     : null;
   // bridge B4 (fix round 1, I3, I5): after a release, what sends staff back to the writing (its control on the Writing page)
-  const rewrite: RewriteView | null = !s.releasedHere || s.releasedPackage?.next ? null
+  const rewrite: RewriteView | null = ineligible || !s.releasedHere || s.releasedPackage?.next ? null
     : !current ? "withdrawn" : !fromRelease ? null : s.approval.state === "changes_requested" ? "changes" : current.status === "fingerprinting" ? "unchecked" : null;
   const versionNo = new Map(data.versions.map((v) => [v.id, v.version_no]));
   const signingIds = current ? data.requests.filter((r) => r.version_id === current.id).map((r) => r.signing_request_id) : [];
@@ -205,14 +207,14 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
               withdrawn: v.withdrawn_note ? `Withdrawn: ${v.withdrawn_note}` : null, testData: v.test_data, current: v.id === current?.id,
             }))}
             checklistIncomplete={s.checklist.ready < s.checklist.required}
-            released={s.releasedPackage}
+            released={ineligible ? null : s.releasedPackage} ineligible={ineligible}
             rewrite={rewrite} rewriteHref={`/clients/${clientId}/grants/applications/${app.id}/writing#send-back`} atReview={stage === "client_review"}
-            packageHref={fromRelease && stage === "client_review" ? `/clients/${clientId}/grants/applications/${app.id}/writing/approve#files-heading` : null}
+            packageHref={fromRelease && stage === "client_review" && !ineligible ? `/clients/${clientId}/grants/applications/${app.id}/writing/approve#files-heading` : null}
             statement={statement}
             statementNote={stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !statement
               ? "The approval wording names the file's page count, which is not counted yet. Have the file read on the Documents tab before sending it for e-signature, or record the client's signed form or saved email."
               : null}
-            canDecide={stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !s.releasedPackage?.next}
+            canDecide={!ineligible && stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !s.releasedPackage?.next}
             canRevoke={stage === "client_review" || stage === "ready_to_submit"}
             approvals={[...data.approvals].reverse().map((a) => ({
               id: a.id, inForce: a.id === data.inForce?.id, testData: a.test_data, note: a.note,

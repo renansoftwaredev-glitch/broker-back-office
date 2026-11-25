@@ -16,6 +16,19 @@ export const PACKAGE_UNCHECKED_WHY =
 // Bridge B4: the release whose package could not be registered as a version (B4-c), and the two ways on after the release
 export const RELEASE_PENDING = "The package was released. Open the application and press Use the released package.";
 export const USE_RELEASED = "Use the released package";
+/** What became of the released package, on the Release page (fix round 1, M6): `use` says whether the button that uses it is there now. */
+export function releasedVersionWords(version: { version_no: number; status: string } | null, use: "button" | "archived" | "none"): string {
+  if (!version) {
+    return use === "button" ? "The package is not a version of the application yet: an owner or admin uses it on the application page."
+      : use === "archived" ? "The package is not a version of the application. This grant workspace is archived, so it cannot be used now."
+      : "The package did not become a version of the application.";
+  }
+  const is = `The package is version ${version.version_no} of the application`;
+  return version.status === "internal_approved" ? `${is}, approved inside the agency. The client's written approval of it is recorded on the application page.`
+    : version.status === "superseded" || version.status === "withdrawn" ? `The package was version ${version.version_no} of the application and is not the newest one now.`
+    : version.status === "fingerprinting" ? `${is}. Its stored file is still to be checked on the application page.`
+    : `${is}. An owner or admin approves it inside the agency on the application page.`;
+}
 
 // Task 11: the application page's operations sections. Each term they use has its tooltip (spec §10: every term gets one).
 export const TERMS = {

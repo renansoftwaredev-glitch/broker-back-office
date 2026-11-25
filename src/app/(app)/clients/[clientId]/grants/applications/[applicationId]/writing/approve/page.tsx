@@ -18,6 +18,8 @@ import { canManageBilling, getClient, getMemberRoles, parseId, row, rows } from 
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
+import { getWorkspace } from "@/lib/grants/data";
+import { releasedVersionWords } from "@/lib/grants/ops/words";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
 import { checklistBlocks, OPENING } from "@/lib/grants/writer/export/checklist";
 import { failureWords, integrityReport } from "@/lib/grants/writer/export/integrity";
@@ -101,17 +103,20 @@ export default async function ApprovePage({ params }: Props) {
   }
 
   const supabase = await createServerSupabase();
-  const [{ snapshot, release }, exports, team] = await Promise.all([
+  const [{ snapshot, release }, exports, team, workspace] = await Promise.all([
     loadWriterSnapshot(supabase, found, base, client.timezone),
     supabase.from("grant_exports").select("id, purpose, format, data_origin, grant_document_id, consumed_at, created_by, created_at")
       .eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("created_at", { ascending: false }).order("id", { ascending: false }),
     getClientTeam(client.id),
+    getWorkspace(app.workspace_id),
   ]);
   const files = rows(exports, "load the files");
   // Phase 5 bridge B4: the version the released package became (the newest release's)
   const releasedFile = files.filter((f) => f.consumed_at !== null).sort((a, b) => b.consumed_at!.localeCompare(a.consumed_at!))[0] ?? null;
   const version = releasedFile && row(await supabase.from("grant_application_versions").select("version_no, status").eq("workspace_id", app.workspace_id)
     .eq("application_id", app.id).eq("export_ref", releasedFile.id).maybeSingle(), "load the released version");
+  // fix round 1 (M6): the button on the application page that uses it, while it is there
+  const use = app.stage !== "client_review" || snapshot.outside || snapshot.ineligible ? "none" : workspace?.archived ? "archived" : "button";
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const admin = canManageBilling(roles, client.agency_id);
   const steps = writerGuide(snapshot);
@@ -241,12 +246,10 @@ export default async function ApprovePage({ params }: Props) {
                   Released to the client on {formatDateTime(release.released.recorded_at, client.timezone)} by {release.released.person_name}. The client
                   package is under Files. What was checked: {release.released.note}
                 </p>
-                <p className="max-w-[70ch] text-sm">{WRITER_WORDS.takesOver}</p>
+                {/* fix round 1 (M1, M8): what comes next, in the guide's words, while the client reviews it */}
+                {at?.n === 20 && at.blockedBy && <p className="max-w-[70ch] text-sm">{at.blockedBy}</p>}
                 <p className="max-w-[70ch] text-sm">
-                  {!version ? "The package is not a version of the application yet: an owner or admin uses it on the application page."
-                    : version.status === "internal_approved" ? `The package is version ${version.version_no} of the application, approved inside the agency. The client's written approval of it is recorded on the application page.`
-                    : version.status === "superseded" || version.status === "withdrawn" ? `The package was version ${version.version_no} of the application and is not the newest one now.`
-                    : `The package is version ${version.version_no} of the application. An owner or admin approves it inside the agency on the application page.`}{" "}
+                  {releasedVersionWords(version, use)}{" "}
                   <AppLink href={`${base}#ops-versions`}>{WRITER_WORDS.actions.approval}</AppLink>
                 </p>
               </>

@@ -45,7 +45,7 @@ const METHODS: Option[] = [
 export function VersionsSection(p: {
   applicationId: number; primary: OpsStepKey | null; canWrite: boolean; archived: boolean; admin: boolean; canWithdraw: boolean; outsideStart: boolean; canRegister: boolean; files: Option[];
   documentsHref: string; versions: VersionView[]; checklistIncomplete: boolean; statement: string | null; statementNote: string | null;
-  released: OpsSnapshot["releasedPackage"]; rewrite: RewriteView | null; rewriteHref: string; packageHref: string | null; atReview: boolean;
+  released: OpsSnapshot["releasedPackage"]; rewrite: RewriteView | null; rewriteHref: string; packageHref: string | null; atReview: boolean; ineligible: boolean;
   canDecide: boolean; canRevoke: boolean; approvals: ApprovalView[]; contacts: Option[]; evidence: Option[]; signing: SigningView[];
   zones: readonly Option[]; zone: string;
 }) {
@@ -211,7 +211,8 @@ export function VersionsSection(p: {
       ))}
       {p.approvals.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {current?.status !== "internal_approved" ? "The client approves once the agency has approved the file."
+          {p.ineligible ? "This customer no longer meets a hard rule of this grant, so no approval is asked for. The step at the top of the page says what to do."
+            : current?.status !== "internal_approved" ? "The client approves once the agency has approved the file."
             : p.atReview ? "Waiting for the client's written approval of this version." : "The client's approval is recorded while the application is at client review."}
         </p>
       ) : (
