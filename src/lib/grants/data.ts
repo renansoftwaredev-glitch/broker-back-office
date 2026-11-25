@@ -850,7 +850,7 @@ export async function loadApplication(supabase: Supabase, applicationId: number,
     allRows((from, to) => supabase.from("grant_application_events").select("id, at, actor, from_stage, to_stage, note").eq("application_id", app.id).eq("workspace_id", app.workspace_id)
       .order("at", { ascending: false }).order("id", { ascending: false }).range(from, to), "load the application's history"),
     app.latest_check_id === null ? [] : allRows((from, to) => supabase.from("grant_eligibility_findings")
-      .select("id, requirement_id, kind, outcome, severity, requirement_text, citation_url, citation_section, fact_id, explanation, missing, action")
+      .select("id, requirement_id, kind, outcome, severity, requirement_text, citation_url, citation_section, fact_id, explanation, missing, action, cause")
       .eq("check_id", app.latest_check_id!).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the findings"),
     app.missing_task_id === null ? null : supabase.from("tasks").select("done_at").eq("id", app.missing_task_id).maybeSingle().then((r) => row(r, "load the task")),
   ]);

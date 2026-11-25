@@ -6,7 +6,7 @@ import { SEE_FINDINGS } from "./guide/words";
 import { plainText } from "./search";
 import { wizardSteps } from "./wizard";
 
-type Next = { kind: string; requirement_id: number | null; missing: string | null; action: string | null };
+type Next = { kind: string; requirement_id: number | null; missing: string | null; action: string | null; cause?: string | null };
 export type CheckedFinding = Next & { outcome: string; severity: string; requirement_text: string; fact_id: number | null };
 
 const STEPS = wizardSteps();
@@ -15,17 +15,20 @@ const rulePending = (f: Next) => f.action?.startsWith("Approve or reject this ru
 
 /**
  * The page a finding's next step is done on: an unreviewed rule set or a rule waiting for approval on the requirement review, an `other` rule under
- * "Judged by hand" on its application's page (T23-e), a missing fact on its onboarding step, a fact to confirm in Evidence; null when the finding only
- * says it. `whole`: the label is the next step itself; else a link beside it.
+ * "Judged by hand" on its application's page (T23-e), a missing fact on its onboarding step, a fact that does not say enough (`factKey`, the one it used)
+ * on its own step, a fact to confirm in Evidence; null when the finding only says it. `whole`: the label is the next step itself; else a link beside it.
  */
-export function findingWay(f: Next, links: { workspace: string; requirements: string }): { label: string; href: string; whole: boolean } | null {
+export function findingWay(f: Next, links: { workspace: string; requirements: string }, factKey: string | null = null): { label: string; href: string; whole: boolean } | null {
   if (!f.action) return null;
   if (f.kind === "review" || f.kind === "eligibility_text" || rulePending(f)) return { label: f.action, href: links.requirements, whole: true };
   if (f.kind === "other" && f.requirement_id !== null) return { label: f.action, href: `#judge-${f.requirement_id}`, whole: true };
-  const key = keyOfLabel(f.missing);
-  const step = key && STEPS.find((s) => s.key === FACT_CATALOGUE[key].step);
-  if (step) return { label: `Add in ${step.words}`, href: `${links.workspace}/onboarding/${step.key}`, whole: false };
-  return f.action.includes("Confirm this fact") ? { label: "Confirm in Evidence", href: `${links.workspace}/evidence`, whole: false } : null;
+  const at = (verb: string, key: string | null) => {
+    const step = key !== null && Object.hasOwn(FACT_CATALOGUE, key) ? STEPS.find((s) => s.key === FACT_CATALOGUE[key as FactKey].step) : undefined;
+    return step ? { label: `${verb} in ${step.words}`, href: `${links.workspace}/onboarding/${step.key}`, whole: false } : null;
+  };
+  return at("Add", keyOfLabel(f.missing))
+    ?? (f.action.includes("Confirm this fact") ? { label: "Confirm in Evidence", href: `${links.workspace}/evidence`, whole: false } : null)
+    ?? (f.cause === "missing_facts" ? at("Update", factKey) : null);
 }
 
 const TEXT_MAX = 160;
@@ -35,8 +38,8 @@ const clip = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX).trimE
  *  any rule not approved. */
 const holds = (f: CheckedFinding) => rulePending(f) || (f.severity === "hard" && (f.outcome === "unknown" || (f.outcome === "not_met" && (f.action ?? "").includes("Confirm this fact"))));
 
-function need(f: CheckedFinding, waits: boolean, links: { workspace: string; requirements: string; application: string }): CheckNeed {
-  const way = findingWay(f, links);
+function need(f: CheckedFinding, waits: boolean, factKey: string | null, links: { workspace: string; requirements: string; application: string }): CheckNeed {
+  const way = findingWay(f, links, factKey);
   const href = way && (way.href.startsWith("#") ? `${links.application}${way.href}` : way.href);
   const text = clip(plainText(f.requirement_text));
   if (waits && f.action === "Confirm the judgement again") { // a new one was recorded over it (a confirmed one still stands until it is decided)
@@ -54,21 +57,24 @@ function need(f: CheckedFinding, waits: boolean, links: { workspace: string; req
  * The first thing each guide step has to settle of the latest check's findings, in their order: a missing fact (profile), a finding that rests on a fact
  * or judgement not confirmed (documents), anything else that holds the decision (eligibility). The first two are the guide's own counts
  * (missingFactKeys, unconfirmedRuleFacts). `unconfirmed`: the facts not confirmed now; `judgementsWaiting`: the rules with a judgement that waits for an
- * owner or admin.
+ * owner or admin; `keys`: each fact's question.
  */
-export function checkNeeds(findings: readonly CheckedFinding[], o: { unconfirmed: ReadonlySet<number>; judgementsWaiting: ReadonlySet<number> },
+export function checkNeeds(findings: readonly CheckedFinding[],
+  o: { unconfirmed: ReadonlySet<number>; judgementsWaiting: ReadonlySet<number>; keys: ReadonlyMap<number, string | null> },
   links: { workspace: string; requirements: string; application: string }): NonNullable<GuideSnapshot["check"]>["needs"] {
   const needs: NonNullable<GuideSnapshot["check"]>["needs"] = {};
   for (const f of findings) {
     const step = f.outcome === "unknown" && f.fact_id === null && keyOfLabel(f.missing) !== null ? "profile"
       : f.fact_id !== null && o.unconfirmed.has(f.fact_id) ? "documents"
       : holds(f) ? "eligibility" : null;
-    if (step) needs[step] ??= need(f, f.requirement_id !== null && o.judgementsWaiting.has(f.requirement_id), links);
+    if (step) {
+      needs[step] ??= need(f, f.requirement_id !== null && o.judgementsWaiting.has(f.requirement_id), f.fact_id === null ? null : (o.keys.get(f.fact_id) ?? null), links);
+    }
   }
   return needs;
 }
 
 /** What a check answered, so two checks' findings can be compared: each rule's outcome, the fact it used, what is missing and its next step (which the
  *  database keeps at 500 characters), whatever the order they were read in. */
-export const findingsSignature = (findings: readonly Omit<CheckedFinding, "severity" | "requirement_text">[]): string =>
+export const findingsSignature = (findings: readonly Omit<CheckedFinding, "severity" | "requirement_text" | "cause">[]): string =>
   findings.map((f) => JSON.stringify([f.requirement_id, f.kind, f.outcome, f.fact_id, f.missing?.slice(0, 500) ?? null, f.action?.slice(0, 500) ?? null])).sort().join();

@@ -8,7 +8,7 @@ import { httpsUrl, plainText } from "@/lib/grants/search";
 
 export type FindingRow = {
   id: number; requirement_id: number | null; kind: string; outcome: string; severity: string; requirement_text: string; citation_url: string; citation_section: string | null;
-  fact_id: number | null; explanation: string; missing: string | null; action: string | null;
+  fact_id: number | null; explanation: string; missing: string | null; action: string | null; cause?: string | null;
 };
 export type CitedFact = { id: number; field_key: string | null; claim: string; state: string };
 
@@ -83,7 +83,7 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
           className: "md:min-w-44",
           cell: (f) => {
             if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
-            const way = findingWay(f, links);
+            const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null));
             // T23-e: an `other` rule is judged under "Judged by hand" on this page
             if (way?.whole) return way.href.startsWith("#") ? <a href={way.href} className={APP_LINK}>{way.label}</a> : <AppLink href={way.href}>{way.label}</AppLink>;
             return (

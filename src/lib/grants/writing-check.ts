@@ -38,7 +38,7 @@ async function latestCheck(supabase: Supabase, client: { agency_id: number; time
   : Promise<Pick<NonNullable<GuideSnapshot["check"]>, "outdated" | "needs">> {
   const [check, findings, record, rules, reviews, facts] = await Promise.all([
     supabase.from("grant_eligibility_checks").select("decision").eq("id", checkId).maybeSingle().then((r) => row(r, "load the latest check")),
-    allRows((from, to) => supabase.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, severity, requirement_text, fact_id, missing, action")
+    allRows((from, to) => supabase.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, severity, requirement_text, fact_id, missing, action, cause")
       .eq("check_id", checkId).eq("workspace_id", s.workspaceId).order("id").range(from, to), "load the findings"),
     supabase.from("grant_opportunities").select(ENGINE_RECORD_COLUMNS).eq("id", s.opportunityId).maybeSingle().then((r) => row(r, "load the grant")),
     allRows((from, to) => supabase.from("grant_requirements").select(RULE_COLUMNS).eq("opportunity_id", s.opportunityId).neq("review_state", "rejected")
@@ -57,6 +57,7 @@ async function latestCheck(supabase: Supabase, client: { agency_id: number; time
   const links = { workspace: `/clients/${s.clientId}/grants/customers/${s.workspaceId}`, requirements: `/clients/${s.clientId}/grants/${s.opportunityId}/requirements`, application: s.base };
   return {
     outdated: result.decision !== check.decision || findingsSignature(result.findings) !== findingsSignature(findings),
-    needs: checkNeeds(findings, { unconfirmed: new Set(unconfirmed.map((f) => f.id)), judgementsWaiting: new Set(unconfirmed.flatMap((f) => f.requirement_id ?? [])) }, links),
+    needs: checkNeeds(findings, { unconfirmed: new Set(unconfirmed.map((f) => f.id)), judgementsWaiting: new Set(unconfirmed.flatMap((f) => f.requirement_id ?? [])),
+      keys: new Map(known.map((f) => [f.id, f.field_key])) }, links),
   };
 }

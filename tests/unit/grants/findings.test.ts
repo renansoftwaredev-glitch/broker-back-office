@@ -6,7 +6,7 @@ import { type CheckedFinding, checkNeeds, findingsSignature, findingWay } from "
 
 const links = { workspace: "/clients/7/grants/customers/3", requirements: "/clients/7/grants/9/requirements", application: "/clients/7/grants/applications/42" };
 const finding = (o: Partial<CheckedFinding> = {}): CheckedFinding => ({
-  requirement_id: 80, kind: "registration", outcome: "unknown", severity: "hard", requirement_text: "Active in SAM.gov", fact_id: null, missing: null, action: null, ...o,
+  requirement_id: 80, kind: "registration", outcome: "unknown", severity: "hard", requirement_text: "Active in SAM.gov", fact_id: null, missing: null, action: null, cause: null, ...o,
 });
 const MISSING = finding({ kind: "location", requirement_text: "Located in Texas", missing: FACT_CATALOGUE.state.label, action: `Add ${FACT_CATALOGUE.state.label} to the customer's profile` });
 const CONFIRM = finding({ fact_id: 5, action: "Confirm this fact" });
@@ -14,7 +14,9 @@ const STALE = finding({ kind: "other", fact_id: 9, requirement_text: "The projec
 const JUDGED = finding({ kind: "other", fact_id: 9, requirement_text: "The project must be in a rural area.", action: "An owner or admin confirms or rejects this judgement" });
 const PENDING = finding({ outcome: "met", fact_id: 5, action: "Approve or reject this rule" });
 const SOURCE = finding({ requirement_id: null, kind: "source", requirement_text: "The grant's record is current and verified", action: "Refresh the record from its source" });
-const NO_FACTS = { unconfirmed: new Set<number>(), judgementsWaiting: new Set<number>() };
+const SHORT = finding({ kind: "naics", requirement_text: "Needs a NAICS code starting with 5415", fact_id: 6, missing: "The customer's full 6-digit NAICS code",
+  action: "Add the customer's full 6-digit NAICS code", cause: "missing_facts" });
+const NO_FACTS = { unconfirmed: new Set<number>(), judgementsWaiting: new Set<number>(), keys: new Map<number, string | null>() };
 
 describe("findingWay", () => {
   it("links each finding's next step where the page does it", () => {
@@ -24,6 +26,10 @@ describe("findingWay", () => {
     expect(findingWay(CONFIRM, links)).toEqual({ label: "Confirm in Evidence", href: `${links.workspace}/evidence`, whole: false });
     expect(findingWay(PENDING, links)).toEqual({ label: "Approve or reject this rule", href: links.requirements, whole: true }); // a rule waiting for approval
     expect(findingWay({ ...PENDING, action: "Approve or reject this rule; Confirm this fact" }, links)?.href).toBe(links.requirements); // the first of two
+    // an answer on file that does not say enough is changed where it was asked
+    expect(findingWay(SHORT, links, "naics")).toEqual({ label: "Update in Organization", href: `${links.workspace}/onboarding/organization`, whole: false });
+    expect(findingWay(SHORT, links)).toBeNull();
+    expect(findingWay({ ...SHORT, cause: "text_unresolved", action: "Turn each eligibility sentence into a rule" }, links, "naics")).toBeNull(); // the rule's gap, not the fact's
     expect(findingWay(SOURCE, links)).toBeNull();
     expect(findingWay(finding(), links)).toBeNull();
   });
@@ -40,7 +46,7 @@ describe("checkNeeds", () => {
     });
   });
   it("gives an owner or admin what only they do: a judgement that waits, a rule to approve, the grant's record", () => {
-    expect(checkNeeds([JUDGED], { unconfirmed: new Set([9]), judgementsWaiting: new Set([80]) }, links)).toEqual({ documents: {
+    expect(checkNeeds([JUDGED], { ...NO_FACTS, unconfirmed: new Set([9]), judgementsWaiting: new Set([80]) }, links)).toEqual({ documents: {
       words: "The project must be in a rural area: not settled yet. Next: An owner or admin confirms or rejects this judgement.", who: "owner_or_admin",
       action: { label: "An owner or admin confirms or rejects this judgement", href: `${links.application}#judge-80` } } });
     // a new judgement recorded over the one out of date waits for them too
@@ -51,6 +57,11 @@ describe("checkNeeds", () => {
       who: "owner_or_admin", action: { label: "Approve or reject this rule", href: links.requirements } });
     expect(checkNeeds([SOURCE], NO_FACTS, links).eligibility).toEqual({ words: "The grant's record is current and verified: not settled yet. Next: Refresh the record from its source.",
       who: "owner_or_admin", action: { label: "See what the check lists", href: `${links.application}#findings-heading` } });
+  });
+  it("links an answer that does not say enough to where it was asked", () => {
+    expect(checkNeeds([SHORT], { ...NO_FACTS, keys: new Map([[6, "naics"]]) }, links).eligibility).toEqual({ who: "you",
+      words: "Needs a NAICS code starting with 5415: The customer's full 6-digit NAICS code is missing. Next: Add the customer's full 6-digit NAICS code.",
+      action: { label: "Update in Organization", href: `${links.workspace}/onboarding/organization` } });
   });
   it("never names what does not hold the decision: a met rule, one that can be adjusted", () => {
     expect(checkNeeds([finding({ outcome: "met" }), finding({ outcome: "not_met", severity: "adjustable" }), finding({ severity: "adjustable", action: "Ask the funder" })], NO_FACTS, links)).toEqual({});
