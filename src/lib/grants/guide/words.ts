@@ -29,6 +29,20 @@ export const INELIGIBLE_STEP = {
   why: "A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client.",
 };
 
+// Phase 5 bridge B6 (B6-c): while the application is being written, a fact change can undo what the writing rests on: eligibility first, then the
+// brief, then the research
+export const CHECK_AGAIN = "Check eligibility again";
+export const WRITING_WHY = {
+  eligibility: "A fact changed while the application was being written, so the decision has to be made again. Next: the strategy brief, then the new research.",
+  ineligible: "A hard rule of this grant is not met, so the writing cannot go on. If the changed fact is wrong, correct it and check eligibility again. If it is right, withdraw the application and tell the client.",
+  brief: "A fact changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
+} as const;
+/** B6-d: from the release on nothing is reopened; this note only says what changed and the way back. */
+export const CHANGED_AFTER_RELEASE = {
+  client_review: "A fact changed after the client package was made. If it matters, send the writing back to drafting.",
+  ready_to_submit: "A fact changed after the client package was made. If it matters, withdraw the version first, then send the writing back to drafting.",
+} as const;
+
 // final review I-4: the writing step's title while the packet is blocked (its reason is the block's words, PACKET_BLOCK_WORDS)
 export const NOT_READY_FOR_WRITING = "Not ready for writing";
 export const CLOSED_DECIDE_NOTE = "Only Decline is possible now.";

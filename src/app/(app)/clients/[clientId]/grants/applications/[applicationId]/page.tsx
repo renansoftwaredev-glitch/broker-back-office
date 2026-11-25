@@ -21,6 +21,7 @@ import { TOLD_HOW } from "@/lib/grants/discovery/services";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { guideFor } from "@/lib/grants/guide/steps";
+import { CHANGED_AFTER_RELEASE } from "@/lib/grants/guide/words";
 import { withOpsSteps } from "@/lib/grants/ops/guide";
 import { opsNextStep, type Stage, writesHere } from "@/lib/grants/ops/next-step";
 import { getOpsSnapshot } from "@/lib/grants/ops/snapshot";
@@ -82,6 +83,8 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   const writing = writesHere(track, stage) ? await getWriting(client.id, app.id) : null;
   const writer = writing && writerGuide((await loadWriterSnapshot(supabase, writing, base, client.timezone)).snapshot);
   const steps = withOpsSteps(guideFor(snapshot), { track, stage, base, writer }, opsStep);
+  // bridge B6-d: from the release on nothing is reopened; a note says what changed, with the way back
+  const released = snapshot.brief.state === "stale" && (stage === "client_review" || stage === "ready_to_submit") ? stage : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
   // the customer's stored documents a disclosure may point to as its evidence (never a vault listing)
@@ -151,6 +154,13 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
           </span>
         }
       />
+
+      {released && (
+        <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+          {CHANGED_AFTER_RELEASE[released]}{" "}
+          {released === "client_review" ? <AppLink href={`${base}/writing#send-back`}>Open Writing</AppLink> : <AppLink href="#ops-versions">Open the versions</AppLink>}
+        </p>
+      )}
 
       <GuideSteps steps={steps} here={base} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
         openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />

@@ -12,6 +12,8 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
+import { WRITING_STAGES } from "@/lib/grants/guide/steps";
+import { CHANGED_AFTER_RELEASE } from "@/lib/grants/guide/words";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
 import { BACK_STAGES, sectionsLead, writerGuide } from "@/lib/grants/writer/guide/steps";
@@ -143,6 +145,10 @@ export default async function WritingPage({ params }: Props) {
   // otherwise the way back to drafting sits under the steps, closed, wherever the text can go back
   const sendBack = here !== "send-back" && BACK_STAGES.has(app.stage) && proposal !== null && !snapshot.outside;
   const released = steps.find((s) => s.n === 19)?.state === "done";
+  // Phase 5 bridge B6: what the research note says: while it is written, what comes first (B6-c); after the release, only that a fact changed (B6-d)
+  const changed = !input || snapshot.input?.current ? null
+    : WRITING_STAGES.includes(app.stage) ? (snapshot.blocked ? WRITER_WORDS.held[snapshot.blocked.block] : CHANGED)
+    : snapshot.changedAfterRelease ? CHANGED_AFTER_RELEASE[app.stage as keyof typeof CHANGED_AFTER_RELEASE] : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -170,7 +176,14 @@ export default async function WritingPage({ params }: Props) {
               </p>
             )}
             {!input && <p className="text-sm">The research is taken from the application when you start writing.</p>}
-            {input && !snapshot.input?.current && <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">{CHANGED}</p>}
+            {changed && (
+              <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+                {changed}
+                {snapshot.changedAfterRelease && <>{" "}
+                  {app.stage === "client_review" ? <AppLink href="#send-back">Send back to drafting</AppLink> : <AppLink href={`${base}#ops-versions`}>Open the versions</AppLink>}
+                </>}
+              </p>
+            )}
             {input && ai && (
               <p className="max-w-[70ch] text-sm">
                 <TermTip term="AI rule" tip="What the funder's documents say about using AI to write an application. It decides what may be done here." />:{" "}

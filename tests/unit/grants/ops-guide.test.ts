@@ -90,6 +90,24 @@ describe("withOpsSteps on the platform track", () => {
     expect(current(steps).map((s) => s.key)).toEqual(["documents"]);
     expect(steps.map((s) => s.key)).not.toContain("writing");
   });
+  // bridge B6-c: a fact changed while the application is written: eligibility, then the brief, then the research, one current step at a time
+  it("a fact changed while the application is written: eligibility again, then the brief, then the new research", () => {
+    for (const [w, way] of [[DRAFT, "Take the new research"], [REVIEW, "Send back to drafting"]] as const) {
+      const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"]) => on({ ...w, input: { current: false }, blocked: { block, way: null } });
+      const stale = { state: "stale", recommendation: null } as const;
+      const first = withOpsSteps(snap({ stage: w.stage, decision: "needs_verification", brief: stale }), held("not_eligible"), null);
+      expect(current(first).map((s) => [s.key, s.action?.label]), w.stage).toEqual([["eligibility", "Check eligibility again"]]);
+      const second = withOpsSteps(snap({ stage: w.stage, brief: stale }), held("brief_stale"), null);
+      expect(current(second).map((s) => [s.key, s.action?.label])).toEqual([["brief", "Build the brief again"]]);
+      const third = withOpsSteps(snap({ stage: w.stage }), on({ ...w, input: { current: false } }), null);
+      expect(current(third).map((s) => [s.blockedBy, s.action?.label])).toEqual([[WRITER_WORDS.researchChanged, way]]);
+    }
+  });
+  it("an ineligible application being written keeps its one step: check eligibility again, or withdraw", () => {
+    const only = snap({ stage: "drafting", decision: "ineligible" });
+    expect(withOpsSteps(only, on({ ...DRAFT, input: { current: false } }), lead)).toEqual(only);
+    expect(only[0]!.action?.label).toBe("Check eligibility again");
+  });
   it("a strategy approved as Decline keeps Phase 3's guide, which ends with Withdraw", () => {
     const declined = snap({ brief: { state: "approved", recommendation: "decline" } });
     expect(withOpsSteps(declined, on({ ...WAITS, blocked: { block: "recommendation_not_proceed", way: null } }), lead)).toEqual(declined);

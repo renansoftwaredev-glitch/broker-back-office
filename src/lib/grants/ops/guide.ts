@@ -53,9 +53,9 @@ export function withOpsSteps(guide: readonly GuideStep[], app: GuideOf, ops: Ops
   const started = first.state === "done";
   const opened = started || (first.action?.href.endsWith("#start") ?? false);
   // Phase 3's "Ready for writing" goes once Phase 4 offers Start writing, its steps say the rest; a block that holds live writing (a grant that
-  // closed, say) stays, and test data's own block does not stop its writing
+  // closed, say) stays while it is the step to do, and test data's own block does not stop its writing
   const testData = writer.some((s) => s.n === 20 && s.state === "blocked");
-  const steps = guide.filter((s) => s.key !== "writing" || !opened || (s.title === NOT_READY_FOR_WRITING && !testData));
+  const steps = guide.filter((s) => s.key !== "writing" || !opened || (s.state === "current" && s.title === NOT_READY_FOR_WRITING && !testData));
   const [write, review, release] = WRITING.map((part) => partView(part, writer, app.base)) as [GuideStep, GuideStep, GuideStep];
   const step = ops && opsView(ops);
   const prepares = ops !== null && PREPARES.has(ops.key);

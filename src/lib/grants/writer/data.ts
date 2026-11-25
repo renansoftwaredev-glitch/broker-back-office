@@ -4,8 +4,11 @@ import { dbFailure, type Supabase } from "@/lib/actions/common";
 import { one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
+import { WRITING_STAGES } from "@/lib/grants/guide/steps";
+import { CHANGED_AFTER_RELEASE } from "@/lib/grants/guide/words";
 import { getWriterPacket } from "@/lib/grants/handoff/packet";
 import { sha256Hex } from "@/lib/grants/research/split";
+import { BUILT } from "@/lib/grants/strategy-state";
 import { type PointsState, professionalPoints } from "./approve/points";
 import type { BasisKind, BudgetCategory, FundingSource } from "./budget/lines";
 import { CURRENCY_SELECT, currencyRow, inputCurrent } from "./contract/currency";
@@ -369,6 +372,13 @@ async function phase3Ready(supabase: Supabase, app: { id: number }): Promise<Wai
   }
 }
 
+// B6-d: whether the newest built strategy brief is out of date
+async function briefStale(supabase: Supabase, applicationId: number): Promise<boolean> {
+  const brief = row(await supabase.from("grant_strategy_briefs").select("status").eq("application_id", applicationId).in("status", [...BUILT])
+    .order("version", { ascending: false }).limit(1).maybeSingle(), "load the strategy brief");
+  return brief?.status === "stale";
+}
+
 export async function loadWriterSnapshot(supabase: Supabase, found: Writing, base: string, timeZone: string) {
   const { app, opportunity, proposal, input, sections, current } = found;
   const waits = !proposal && !input && opportunity?.data_origin === "live" && app.stage === "strategy_approval";
@@ -381,6 +391,8 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     proposal ? loadComplianceState(supabase, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
     waits ? phase3Ready(supabase, app) : null,
   ]);
+  // Phase 5 bridge B6-c: research that changed while the application is written may be held back by Phase 3 (eligibility, the brief)
+  const held = proposal && input && !fresh && opportunity?.data_origin === "live" && WRITING_STAGES.includes(app.stage) ? await phase3Ready(supabase, app) : ready;
   const inputId = proposal?.input_id ?? 0;
   const aiAllowed = ai?.scope === "full_drafting";
   const open = review?.open ?? [];
@@ -393,7 +405,7 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     outside: (app as Record<string, unknown>).prep_track === "outside", // Phase 5's column, read only when there (R-b)
     testData: [input?.data_origin, proposal?.data_origin, opportunity?.data_origin].some((o) => o !== undefined && o !== "live"),
     input: input ? { current: fresh } : ready?.ready ? { current: true } : null,
-    blocked: ready && !ready.ready ? ready.blocked : undefined,
+    blocked: held && !held.ready ? held.blocked : undefined,
     started: proposal !== null,
     scope: ai?.scope ?? "strategy_outline_review_only",
     planConfirmed: proposal?.plan_confirmed_at != null,
@@ -422,6 +434,7 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     pointsOpen: release?.points.filter((p) => p.by === null).length ?? 1,
     handChecksOpen: release?.handChecks.filter((c) => c.by === null).length ?? 1,
     released: release?.released != null,
+    changedAfterRelease: input !== null && !fresh && app.stage in CHANGED_AFTER_RELEASE && await briefStale(supabase, app.id),
   };
   return { snapshot, ai, budget, review, release };
 }

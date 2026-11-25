@@ -961,6 +961,8 @@ Only confirmed facts can be cited as verified facts. Unconfirmed facts are passe
 
 `grant_brief_approve` (owner or admin) requires: status `ready` (not `stale`, GR035); a recommendation within the cap; and, for `proceed`, the items of §13.3. Staff may remove a claim with a reason and add a claim with references before approval; added claims pass the same reference rules in SQL. Approval moves nothing by itself except the brief's status; the stage stays `strategy_approval` with the line "Ready for writing" (Phase 4), "Investigate further" with the open items listed, or "Declined" with Withdraw offered.
 
+Phase 5 bridge B6 (2026-11-25): while an application is being written on the platform (`drafting`, `internal_review`), a stale brief is built, submitted and approved again without moving the stage, eligibility first; see `2026-11-24-grant-operations-phase-5-bridges-b4-b5.md`.
+
 ## 11. The three assessments
 
 They sit in their own row under the three results of P12 §7.1 (status, eligibility decision, preparation time). None changes another, and none changes the eligibility decision. Each has a "How this is calculated" panel that prints the rule and this application's inputs from `grant_assessments.components`. All three are pure code (`src/lib/grants/assess/`), with no model call. Only confirmed facts count, and a document fact whose document was disposed of does not count (§18.3).

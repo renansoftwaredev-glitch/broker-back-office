@@ -11,7 +11,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => void refreshed.n++ }));
 vi.mock("@/lib/actions/grant-research", () => ({ startFunderResearch: vi.fn(async () => ({ ok: true, data: { documents: true, listings: 0, awardsBlocked: false, incomplete: false, limitReached: false } })) }));
 
-import { addClaim, startStrategy } from "@/lib/actions/grant-briefs";
+import { addClaim, approveBrief, requestBrief, startStrategy, submitBrief } from "@/lib/actions/grant-briefs";
 import { startFunderResearch } from "@/lib/actions/grant-research";
 import { failure, fake } from "./fake-supabase";
 
@@ -70,4 +70,26 @@ test("startStrategy: a refused move moves nothing and reads nothing after it", a
   expect(await startStrategy({ application_id: 5 })).toMatchObject({ ok: false });
   expect(fake.all("rpc.grant_profile_current")).toHaveLength(0);
   expect(refreshed.n).toBe(0);
+});
+
+// Phase 5 bridge B6: the database refuses a request, a submission or an approval it does not take (22023) for several reasons; the words name the one
+// that applies at the application's stage, with the step that works
+test("a brief refused while the application is being written, or after the release, says why and what to do", async () => {
+  const at = (stage: string) => {
+    fake.ok("grant_applications.select", { id: 5, client_id: 7, workspace_id: 6, opportunity_id: 11, stage, eligibility_decision: "eligible" });
+    fake.ok("grant_strategy_briefs.select", { id: 9, application_id: 5, status: "ready" });
+    for (const name of ["grant_brief_request", "grant_brief_submit", "grant_brief_approve"]) fake.fail(`rpc.${name}`, failure("22023"));
+  };
+  const approve = () => approveBrief({ brief_id: 9, recommendation: "proceed", note: "" });
+  for (const stage of ["drafting", "internal_review"]) {
+    at(stage);
+    expect(await requestBrief({ application_id: 5 })).toMatchObject({ error: "The strategy brief is in force, or waits for its approval. It is built again only once it is out of date or approved as Investigate further." });
+    expect(await submitBrief({ brief_id: 9 })).toMatchObject({ error: "Only a ready brief of an application in strategy work, or being written, is submitted for approval." });
+    expect(await approve()).toMatchObject({ error: "Submit the brief for approval first." });
+  }
+  for (const stage of ["client_review", "ready_to_submit"]) {
+    at(stage);
+    expect(await requestBrief({ application_id: 5 })).toMatchObject({ error: "The client package was made from the earlier brief. Send the writing back to drafting first." });
+    expect(await approve()).toMatchObject({ error: "The client package was made from the earlier brief. Send the writing back to drafting first." });
+  }
 });

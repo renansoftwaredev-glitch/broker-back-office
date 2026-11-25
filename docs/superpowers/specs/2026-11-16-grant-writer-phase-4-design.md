@@ -398,6 +398,8 @@ The input builder takes the section's plan notes, its criteria with weights and 
 
 On every Writing page load and before every model job and every approval, Phase 3's `packetIsCurrent` is asked (and, from S3, the SQL currency check of §16.3). When it is false the page says "The research changed. Take the new research to go on." and model jobs and approvals are refused (GR101). Taking the new research writes a new input. `grant_section_rebase` then writes, for each section, a `rebase` version: each cite whose ref key exists in the new input with the same text hash carries over; any other cite is removed and its sentence is flagged `source_changed`. The pure `rebaseBody(body, oldRefs, newRefs)` decides this, and its tests pin each case.
 
+Phase 5 bridge B6 (2026-11-25): when Phase 3 holds the new research back while the application is being written, the Writing page names what comes first (eligibility, then the strategy brief) and links it in place of "Take the new research"; see `2026-11-24-grant-operations-phase-5-bridges-b4-b5.md`.
+
 ## 11. The editable proposal workspace
 
 The Writing page lists the plan's sections with their status (not started, draft, flagged, over limit, done) and the guide on top. The section editor has:

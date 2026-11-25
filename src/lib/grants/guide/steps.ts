@@ -1,8 +1,8 @@
 // Phase 3 Task 36 (spec §13): the guided mode over one application's stored state. Pure; nothing here is stored but the sign-offs.
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import {
-  ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS, INELIGIBLE_STEP,
-  NOT_READY_FOR_WRITING, PACKET_BLOCK_WORDS, WITHDRAW_LABEL,
+  ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CHECK_AGAIN, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS, INELIGIBLE_STEP,
+  NOT_READY_FOR_WRITING, PACKET_BLOCK_WORDS, WITHDRAW_LABEL, WRITING_WHY,
 } from "./words";
 
 export const GUIDE_STEP_KEYS = ["profile", "documents", "rules", "eligibility", "disclosure", "research", "brief", "ask_client", "professional", "decide", "writing"] as const;
@@ -22,6 +22,8 @@ export type GuideSnapshot = {
   signoffs: { objectives: boolean; budget: boolean; professional: "none" | "reviewed" | "waived" };
   /** The brief's missing_evidence claims whose fact is still not usable and that have no evidence:<claim_id> sign-off. */
   openEvidence: number; professionalPoints: { key: string; text: string }[]; testData: boolean;
+  /** Prepared outside the platform (Phase 5's prep_track): the strategy steps and bridge B6 do not apply there. */
+  outside?: boolean;
 };
 
 type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
@@ -30,6 +32,9 @@ type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profil
 // strategy work (grant_application_stage_move) leaves the brief approved but not in force, and the guide reopens the brief step (T51-d I-4).
 const BRIEF_IN_FORCE = ["strategy_approval", "drafting", "internal_review", "client_review", "ready_to_submit"];
 const STRATEGY_WORK = ["discovered", "eligibility_review", "client_information_needed", "strategy_in_progress"];
+// Phase 5 bridge B6: being written on the platform, where a stale brief is built and approved again without moving the stage
+export const WRITING_STAGES: readonly string[] = ["drafting", "internal_review"];
+export const beingWritten = (s: { stage: string; outside?: boolean }) => WRITING_STAGES.includes(s.stage) && !s.outside;
 const movedBack = (s: Pick<GuideSnapshot, "stage" | "brief">) => s.brief.state === "approved" && STRATEGY_WORK.includes(s.stage);
 
 /** test_data first (ruling T41-a: test data is never decided Eligible, GR047), then the first failing condition in the order of the
@@ -62,14 +67,19 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     eligibility: app, disclosure: app, research: `${grants}/${s.opportunityId}/research`, brief: strategy, ask_client: strategy, professional: strategy, decide: strategy,
     writing: app,
   };
+  const writing = beingWritten(s);
   if (s.decision === "ineligible") {
-    return [{ key: "eligibility", ...INELIGIBLE_STEP, state: "current", who: "you", action: { label: WITHDRAW_LABEL, href: app }, blockedBy: null }];
+    return [{ key: "eligibility", ...INELIGIBLE_STEP, ...(writing && { why: WRITING_WHY.ineligible }), state: "current", who: "you",
+      action: { label: writing ? CHECK_AGAIN : WITHDRAW_LABEL, href: app }, blockedBy: null }];
   }
+  // B6-c: the writing rests on Eligible, so a decision that needs verification again comes first (test data is never decided Eligible, GR047)
+  const recheck = writing && s.decision === "needs_verification" && !s.testData;
+  const rebuild = writing && s.brief.state === "stale";
   const done: Record<GuideStepKey, boolean> = {
     profile: s.missingFactKeys.length === 0,
     documents: s.unconfirmedRuleFacts === 0,
     rules: s.reviewApproved,
-    eligibility: s.decision !== null,
+    eligibility: s.decision !== null && !recheck,
     disclosure: s.disclosureReviewed,
     research: s.profileState === "approved",
     brief: (s.brief.state === "ready" || s.brief.state === "approved") && !movedBack(s), // spec §15.4: the step to redo
@@ -83,13 +93,16 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   // final review I-4: while the packet is blocked the writing step says so, with the block's words as its reason; after an approved Decline in
   // force its action is Withdraw (on the application page), whatever block comes first (FR-1 fix round 1: a closed grant, test data)
   const block = packetBlock(s);
-  const words = (key: GuideStepKey) => (key === "writing" && block !== null ? { title: NOT_READY_FOR_WRITING, why: PACKET_BLOCK_WORDS[block] } : GUIDE_WORDS[key]);
+  const words = (key: GuideStepKey) => (key === "writing" && block !== null ? { title: NOT_READY_FOR_WRITING, why: PACKET_BLOCK_WORDS[block] }
+    : key === "eligibility" && recheck ? { title: CHECK_AGAIN, why: WRITING_WHY.eligibility }
+    : key === "brief" && rebuild ? { title: GUIDE_WORDS.brief.title, why: WRITING_WHY.brief } : GUIDE_WORDS[key]);
   const declined = s.brief.state === "approved" && s.brief.recommendation === "decline" && BRIEF_IN_FORCE.includes(s.stage);
   return keys.map((key, i): GuideStep => {
     let { why } = words(key);
     let label = ACTION_LABELS[key];
     let state: GuideStep["state"] = i < currentAt || currentAt === -1 ? "done" : i === currentAt ? "current" : "upcoming";
     let blockedBy: string | null = null;
+    if (key === "eligibility" && recheck) label = CHECK_AGAIN;
     if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
     if (key === "brief") label = s.brief.state === "stale" || movedBack(s) ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
     if (s.closed && i > keys.indexOf("eligibility") && key !== "writing") why = `${why} ${CLOSED_DECIDE_NOTE}`;

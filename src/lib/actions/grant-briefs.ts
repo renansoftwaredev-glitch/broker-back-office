@@ -21,6 +21,10 @@ const BRIEF_NOT_FOUND = "This strategy brief was not found. Open the Strategy pa
 const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
 const NO_DECISION = "Check eligibility before starting strategy work.";
 const NOT_IN_STRATEGY = "Start strategy research on this application before building its brief.";
+// Phase 5 bridge B6: while the application is being written, and from client review on
+const IN_FORCE = "The strategy brief is in force, or waits for its approval. It is built again only once it is out of date or approved as Investigate further.";
+const AFTER_RELEASE = "The client package was made from the earlier brief. Send the writing back to drafting first.";
+const WRITTEN: Readonly<Record<string, string>> = { drafting: IN_FORCE, internal_review: IN_FORCE, client_review: AFTER_RELEASE, ready_to_submit: AFTER_RELEASE };
 const NOTHING_TO_REBUILD = "This brief waits for its decision. It is built again only once it is out of date or approved as Investigate further.";
 // Task 42d (task-42c-review.md Minor 7): the page offers Research this funder only for research not started or stuck building, so the words
 // name no button: the page read again shows what to do next
@@ -97,7 +101,8 @@ export async function startStrategy(input: z.input<typeof applicationSchema>): P
 
 // "Build the strategy brief" (spec §10.2), after a yes in its dialog: a building brief and its first build_brief job. Fix round 1 (T37-c, M-1):
 // a brief waiting at strategy_approval that is out of date, or was approved as Investigate further, is built again by the database itself,
-// which moves the application back to strategy work in the same transaction once every guard passed, so a refused request moves nothing.
+// which moves the application back to strategy work in the same transaction once every guard passed, so a refused request moves nothing. Phase 5
+// bridge B6: at drafting and internal review on the platform such a brief is built again where the application stands.
 // Refusals (carry 6): no decision yet ("Check eligibility before starting strategy work."), not in strategy work or nothing to build again,
 // and the request's own codes in their words: GR050 (research not approved), GR051 (test research on a live grant), GR034, GR006, and GR058
 // (final review I-1 (b): a re-check of the application waits, "Being recalculated. Try again in a minute.").
@@ -107,7 +112,7 @@ export async function requestBrief(input: z.input<typeof applicationSchema>): Pr
     const app = await reachable(supabase, data.application_id);
     if (app.eligibility_decision === null) throw fail(NO_DECISION);
     const { data: id, error } = await supabase.rpc("grant_brief_request", { p_application_id: app.id });
-    if (error?.code === "22023") throw fail(app.stage === "strategy_approval" ? NOTHING_TO_REBUILD : NOT_IN_STRATEGY);
+    if (error?.code === "22023") throw fail(app.stage === "strategy_approval" ? NOTHING_TO_REBUILD : (WRITTEN[app.stage] ?? NOT_IN_STRATEGY));
     if (error) throw dbFailure(error, "ask for the strategy brief"); // GR050, GR051, GR034, GR006, GR058
     refresh();
     return { ok: true, data: { brief_id: id! } };
@@ -173,6 +178,7 @@ export async function removeClaim(input: z.input<typeof removeSchema>): Promise<
 const briefSchema = z.strictObject({ brief_id: recordId() });
 
 // "Submit for approval": a ready brief, its application moving to strategy_approval; the client's owners and admins are told (in the database).
+// Phase 5 bridge B6: while the application is being written it stays at its stage.
 // GR035 for a stale brief, GR034 and GR006 in their words.
 export async function submitBrief(input: z.input<typeof briefSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
@@ -180,7 +186,7 @@ export async function submitBrief(input: z.input<typeof briefSchema>): Promise<A
     const { brief, app } = await briefOf(supabase, data.brief_id);
     if (app.eligibility_decision === null) throw fail(NO_DECISION);
     const { error } = await supabase.rpc("grant_brief_submit", { p_brief_id: brief.id });
-    if (error?.code === "22023") throw fail("Only a ready brief of an application in strategy work is submitted for approval.");
+    if (error?.code === "22023") throw fail("Only a ready brief of an application in strategy work, or being written, is submitted for approval.");
     if (error) throw dbFailure(error, "submit the brief"); // GR035, GR034, GR006
     refresh();
     return { ok: true, data: { id: brief.id } };
@@ -194,14 +200,14 @@ const approveSchema = z.strictObject({
 });
 
 // "Approve" (an owner or admin): the person's recommendation, at or below the brief's cap. GR036, GR040, GR006, GR044, GR035 and GR004 in
-// their own words (carry 7). Nothing else moves: the stage stays strategy_approval.
+// their own words (carry 7). Nothing else moves: the stage stays strategy_approval, or (bridge B6) drafting or internal review.
 export async function approveBrief(input: z.input<typeof approveSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(approveSchema, input);
-    const { brief } = await briefOf(supabase, data.brief_id);
+    const { brief, app } = await briefOf(supabase, data.brief_id);
     const { error } = await supabase.rpc("grant_brief_approve", { p_brief_id: brief.id, p_recommendation: data.recommendation, p_note: data.note });
     if (error?.code === "GR044") throw invalid({ note: CODE_MESSAGES.GR044! });
-    if (error?.code === "22023") throw fail("Submit the brief for approval first.");
+    if (error?.code === "22023") throw fail(WRITTEN[app.stage] === AFTER_RELEASE ? AFTER_RELEASE : "Submit the brief for approval first.");
     if (error) throw dbFailure(error, "approve the brief");
     refresh();
     return { ok: true, data: { id: brief.id } };

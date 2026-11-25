@@ -181,6 +181,25 @@ describe("writerGuide (spec §17)", () => {
       .toMatchObject({ n: 17, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
   });
 
+  // Phase 5 bridge B6 (B6-c): while Phase 3 holds its research back, the step says what comes first and links Phase 3's own step; the take comes
+  // after (at drafting), or the way back to drafting (at internal review)
+  it("research that changed while Phase 3 holds it back: eligibility, then the brief, then the research, with Phase 3's step as the way", () => {
+    const again = { label: "Check eligibility again", href: base };
+    const brief = { label: "Build the brief again", href: `${base}/strategy` };
+    for (const stage of ["drafting", "internal_review"]) {
+      const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"], way: typeof again | null) =>
+        current(writerGuide({ ...PLANNED, stage, input: { current: false }, blocked: { block, way } }))[0]!;
+      expect(held("not_eligible", again), stage).toMatchObject({ action: again,
+        blockedBy: "The research changed. The customer is not marked eligible for this grant. Check eligibility again first, then build the strategy brief again and have it approved, then take the new research." });
+      expect(held("brief_stale", brief)).toMatchObject({ action: brief,
+        blockedBy: "The research changed. The strategy brief is out of date. Build it again and have it approved first, then take the new research." });
+      expect(held("brief_missing", brief).blockedBy).toBe("The research changed. The strategy brief is being built again. Have it approved when it is ready, then take the new research.");
+      expect(held("brief_not_approved", brief).blockedBy).toBe("The research changed. The strategy brief is not approved. Have it approved first, then take the new research.");
+      expect(held("grant_closed", null)).toMatchObject({ blockedBy: "The research changed. The grant is closed.", action: { label: "Open the application", href: base } });
+    }
+    for (const words of Object.values(WRITER_WORDS.held)) expect(words.startsWith("The research changed. ")).toBe(true);
+  });
+
   it("outside the platform, withdrawn, or before the strategy is approved: the step says so", () => {
     expect(current(writerGuide({ ...PLANNED, outside: true }))[0]).toMatchObject({ n: 14, blockedBy: WRITER_WORDS.outside, action: null });
     expect(current(writerGuide({ ...PLANNED, stage: "withdrawn" }))[0]).toMatchObject({ blockedBy: WRITER_WORDS.withdrawn, action: null });

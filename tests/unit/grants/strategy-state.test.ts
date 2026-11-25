@@ -80,8 +80,8 @@ describe("agencyFixOf", () => {
 });
 
 const ready: StrategyInput = {
-  stage: "strategy_in_progress", decision: "needs_verification", ended: false, archived: false, closed: false, profileState: "approved", admin: false,
-  brief: { status: "ready", recommendation: null, cap: "investigate", testData: false, professionalReview: null },
+  stage: "strategy_in_progress", decision: "needs_verification", outside: false, ended: false, archived: false, closed: false, profileState: "approved", admin: false,
+  brief: { status: "ready", recommendation: null, cap: "investigate", testData: false, professionalReview: null, submitted: false },
   pending: null, gaps: [{ id: 7, text: "Ask for a letter of support." }, { id: 8, text: "Confirm the payroll count." }], openGapIds: [8],
   confirmed: new Set(), points: ["cost_share"], professional: "none",
 };
@@ -122,6 +122,29 @@ describe("strategyState: the one primary action of each state", () => {
     expect(approved("investigate", { closed: true })).toBeNull();
     expect(approved("proceed")).toBeNull();
     expect(approved("decline")).toBeNull();
+  });
+  // Phase 5 bridge B6: while the application is being written on the platform, a stale brief is built, submitted and approved again where it stands
+  it("B6: builds, submits and approves again while the application is being written, eligibility first", () => {
+    for (const stage of ["drafting", "internal_review"]) {
+      const at = (o: Partial<StrategyInput>) => state({ stage, decision: "eligible", ...o }).primary;
+      expect(at({ brief: brief({ status: "stale" }) }), stage).toBe("build");
+      expect(at({ brief: brief({ status: "stale" }), profileState: "ready" })).toBeNull();
+      expect(at({ brief: brief({ status: "stale" }), decision: "needs_verification" })).toBeNull(); // eligibility is checked again first
+      expect(at({ brief: brief({ status: "stale", testData: true }), decision: "needs_verification" })).toBe("build"); // never decided Eligible
+      expect(at({ brief: brief({ status: "stale" }), outside: true })).toBeNull();
+      expect(at({ brief: brief({}) })).toBe("submit");
+      expect(at({ brief: brief({}), admin: true })).toBe("submit");
+      expect(at({ brief: brief({ submitted: true }) })).toBeNull();
+      expect(at({ brief: brief({ submitted: true }), admin: true })).toBe("approve");
+      expect(at({ brief: brief({ status: "approved", recommendation: "investigate" }) })).toBe("rebuild");
+      expect(at({ brief: brief({ status: "approved", recommendation: "proceed" }) })).toBeNull();
+    }
+  });
+  it("B6-d: from client review on nothing is built, submitted or approved here", () => {
+    for (const stage of ["client_review", "ready_to_submit", "submitted"]) {
+      for (const status of ["stale", "ready"]) expect(state({ stage, decision: "eligible", admin: true, brief: brief({ status, submitted: true }) }).primary, `${stage} ${status}`).toBeNull();
+      expect(state({ stage, decision: "eligible", brief: brief({ status: "approved", recommendation: "investigate" }) }).primary).toBeNull();
+    }
   });
   it("M-6: research still building counts as research, so it is never started again", () => {
     expect(state({ profileState: "building" }).researched).toBe(true);

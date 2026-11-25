@@ -1,4 +1,4 @@
-# Grant Phase 5 bridges B4 and B5 (design and plan)
+# Grant Phase 5 bridges B4, B5 and B6 (design and plan)
 
 Date: 2026-11-24. Branch `claude/grant-operations-p5`, after the merge of `merge/grant-p3` that holds Phase 4.
 Source rows: dependency map B4 and B5, contracts C-2 and C-5 (`2026-11-16-grant-platform-contracts-v1.md`), Phase 4's contract §12 on C-2 and C-5.
@@ -64,6 +64,35 @@ whole flow (where results land, who is told, what comes next); client-facing wor
   when they never had those stages (no row, no figure).
 - `grant_ops_analytics` re-created from its newest body in the same or the next migration (`20261125004100_grants_ops_bridge_analytics.sql`); `analytics.ts` schema and
   words; unit, pgTAP and the analytics e2e updated.
+
+## B6. A fact changed while the application is being written (no dead end)
+
+Found by the Phase 4 merge (2026-11-25 ruling): a fact edit at `drafting` or `internal_review` marks the strategy brief stale. The guide then said "Build the
+brief again" and the Writing page "Take the new research", and both were refused, so staff could only withdraw. Every screen must say a next step that works.
+
+### Decisions
+
+- **B6-a. On the platform track, a stale brief is built, submitted and approved again at `drafting` and `internal_review`** (`grant_brief_request`,
+  `grant_brief_submit`, `grant_brief_approve`, through `private.grant_brief_while_writing`) without moving the stage: no move, no event; each step keeps its
+  audit row and its notices (submitting tells the owners and admins; the approval tells the submitter and the assigned staff "Next: take the new research on
+  the Writing page."). Every other check stays: reach, owner or admin, submit before approve, GR035, the strategy guard (GR034, GR006, GR037, GR038), GR050,
+  GR051, GR058, GR036 (Eligible for the grant as it is, test data) and GR040 (the client's confirmations and the professional review of this build).
+- **B6-e. The submit step stays (added while building).** The ruling named the request and the approval. Without the submission no owner or admin would be told
+  the brief waits, so `grant_brief_submit` takes the two stages too, the approval there asks for it ("Submit the brief for approval first."), and the review queue
+  (`grant_review_counts`, the Review page) lists it. Cost if wrong: one more press for an owner who works alone.
+- **B6-f. A brief approved again as Investigate further may also be built again there (added while building)**, as at strategy approval; otherwise that approval would
+  be a new dead end. Cost if wrong: one more brief build.
+- **B6-b. Then "Take the new research" works** through Phase 4's take path (`grant_writer_input_take`, unchanged).
+- **B6-c. Eligibility first.** At those two stages on the platform track a decision that needs verification makes "Check eligibility again" the guide's step, then
+  the brief, then the research; an ineligible one keeps its one step and says what to do (correct the fact and check again, or withdraw). The application,
+  Strategy and Writing pages name that order and link it; the Writing page says what Phase 3 holds the research back for, with Phase 3's step as its way, in
+  place of a "Take the new research" that would be refused. Test data is never decided Eligible (GR047), so it is left out. The steps before eligibility in
+  Phase 3's guide (the profile, facts to confirm, the rules) still come before it: the check reads them.
+- **B6-d. Nothing is reopened from `client_review` on.** At `client_review` a stale brief shows a note on the three pages with the way back (Phase 4's move to
+  drafting); at `ready_to_submit` the note says to withdraw the version first; from `submitted` on nothing is shown.
+
+Migration `20261125004200_grants_brief_while_writing.sql`; pgTAP `grants_ops_brief_while_writing.test.sql`; unit tests of the guides and `strategyState`; e2e: Phase 4's
+live journey and the full journey use the real buttons. Cost if wrong: staff may approve a new brief mid-writing; the take path still makes them check the text again.
 
 ## Left out
 - B3 (C613): after the grant release, with Phase 3's review.

@@ -163,6 +163,44 @@ describe("an approved brief moved back to strategy work", () => {
   });
 });
 
+// Phase 5 bridge B6 (B6-c): a fact changed while the application is being written (drafting, internal review, on the platform)
+describe("guideFor while the application is being written (B6)", () => {
+  const WRITING = ["drafting", "internal_review"] as const;
+  it("makes eligibility the step to do first when the decision needs verification, then the brief", () => {
+    for (const stage of WRITING) {
+      const s = snap({ stage, decision: "needs_verification", brief: { state: "stale", recommendation: null } });
+      expect(nextStep(s), stage).toMatchObject({
+        key: "eligibility", title: "Check eligibility again", state: "current", action: { label: "Check eligibility again", href: BASE },
+        why: "A fact changed while the application was being written, so the decision has to be made again. Next: the strategy brief, then the new research.",
+      });
+      expect(step(s, "brief").state).toBe("upcoming");
+    }
+    const eligible = snap({ stage: "drafting", brief: { state: "stale", recommendation: null } });
+    expect(nextStep(eligible)).toMatchObject({
+      key: "brief", action: { label: BRIEF_AGAIN_LABEL, href: `${BASE}/strategy` },
+      why: "A fact changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
+    });
+  });
+  it("says what to do about an ineligible decision: check again, or withdraw", () => {
+    for (const stage of WRITING) {
+      const g = guideFor(snap({ stage, decision: "ineligible" }));
+      expect(g, stage).toHaveLength(1);
+      expect(g[0]).toMatchObject({
+        key: "eligibility", title: "This customer no longer meets a hard rule", state: "current", action: { label: "Check eligibility again", href: BASE },
+        why: "A hard rule of this grant is not met, so the writing cannot go on. If the changed fact is wrong, correct it and check eligibility again. If it is right, withdraw the application and tell the client.",
+      });
+    }
+  });
+  it("changes nothing at strategy approval, on the outside track, for test data (never decided Eligible, GR047), or with a decision in force", () => {
+    expect(step(snap({ decision: "needs_verification" }), "eligibility").state).toBe("done");
+    expect(step(snap({ stage: "drafting", decision: "needs_verification", outside: true }), "eligibility").state).toBe("done");
+    expect(step(snap({ stage: "drafting", decision: "needs_verification", testData: true }), "eligibility").state).toBe("done");
+    expect(step(snap({ stage: "drafting" }), "eligibility")).toMatchObject({ state: "done", title: "Check eligibility" });
+    expect(guideFor(snap({ stage: "drafting", decision: "ineligible", outside: true }))[0]!.action?.label).toBe("Withdraw");
+    expect(step(snap({ brief: { state: "stale", recommendation: null } }), "brief").why).toBe("Puts the funder's rules next to the customer's verified facts.");
+  });
+});
+
 describe("packetBlock", () => {
   it("returns each of the nine values for the state that causes it", () => {
     const b = (o: Partial<GuideSnapshot>) => packetBlock(snap(o));

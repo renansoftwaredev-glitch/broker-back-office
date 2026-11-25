@@ -30,7 +30,8 @@ export type WriterSnapshot = {
   outside: boolean; // prepared outside the platform (Phase 5's prep_track), where no Phase 4 move is allowed
   testData: boolean; // the research, its grant or the proposal is not live (fixture or simulated)
   input: { current: boolean } | null; // the research the writing is on (else the one waiting for Start writing); current: no newer research waits
-  blocked?: { block: PacketBlock; way: { label: string; href: string } | null }; // Phase 3's block on the research that waits (live, before Start writing), with its step's action
+  // Phase 3's block on the research that waits, with its step's action: live, before Start writing, or (B6-c) while the writing's research is not current
+  blocked?: { block: PacketBlock; way: { label: string; href: string } | null };
   started: boolean; // the writing started: a proposal exists
   scope: string; // what the funder's AI rule allows now: full_drafting, or strategy_outline_review_only
   planConfirmed: boolean;
@@ -42,6 +43,7 @@ export type WriterSnapshot = {
   pointsOpen: number; // professional points no counting review or waiver covers
   handChecksOpen: number; // "Check by hand" items no counting sign-off ticks
   released: boolean; // released to the client: a release was recorded and the stage is client review or later
+  changedAfterRelease?: boolean; // B6-d: the strategy brief went stale after the release (client review, ready to submit); a note only
 };
 
 const W = WRITER_WORDS;
@@ -102,6 +104,8 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     : s.stage === "withdrawn" ? { words: W.withdrawn, way: null }
     : !s.started && !s.input && s.blocked ? { words: PACKET_BLOCK_WORDS[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
     : !s.started && (!s.input || s.stage !== "strategy_approval") ? { words: W.notReady, way: act(W.actions.openApplication, s.base) }
+    // B6-c: Phase 3 holds the new research back, so its step comes first (eligibility, then the brief)
+    : s.started && s.input && !s.input.current && at < 20 && s.blocked ? { words: W.held[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
     : s.started && s.input && !s.input.current && at < 20 ? {
       words: W.researchChanged,
       way: s.stage === "drafting" ? act(W.actions.takeResearch, `${writing}#take-research`) : act(W.actions.sendBack, `${writing}#send-back`),
