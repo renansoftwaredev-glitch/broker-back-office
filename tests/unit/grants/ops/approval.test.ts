@@ -41,6 +41,14 @@ describe("approvalStatement", () => {
     expect(words).not.toMatch(/\b(odds|chances?|likel\w*|probab\w*|rates?|guarant\w*|ensure\w*|will be (?:funded|awarded|approved))\b/i);
   });
 
+  // bridge B4: a released client package is several files, with no page count to name
+  it("names a released client package without a page count", () => {
+    const words = approvalStatement({ ...input, fileName: "grant-package-1.zip", pages: null });
+    expect(words).toContain("(client package grant-package-1.zip, fingerprint 0123456789ab)");
+    expect(words).not.toContain("pages");
+    expect(words).not.toContain("null");
+  });
+
   it("shows only the first 12 characters of the fingerprint", () => {
     expect(approvalStatement(input)).toContain("fingerprint 0123456789ab)");
     expect(approvalStatement(input)).not.toContain(FINGERPRINT.slice(0, 13));

@@ -95,10 +95,10 @@ describe("writerGuide (spec §17)", () => {
     expect(at(CHECKED)).toMatchObject({ action: { label: "Release to the client", href: `${base}/writing/approve#release-heading` }, who: "owner_or_admin", blockedBy: null });
   });
 
-  it("step 20 names the client's approval, which Phase 5 records, and links only to Phase 4's own files (fix round 1, M6)", () => {
+  it("step 20 names the client's approval, which Phase 5 records, and links to it on the application page (Phase 5 bridge B4)", () => {
     const s = step(writerGuide(RELEASED), 20);
     expect(s).toMatchObject({ title: "Client approval and submission", who: "client", blockedBy: WRITER_WORDS.takesOver,
-      action: { label: "Open the client package", href: `${base}/writing/approve#files-heading` } });
+      action: { label: "Go to Versions and client approval", href: `${base}#ops-versions` } });
     expect(s.why).toContain("approves");
     expect(s.blockedBy).toContain("client's approval");
     for (let n = 12; n < 20; n++) expect(step(writerGuide(RELEASED), n).state).toBe("done");

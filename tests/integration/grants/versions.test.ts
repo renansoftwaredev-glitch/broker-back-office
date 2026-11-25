@@ -151,7 +151,7 @@ it("a version left being checked (its fingerprint step skipped) is checked when 
   const file = await uploaded(await pdf("Juniper Mills application, third try."));
   // the member's own begin with no fingerprint step after it, as a failed hash leaves it
   const versionId = ok(await staff.client.rpc("grant_version_begin", {
-    p_application_id: applicationId, p_grant_document_id: file.id, p_source: "outside_upload", p_export_ref: null as unknown as string,
+    p_application_id: applicationId, p_grant_document_id: file.id, p_source: "outside_upload", p_export_ref: null as unknown as number,
   }), "begin the version");
   expect((await version(versionId)).status).toBe("fingerprinting");
   as(staff);

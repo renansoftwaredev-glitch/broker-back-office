@@ -2199,14 +2199,14 @@ isOneToOne: false
                   ]
                 },"grant_application_versions": {
                   Row: {
-                    "application_id": number,"byte_size": number | null,"client_id": number,"created_at": string,"created_by": string | null,"export_ref": string | null,"file_name": string,"fingerprint": string | null,"grant_document_id": number,"id": number,"internal_approved_at": string | null,"internal_approved_by": string | null,"internal_note": string | null,"source": string,"status": string,"test_data": boolean,"updated_at": string,"version_no": number,"withdrawn_at": string | null,"withdrawn_by": string | null,"withdrawn_note": string | null,"workspace_id": number
+                    "application_id": number,"byte_size": number | null,"client_id": number,"created_at": string,"created_by": string | null,"export_ref": number | null,"file_name": string,"fingerprint": string | null,"grant_document_id": number,"id": number,"internal_approved_at": string | null,"internal_approved_by": string | null,"internal_note": string | null,"source": string,"status": string,"test_data": boolean,"updated_at": string,"version_no": number,"withdrawn_at": string | null,"withdrawn_by": string | null,"withdrawn_note": string | null,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "application_id": number,"byte_size"?: number | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"export_ref"?: string | null,"file_name": string,"fingerprint"?: string | null,"grant_document_id": number,"id"?: never,"internal_approved_at"?: string | null,"internal_approved_by"?: string | null,"internal_note"?: string | null,"source": string,"status"?: string,"test_data": boolean,"updated_at"?: string,"version_no": number,"withdrawn_at"?: string | null,"withdrawn_by"?: string | null,"withdrawn_note"?: string | null,"workspace_id": number
+                    "application_id": number,"byte_size"?: number | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"export_ref"?: number | null,"file_name": string,"fingerprint"?: string | null,"grant_document_id": number,"id"?: never,"internal_approved_at"?: string | null,"internal_approved_by"?: string | null,"internal_note"?: string | null,"source": string,"status"?: string,"test_data": boolean,"updated_at"?: string,"version_no": number,"withdrawn_at"?: string | null,"withdrawn_by"?: string | null,"withdrawn_note"?: string | null,"workspace_id": number
                   }
                   Update: {
-                    "application_id"?: number,"byte_size"?: number | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"export_ref"?: string | null,"file_name"?: string,"fingerprint"?: string | null,"grant_document_id"?: number,"id"?: never,"internal_approved_at"?: string | null,"internal_approved_by"?: string | null,"internal_note"?: string | null,"source"?: string,"status"?: string,"test_data"?: boolean,"updated_at"?: string,"version_no"?: number,"withdrawn_at"?: string | null,"withdrawn_by"?: string | null,"withdrawn_note"?: string | null,"workspace_id"?: number
+                    "application_id"?: number,"byte_size"?: number | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"export_ref"?: number | null,"file_name"?: string,"fingerprint"?: string | null,"grant_document_id"?: number,"id"?: never,"internal_approved_at"?: string | null,"internal_approved_by"?: string | null,"internal_note"?: string | null,"source"?: string,"status"?: string,"test_data"?: boolean,"updated_at"?: string,"version_no"?: number,"withdrawn_at"?: string | null,"withdrawn_by"?: string | null,"withdrawn_note"?: string | null,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -2220,6 +2220,12 @@ isOneToOne: false
       columns: ["workspace_id","application_id"]
 isOneToOne: false
       referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_application_versions_workspace_id_export_ref_fkey"
+      columns: ["workspace_id","export_ref"]
+isOneToOne: false
+      referencedRelation: "grant_exports"
       referencedColumns: ["workspace_id","id"]
     },{
       foreignKeyName: "grant_application_versions_workspace_id_grant_document_id_fkey"
@@ -8896,10 +8902,13 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: number
                            },
 "grant_version_begin":
-{ Args: { "p_application_id": number,"p_export_ref": string,"p_grant_document_id": number,"p_source": string }; Returns: number
+{ Args: { "p_application_id": number,"p_export_ref": number,"p_grant_document_id": number,"p_source": string }; Returns: number
                            },
 "grant_version_fingerprint_set":
 { Args: { "p_byte_size": number,"p_fingerprint": string,"p_version_id": number }; Returns: undefined
+                           },
+"grant_version_from_release":
+{ Args: { "p_application_id": number,"p_export_id": number }; Returns: number
                            },
 "grant_version_internal_approve":
 { Args: { "p_note": string,"p_version_id": number }; Returns: undefined

@@ -93,8 +93,8 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     17: act(W.actions.points, `${approve}#points-heading`),
     18: act(W.actions.handChecks, `${approve}#hand-checks-heading`),
     19: act(W.actions.release, `${approve}#release-heading`),
-    // the client's approval is Phase 5's (contract §12): named, never linked; fix round 1 (M6): Phase 4's own files, where the package is
-    20: act(W.actions.files, `${approve}#files-heading`),
+    // the client's approval is Phase 5's: its section of the application page (Phase 5 bridge B4)
+    20: act(W.actions.approval, `${s.base}#ops-versions`),
   };
 
   const at = ([12, 13, 14, 15, 16, 17, 18, 19, 20] as const).find((n) => !done[n]);

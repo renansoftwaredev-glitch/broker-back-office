@@ -18,9 +18,10 @@ const base: OpsSnapshot = {
   closedOutOn: null,
   testData: false,
   deadline: { at: null, date: "2029-06-29", tz: "America/New_York" },
+  releasedPackage: null,
 };
 const snap = (over: Partial<OpsSnapshot>): OpsSnapshot => ({ ...base, ...over });
-const approved = { id: 3, versionNo: 1, status: "internal_approved" as const, fingerprint: "a".repeat(64) };
+const approved = { id: 3, versionNo: 1, status: "internal_approved" as const, fingerprint: "a".repeat(64), source: "outside_upload" as const };
 
 describe("opsNextStep", () => {
   it("no lead: choose_lead", () => {
@@ -152,5 +153,35 @@ describe("opsNextStep", () => {
       expect(s.href).toMatch(/^#ops-[a-z]+$/);
       expect(`${s.title} ${s.why}`).not.toMatch(/\b(promise|chance|odds|likely|guarantee|AI)\b/i);
     }
+  });
+});
+
+// bridge B4: the released client package is the version the client approves
+describe("opsNextStep after Phase 4's release", () => {
+  const released = { ...approved, source: "platform_export" as const };
+  const waiting = { exportId: 9, next: true };
+  it("B4-c: the released package that is no version yet comes before anything else, for an owner or admin", () => {
+    for (const currentVersion of [null, released]) { // none yet, or the version of an earlier release
+      const s = snap({ prepTrack: null, currentVersion, releasedPackage: waiting });
+      expect(opsNextStep(s, "client_review", "owner")).toMatchObject({ key: "register_version", title: "Use the released package", who: "you", href: "#ops-versions" });
+      expect(opsNextStep(s, "client_review", "staff")).toMatchObject({ title: "Use the released package", who: "owner_or_admin" });
+    }
+    // a file uploaded by hand after the release stays the client's file (B4-f)
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: approved, releasedPackage: { exportId: 9, next: false } }), "client_review", "owner")).toMatchObject({ key: "get_client_approval" });
+    // only at client review: the stage is gone once the writing went back
+    expect(opsNextStep(snap({ prepTrack: null, releasedPackage: waiting }), "drafting", "owner")).toBeNull();
+  });
+  it("B4-a: a registered package goes straight to the client's written approval", () => {
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: released }), "client_review", "staff")).toMatchObject({ key: "get_client_approval", who: "ask_client" });
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: { ...released, status: "registered" } }), "client_review", "owner")).toMatchObject({ key: "approve_inside" });
+  });
+  it("changes the client asks for on a released package are made in the writing, then released again", () => {
+    const asked = { state: "changes_requested" as const, approvalId: 4 };
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: released, approval: asked }), "client_review", "staff"))
+      .toMatchObject({ key: "register_version", title: "Change the text and release it again", who: "you" });
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: approved, approval: asked }), "client_review", "staff")).toMatchObject({ title: "Upload the changed file" });
+    // back at drafting the writing steps lead; the earlier release's version says nothing there
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: released, approval: asked }), "drafting", "staff")).toBeNull();
+    expect(opsNextStep(snap({ prepTrack: null, currentVersion: released }), "internal_review", "staff")).toBeNull();
   });
 });

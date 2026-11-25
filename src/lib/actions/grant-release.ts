@@ -6,6 +6,7 @@ import type { Json } from "@/lib/database.types";
 import { stripBidi } from "@/lib/bidi";
 import { findSensitive } from "@/lib/funding/sensitive";
 import { APPLICATION_NOT_FOUND, moveRefusal, NO_PROPOSAL, NOTE_WORDS, OUTSIDE_PLATFORM } from "@/lib/grants/writer/approve/refusals";
+import { type ReleasedVersion, versionFromRelease } from "@/lib/grants/ops/version-file";
 import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput } from "@/lib/grants/writer/contract/packet-v1";
 import { countsNow, loadComplianceState, loadExportRows, PACKAGE_SIGNOFF_KINDS, versionsHashOf } from "@/lib/grants/writer/data";
@@ -117,9 +118,11 @@ function releaseName(user: { email?: string | null; user_metadata?: Record<strin
 // GR113), and on the same versions the package names (fix round 1 M2); and integrityReport (in buildExport) on every current version,
 // review_suggestion ones too, with the current budget's lines (T17-b), refusing on any failure. Then the export (grant_export_create runs
 // every release check again, T22-a), stored once (storeClientPackage, the vault's sealed store), and the move, named that export (T23-a:
-// it takes only this one, once), which records internal_review_passed and client_release_approved and tells the workspace's staff. The
-// client approves and submits it in Phase 5; we never submit for them.
-export async function releaseToClient(clientId: number, applicationId: number, note: string): Promise<ActionResult<{ export_id: number }>> {
+// it takes only this one, once), which records internal_review_passed and client_release_approved and tells the workspace's staff. Phase 5
+// bridge B4: then the package becomes the version the client approves (versionFromRelease: registered, fingerprinted, approved inside the agency by
+// this person with this note); a failure there never undoes the release, and `words` says what is left to do. The client approves and
+// submits it; we never submit for them.
+export async function releaseToClient(clientId: number, applicationId: number, note: string): Promise<ActionResult<{ export_id: number } & ReleasedVersion>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(releaseSchema, { client_id: clientId, application_id: applicationId, note });
     await reachable(supabase, data.client_id, data.application_id);
@@ -200,7 +203,8 @@ export async function releaseToClient(clientId: number, applicationId: number, n
       p_application_id: app.id, p_to_stage: "client_review", p_note: data.note, p_export_id: exportId,
     });
     if (moveError) throw await moveRefusal(supabase, proposal.id, moveError);
+    const { version, words } = await versionFromRelease(supabase, app.id, exportId, data.note);
     refresh();
-    return { ok: true, data: { export_id: exportId } };
+    return { ok: true, data: { export_id: exportId, version, words } };
   });
 }

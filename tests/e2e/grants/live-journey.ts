@@ -659,6 +659,10 @@ end $$`);
     await axe(page);
     await sure.getByRole("button", { name: "Yes, release it" }).click();
     await expect(section).toContainText("Released to the client on", { timeout: 60_000 });
+    // bridge B4: the package is a version already, said once in the page's status line and kept in the section, with the link to what comes next
+    await expect(page.getByRole("status").filter({ hasText: "Released to the client. The released package is version 1, approved inside the agency." })).toBeVisible();
+    await expect(section).toContainText("The package is version 1 of the application, approved inside the agency.");
+    await expect(section.getByRole("link", { name: "Go to Versions and client approval" })).toHaveAttribute("href", `${application()}#ops-versions`);
     await expect(page.getByText("Stage: Client review")).toBeVisible();
     expect(one(`select stage from grant_applications where id = ${j.appId}`)).toEqual({ stage: "client_review" });
     const stored = one<{ id: number; content_hash: string; workspace_id: number; kind: string }>(`select e.id, e.content_hash, d.workspace_id, d.kind
@@ -666,6 +670,21 @@ end $$`);
       where p.application_id = ${j.appId} and e.purpose = 'client_package' order by e.id desc limit 1`);
     expect(stored).toMatchObject({ workspace_id: j.workspaceId, kind: "platform_export" });
     return stored;
+  }
+
+  // the application page after the release (bridge B4): version 1 is the package, approved inside the agency by the owner with the release's note, and
+  // the guide asks for the client's written approval; there is nothing left to upload or to use
+  async function versionOfRelease(page: Page, name?: string) {
+    await applicationGuide(page, "Get the client's written approval", "Go to Versions and client approval", name);
+    const versions = region(page, "Versions and client approval");
+    const first = versions.getByRole("list", { name: "Versions" }).getByRole("listitem", { name: "Version 1" });
+    await expect(first).toContainText(/Written on the platform · grant-package-\d+\.zip/);
+    await expect(first).toContainText(/Fingerprint: [0-9a-f]{12}/, { useInnerText: true });
+    await expect(first).toContainText(`Approved inside the agency by ${o.ownerEmail}`);
+    await expect(first).toContainText(RELEASE_NOTE);
+    await expect(first.getByRole("link", { name: "Files on the Release page" })).toBeVisible();
+    await expect(versions.getByRole("button", { name: "Use the released package" })).toHaveCount(0);
+    await expect(versions).toContainText(/client package grant-package-\d+\.zip, fingerprint [0-9a-f]{12}/); // the approval wording names the package, no page count
   }
 
   // downloads the client package from the page's Files and returns its entries; its bytes are the stored ones
@@ -684,6 +703,6 @@ end $$`);
   }
 
   return { j, application, writing, strategy, current, steps, applicationGuide, work, seedRows, seedApplication, teardown, asOwner, buildBrief, confirmAndSubmit, approveProceed,
-    prepare, startWriting, wayBack, draft, budget, review, internalReview, release, downloadPackage };
+    prepare, startWriting, wayBack, draft, budget, review, internalReview, release, versionOfRelease, downloadPackage };
 }
 export type LiveJourney = ReturnType<typeof liveJourney>;

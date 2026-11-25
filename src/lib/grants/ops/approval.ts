@@ -8,7 +8,7 @@ export type ApprovalStatementInput = {
   funder: string;
   grantTitle: string;
   fileName: string;
-  pages: number;
+  pages: number | null; // null: a released client package, several files in one (bridge B4)
   fingerprint: string; // the version's SHA-256 hex; the words show its first 12 characters
   company: string;
   agencyName: string;
@@ -19,7 +19,8 @@ export type ApprovalStatementInput = {
 export function approvalStatement(v: ApprovalStatementInput): string {
   if (!/^[0-9a-f]{64}$/.test(v.fingerprint)) throw new Error("A version's fingerprint is 64 hex characters");
   return (
-    `I have read version ${v.versionNo} of our application to ${v.funder} for "${v.grantTitle}" (file ${v.fileName}, ${v.pages} pages, ` +
+    `I have read version ${v.versionNo} of our application to ${v.funder} for "${v.grantTitle}" ` +
+    (v.pages === null ? `(client package ${v.fileName}, ` : `(file ${v.fileName}, ${v.pages} pages, `) +
     `fingerprint ${v.fingerprint.slice(0, 12)}). I approve it for submission on behalf of ${v.company}. I am authorized to approve it. ` +
     `To the best of my knowledge the information in it is true. I understand that ${v.agencyName} helps prepare the application, does not ` +
     `submit or certify it for us, and does not promise any result.`

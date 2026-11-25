@@ -112,30 +112,30 @@ select lives_ok($$insert into ids select 'v1', grant_version_begin(pg_temp.id('a
 reset role;
 select is((select row(status, version_no, fingerprint, byte_size, file_name, source, export_ref, test_data, client_id, workspace_id, created_by)::text
            from pg_temp.v('v1')),
-  (select row('fingerprinting', 1, null::text, null::int, 'x-one-1.pdf', 'outside_upload', null::text, false, f, pg_temp.id('Wx'),
+  (select row('fingerprinting', 1, null::text, null::int, 'x-one-1.pdf', 'outside_upload', null::bigint, false, f, pg_temp.id('Wx'),
               '44444444-4444-4444-4444-444444444444'::uuid)::text from fx),
   'version 1 waits in fingerprinting, with the stored file''s name, live data and its writer');
 select is(private.grant_version_current(pg_temp.id('app')), pg_temp.id('v1'), 'it is the current version');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select lives_ok($$insert into ids select 'v2', grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-two'), 'platform_export', 'export-42')$$,
-  'a second version (a platform export with its export id)');
+select lives_ok($$insert into ids select 'v2', grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-two'), 'outside_upload', null)$$,
+  'a second version');
 reset role;
-select is((select row(status, version_no, export_ref)::text from pg_temp.v('v2')), row('fingerprinting', 2, 'export-42')::text, 'is version 2');
+select is((select row(status, version_no, export_ref)::text from pg_temp.v('v2')), row('fingerprinting', 2, null::bigint)::text, 'is version 2');
 select is((pg_temp.v('v1')).status, 'superseded', 'and supersedes version 1');
 select is(private.grant_version_current(pg_temp.id('app')), pg_temp.id('v2'), 'the newest version is the current one');
 select is((select count(*) from audit_log where action = 'grant_version.begin' and object_type = 'grant_version'), 2::bigint, 'each begin is audited');
 select is((select after from audit_log where action = 'grant_version.begin' and object_id = pg_temp.id('v2')::text),
-  jsonb_build_object('application_id', pg_temp.id('app'), 'version_no', 2, 'source', 'platform_export', 'grant_document_id', pg_temp.id('d_x-two'),
+  jsonb_build_object('application_id', pg_temp.id('app'), 'version_no', 2, 'source', 'outside_upload', 'grant_document_id', pg_temp.id('d_x-two'),
                      'superseded', array[pg_temp.id('v1')]), 'with what it superseded (ids only)');
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'platform_export', null)$$, '22023', null,
   'a platform export needs its export id');
-select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'platform_export', '   ')$$, '22023', null,
-  'a blank one is none');
-select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'outside_upload', 'export-1')$$, '22023', null,
+select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'platform_export', 42)$$, '22023', null,
+  'a made-up one is refused (bridge B4: grants_ops_bridge_releases.test.sql)');
+select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'outside_upload', 1)$$, '22023', null,
   'an upload has no export id');
 select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'email', null)$$, '22023', null,
   'a source outside the list is refused');
@@ -415,8 +415,8 @@ set local role anon;
 select throws_ok($$select count(*) from grant_application_versions$$, '42501', null, 'anonymous callers read nothing');
 reset role;
 
-select is(array[has_function_privilege('anon', 'public.grant_version_begin(bigint, bigint, text, text)', 'execute'),
-                has_function_privilege('authenticated', 'public.grant_version_begin(bigint, bigint, text, text)', 'execute'),
+select is(array[has_function_privilege('anon', 'public.grant_version_begin(bigint, bigint, text, bigint)', 'execute'),
+                has_function_privilege('authenticated', 'public.grant_version_begin(bigint, bigint, text, bigint)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_version_internal_approve(bigint, text)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_version_withdraw(bigint, text)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_version_fingerprint_set(bigint, text, int)', 'execute'),

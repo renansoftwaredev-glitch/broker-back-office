@@ -185,7 +185,7 @@ The application shows "6 of 9 required items ready". "Ready" means `accepted` or
 |---|---|
 | `client_id`, `workspace_id`, `application_id`, `version_no` | `unique (application_id, version_no)` |
 | `source` | `outside_upload` or `platform_export` (Phase 4, C-2) |
-| `export_ref` | Phase 4's export id as text; null for an upload. Becomes a foreign key in the bridge (C-5) |
+| `export_ref` | The released client package's `grant_exports.id` (bigint, foreign key, one version per export; bridge B4); null for an upload |
 | `grant_document_id` | The stored file, workspace-bound as in §5.3 |
 | `fingerprint` | SHA-256 hex of the stored object; null while being computed |
 | `byte_size`, `file_name` | As stored |

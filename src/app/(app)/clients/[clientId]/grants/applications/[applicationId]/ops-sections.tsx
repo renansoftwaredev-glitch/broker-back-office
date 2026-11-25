@@ -25,6 +25,7 @@ import { OutcomeSection } from "./outcome-section";
 import { SubmissionSection } from "./submission-section";
 import { type MilestoneView, TeamDates } from "./team-dates";
 import { VersionsSection } from "./versions-section";
+import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
 
 // Grant platform Phase 5 Task 11 (spec §9, §10; contract C-3): the application page's operations sections, read under the caller's row-level
 // security (loadOps) and rendered in the house Section cards: "What happens next" from opsNextStep, then Team and dates, Documents checklist,
@@ -94,7 +95,8 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   // the workspace's stored documents; a version's own file is never evidence, a receipt or a notice (ruling T7-a)
   const versionFiles = new Set(data.versions.map((v) => v.grant_document_id));
   const docName = (id: number | null) => (id === null ? null : (data.documents.get(id)?.file_name ?? "a document no longer listed"));
-  const stored = [...data.documents.values()].filter((d) => d.status === "stored");
+  // bridge B4: a client package made here becomes a version through its release, never by hand, and is never evidence, a receipt or a notice
+  const stored = [...data.documents.values()].filter((d) => d.status === "stored" && d.kind !== PLATFORM_EXPORT_KIND);
   const docOption = (d: (typeof stored)[number]) => [String(d.vault_document_id), `${d.file_name} · ${DOC_KIND_LABELS[d.kind as GrantDocKind] ?? "Other"}`] as const;
   const others: Option[] = stored.filter((d) => !versionFiles.has(d.vault_document_id)).map(docOption);
 
@@ -111,8 +113,10 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
     ? `The funder states no time for the deadline, so each planned date is due at 9:00 AM, ${zoneWords(s.deadline.tz)} time, on its day.`
     : null;
 
-  const pages = current ? data.documents.get(current.grant_document_id)?.pages : null;
-  const statement = current?.status === "internal_approved" && current.fingerprint && pages && agency
+  // bridge B4: a released package is several files, so its approval wording names no page count
+  const fromRelease = current?.source === "platform_export";
+  const pages = current && !fromRelease ? (data.documents.get(current.grant_document_id)?.pages ?? null) : null;
+  const statement = current?.status === "internal_approved" && current.fingerprint && (fromRelease || pages) && agency
     ? approvalStatement({
         versionNo: current.version_no, funder: record.funder_name?.trim() || "the funder", grantTitle: record.title, fileName: current.file_name, pages,
         fingerprint: current.fingerprint, company: workspace.company, agencyName: agency.name,
@@ -189,7 +193,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
             files={stored.filter((d) => !versionFiles.has(d.vault_document_id)).map(docOption)}
             documentsHref={`/clients/${clientId}/grants/customers/${workspace.id}/documents`}
             versions={data.versions.map((v) => ({
-              id: v.id, no: v.version_no, source: v.source === "platform_export" ? "Platform export" : "Uploaded file", file: v.file_name,
+              id: v.id, no: v.version_no, source: v.source === "platform_export" ? "Written on the platform" : "Uploaded file", file: v.file_name,
               fingerprint: v.fingerprint?.slice(0, 12) ?? null, status: v.status as VersionStatus, registered: `Registered ${formatDateTime(v.created_at, timeZone)}`,
               internal: v.internal_approved_at
                 ? `Approved inside the agency by ${person(v.internal_approved_by)}, ${formatDateTime(v.internal_approved_at, timeZone)}${v.internal_note ? `: ${v.internal_note}` : ""}`
@@ -197,11 +201,14 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
               withdrawn: v.withdrawn_note ? `Withdrawn: ${v.withdrawn_note}` : null, testData: v.test_data, current: v.id === current?.id,
             }))}
             checklistIncomplete={s.checklist.ready < s.checklist.required}
+            released={s.releasedPackage}
+            rewriteHref={stage === "client_review" && fromRelease && s.approval.state === "changes_requested" ? `/clients/${clientId}/grants/applications/${app.id}/writing#send-back` : null}
+            packageHref={fromRelease ? `/clients/${clientId}/grants/applications/${app.id}/writing/approve#files-heading` : null}
             statement={statement}
             statementNote={stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !statement
               ? "The approval wording names the file's page count, which is not counted yet. Have the file read on the Documents tab before sending it for e-signature, or record the client's signed form or saved email."
               : null}
-            canDecide={stage === "client_review" && current?.status === "internal_approved" && !data.inForce}
+            canDecide={stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !s.releasedPackage?.next}
             canRevoke={stage === "client_review" || stage === "ready_to_submit"}
             approvals={[...data.approvals].reverse().map((a) => ({
               id: a.id, inForce: a.id === data.inForce?.id, testData: a.test_data, note: a.note,

@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useId, useRef, useState } from "react";
+import { useActionStatus } from "@/components/action-status";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
@@ -109,6 +110,7 @@ export function ReleaseForm({ clientId, applicationId, primary }: { clientId: nu
   const dialog = useRef<HTMLDialogElement>(null);
   const note = useRef("");
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const say = useActionStatus(); // bridge B4: the form leaves the page once it released; what became of the package is said in the page's status line
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     note.current = String(new FormData(event.currentTarget).get("note") ?? "");
@@ -117,7 +119,10 @@ export function ReleaseForm({ clientId, applicationId, primary }: { clientId: nu
   async function confirm() {
     const done = await submit(() => releaseToClient(clientId, applicationId, note.current));
     dialog.current?.close(); // a refusal shows under the form, by its field when it is the note's
-    if (done) formRef.current?.reset();
+    if (done) {
+      formRef.current?.reset();
+      say?.(`Released to the client. ${done.words}`);
+    }
   }
   return (
     <form ref={formRef} aria-label="Release to the client" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} className="flex min-w-0 max-w-2xl flex-col gap-3">
@@ -130,7 +135,8 @@ export function ReleaseForm({ clientId, applicationId, primary }: { clientId: nu
       <ConfirmDialog dialogRef={dialog} title="Release to the client?" confirmLabel="Yes, release it" busy={busy} error={null} onConfirm={() => void confirm()}>
         <p className="text-sm">
           The client package is made from the current text and budget, checked again, and kept with the client&apos;s documents. The application moves
-          to client review, and your team is told. Nothing is sent to the client from here.
+          to client review, and your team is told. The package becomes the version the client approves, approved inside the agency by you. Nothing is
+          sent to the client from here.
         </p>
       </ConfirmDialog>
     </form>

@@ -1,7 +1,7 @@
-// Grant platform Phase 5: the read model other phases use (contract C-3, v1.1) and the closed lists of spec §5.2 to §5.7. Adding a field
+// Grant platform Phase 5: the read model other phases use (contract C-3, v1.2) and the closed lists of spec §5.2 to §5.7. Adding a field
 // is a minor change; removing or renaming one is a major one.
 
-export const OPS_CONTRACT_VERSION = "1.1"; // 1.1 (Task 11): OpsSnapshot.deadline added
+export const OPS_CONTRACT_VERSION = "1.2"; // 1.1 (Task 11): OpsSnapshot.deadline added; 1.2 (bridge B4): releasedPackage and currentVersion.source added
 
 export type MilestoneKind = "internal" | "client_documents" | "client_approval" | "submit_by" | "follow_up" | "report_due";
 export type PackageKind = "attachment" | "form" | "letter" | "registration" | "budget" | "narrative" | "other";
@@ -25,7 +25,7 @@ export type OpsSnapshot = {
   prepTrack: "platform" | "outside" | null;
   milestones: { id: number; kind: MilestoneKind; dueAt: string; dueTz: string; done: boolean; assigneeId: string | null }[];
   checklist: { required: number; ready: number; missing: number; expiring: number };
-  currentVersion: { id: number; versionNo: number; status: VersionStatus; fingerprint: string | null } | null;
+  currentVersion: { id: number; versionNo: number; status: VersionStatus; fingerprint: string | null; source: "outside_upload" | "platform_export" } | null;
   approval: { state: "none" | "waiting" | "approved" | "changes_requested"; approvalId: number | null };
   submission: { id: number; submittedAt: string; onTime: boolean | null } | null;
   outcome: { decision: OutcomeDecision; decidedOn: string; amountAwardedCents: number | null } | null;
@@ -34,6 +34,9 @@ export type OpsSnapshot = {
   // the funder's deadline as private.grant_ops_deadline gives it (ruling T2-b): the instant when its time is known, its day (YYYY-MM-DD) in
   // its zone, the zone (America/New_York when the record names none); null when the grant states no date (rolling or none)
   deadline: { at: string | null; date: string; tz: string } | null;
+  // bridge B4 (B4-c): at client review on the platform track, the newest released client package while no version holds it; next: it comes before the
+  // version the application has (none, or one registered before this release)
+  releasedPackage: { exportId: number; next: boolean } | null;
 };
 
 export type OpsStepKey =

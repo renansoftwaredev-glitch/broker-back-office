@@ -13,7 +13,7 @@ export const GRANT_DOC_KINDS = [
   "support_letter", "other",
 ] as const;
 export type GrantDocKind = (typeof GRANT_DOC_KINDS)[number];
-export const DOC_KIND_LABELS: Record<GrantDocKind, string> = {
+export const DOC_KIND_LABELS: Record<GrantDocKind | typeof PLATFORM_EXPORT_KIND, string> = {
   business_plan: "Business plan",
   financial_statement: "Financial statement",
   project_budget: "Project budget",
@@ -24,6 +24,7 @@ export const DOC_KIND_LABELS: Record<GrantDocKind, string> = {
   impact_report: "Impact report",
   support_letter: "Support letter",
   other: "Other",
+  [PLATFORM_EXPORT_KIND]: "Released client package", // Phase 5 bridge B4: never an upload kind
 };
 
 // a person's identity and credit records and the credit repair files never go to a grant workspace (grant_document_link, ruling T2-a)

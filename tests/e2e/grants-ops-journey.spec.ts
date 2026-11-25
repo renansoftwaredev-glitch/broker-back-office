@@ -14,8 +14,8 @@ import { addMemberToAgency, deleteUserByEmail, enrollTotp, superuser } from "./u
 // file uploaded and registered with its fingerprint, the agency's approval with a note (the checklist is not complete), the client's signed
 // form, the submission with its confirmation number (on time: the grant's day-only deadline ends at the end of that day, ruling D-1), a funder
 // update with a follow-up, the award with its notice and amount, a reporting date and the closeout. Every row says "Test data", and axe passes
-// after each section changes. The Phase 4 stand-in (C-2) shows its platform export as version 1, test data, approved inside the agency on its
-// release (C-2 v1.1). Screenshots go to the ledger's screens folder (git-ignored, never staged).
+// after each section changes. The platform-track application at client review shows its uploaded file as version 1 (bridge B4-f), test data, approved inside the
+// agency. Screenshots go to the ledger's screens folder (git-ignored, never staged).
 const adminEmail = "e2e-grant-ops-admin@example.com";
 const otherEmail = "e2e-grant-ops-other@example.com";
 const COMPANY = "Juniper Bakery Ops (synthetic test data)";
@@ -343,14 +343,14 @@ test.describe.serial("grant operations journey", () => {
     await shots(page, "ops-journey-closed-out");
   });
 
-  test("C-2: the Phase 4 stand-in shows its platform export as version 1, test data, approved inside the agency on its release", async ({ page }) => {
+  test("the platform-track application at client review shows its uploaded file as version 1, test data, approved inside the agency", async ({ page }) => {
     await loginWithMfa(page, admin);
     await open(page, `/clients/${clientId}/grants/applications/${platformAppId}`);
     const list = region(page, "Versions and client approval").getByRole("list", { name: "Versions" });
-    await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Platform export · platform-export-fixture-1.pdf");
+    await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Uploaded file · platform-upload-1.pdf");
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Fingerprint: daa404425b7a", { useInnerText: true });
     await allTest(list);
-    // stage 2 (T11 M9; C-2 v1.1): a Phase 4 release counts as the agency's approval, so the version waits for the client's written approval
+    await expect(region(page, "Versions and client approval").getByRole("button", { name: "Use the released package" })).toHaveCount(0); // test data is never released (GR102)
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Approved inside the agency by ");
     // no lead yet, so that comes first; the client's approval is recorded here, and the agency's approval is not offered again
     await expect(opsStep(page)).toContainText("Choose a lead");

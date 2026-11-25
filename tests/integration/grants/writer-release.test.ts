@@ -31,6 +31,7 @@ vi.mock("@/lib/grants/writer/data", async (importOriginal) => {
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { recordSignoff, releaseToClient } from "@/lib/actions/grant-release";
+import { registerReleasedPackage } from "@/lib/actions/grant-versions";
 import { professionalPoints } from "@/lib/grants/writer/approve/points";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { loadComplianceState, loadExportRows, loadPointsState, loadWriterSnapshot, loadWriting } from "@/lib/grants/writer/data";
@@ -303,7 +304,7 @@ it("a closed grant: the research is no longer current, step 16 says so, and noth
     const found = await loadWriting(owner.client as never, clientId, liveApp);
     const { snapshot } = await loadWriterSnapshot(owner.client as never, found!, `/clients/${clientId}/grants/applications/${liveApp}`, "America/Chicago");
     expect(snapshot.input).toEqual({ current: false });
-    expect(writerGuide(snapshot).find((s) => s.n === 16)).toMatchObject({ state: "current", blockedBy: WRITER_WORDS.researchChanged });
+    expect(writerGuide(snapshot).find((s) => s.n === 16)).toMatchObject({ state: "current", blockedBy: WRITER_WORDS.held.grant_closed });
     expect((await releaseToClient(clientId, liveApp, "Released after the internal review.")).ok).toBe(false);
     expect(exportsOf(liveApp)).toBe(0);
   } finally {
@@ -330,6 +331,31 @@ it("the owner releases it: built, checked, stored, moved, marked consumed, told"
       order by kind`)).toEqual([{ kind: "client_release_approved" }, { kind: "internal_review_passed" }]);
   expect(sql1<{ n: number }>(`select count(*)::int as n from public.notifications where user_id = '${staff.id}' and engine_key like 'grant_writing_release:${liveApp}:%'`).n).toBe(1);
   expect(sql1<{ n: number }>(`select count(*)::int as n from public.audit_log where action = 'grant_writing.release' and object_id = '${liveApp}'`).n).toBe(1);
+
+  // Phase 5 bridge B4: the released package is the application's version 1, its stored file fingerprinted, approved inside the agency by the release
+  expect(released.data).toEqual({ export_id: expect.any(Number), version: "approved", words: "The released package is version 1, approved inside the agency. Next: the client's written approval." });
+  const version = sql1<Record<string, unknown>>(`select v.version_no, v.source, v.export_ref, v.status, v.internal_approved_by, v.internal_note, v.test_data,
+      v.fingerprint ~ '^[0-9a-f]{64}$' as hashed, v.byte_size > 0 as sized, d.storage_path from public.grant_application_versions v
+      join public.vault_documents d on d.id = v.grant_document_id where v.application_id = ${liveApp}`);
+  expect(version).toEqual({ version_no: 1, source: "platform_export", export_ref: released.data.export_id, status: "internal_approved", internal_approved_by: owner.id,
+    internal_note: "Released after the internal review.", test_data: false, hashed: true, sized: true, storage_path: made!.storage_path });
+  for (const action of ["grant_version.begin", "grant_version.fingerprint", "grant_version.internal_approve"]) {
+    expect(sql1<{ n: number }>(`select count(*)::int as n from public.audit_log where action = '${action}' and client_id = ${clientId}`).n, action).toBe(1);
+  }
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.notifications where client_id = ${clientId} and engine_key like 'gops:version_ready:%'`).n).toBe(0); // nothing waits
+});
+
+// B4-c: a registration that failed never fails the release; "Use the released package" does it later, once, for owners and admins only
+it("a released package that is no version yet is used later, by an owner or admin, with the release's note", async () => {
+  const exportId = sql1<{ id: number }>(`select id from public.grant_exports e where e.consumed_at is not null and e.proposal_id = ${proposalId}`).id;
+  superuserExec(`delete from public.grant_application_versions where application_id = ${liveApp}`); // as if the registration had failed
+  session.client = staff.client;
+  expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
+  session.client = owner.client;
+  expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toMatchObject({ ok: true, data: { version: "approved" } });
+  expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toMatchObject({ ok: true, data: { version: "approved" } }); // again changes nothing
+  expect(superuserQuery(`select version_no, status, internal_note from public.grant_application_versions where application_id = ${liveApp}`))
+    .toEqual([{ version_no: 1, status: "internal_approved", internal_note: "Released after the internal review." }]);
 });
 
 // fix wave round 1 (I1): the guide's step 16 counts the newest round's open findings as SQL's GR110 does: the reviewer's critical ones (origin

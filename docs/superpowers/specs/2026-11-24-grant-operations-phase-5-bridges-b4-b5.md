@@ -44,6 +44,19 @@ whole flow (where results land, who is told, what comes next); client-facing wor
 - **B4-f. The outside upload on the platform track stays possible** (staff may still upload a final file by hand at `client_review`), as today.
 - **B4-g. Uploading or releasing never submits anything** (Q1). The words on the page say the client approves and submits.
 
+- **B4-h (added while building). A released package's registration tells no one it waits for approval**: the release approves it, so `grant_version_fingerprint_set` skips that notice
+  for a platform export; the approval tells the lead "Get the client's written approval next." Cost if wrong: when the approval is refused (B4-b), the other owners and admins
+  learn of it from the page and the daily reminder (2 days), not at once.
+- **B4-i (added while building). Between a second release and its registration, the old version takes no approval**: a trigger on `grant_client_approvals` refuses (GR504) the client's
+  approval of a version registered before the newest release while that release's package is no version, and the page offers "Use the released package" first. Cost if
+  wrong: one trigger to drop. A file uploaded by hand after the release is the newer one, and may be approved (B4-f).
+- **B4-j (added while building). A package made here is never an upload**: `grant_version_begin` refuses a `platform_export` document as an `outside_upload`, and the page lists no such
+  document as a final file, evidence, receipt or notice. Cost if wrong: one condition.
+- **B4-k (added while building). The approval wording of a released package names no page count**: it is several files in one ZIP and is never read (T1-a), so asking for its pages
+  would have blocked the e-signature for good. The statement version stays `p5-approval-1`. Cost if wrong: one wording.
+- **B4-l (added while building). Changes the client asks for on a released package** send staff to the writing ("Change the text and release it again"), not to an upload; at drafting an
+  earlier release's version adds no step of its own. Cost if wrong: words and one condition in `opsNextStep`.
+
 ### Where
 
 - Migration `20261125004000_grants_ops_bridge_releases.sql`: `export_ref` type and foreign key, `grant_version_begin` re-created from its newest body

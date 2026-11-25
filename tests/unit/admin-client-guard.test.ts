@@ -241,10 +241,11 @@ const ALLOWED = [
   // checks the reach and calls document_link_create); only then is its token issued, through scopedDb, with document_link_issue_token
   // (issueDocumentLink)
   "src/lib/actions/grant-checklist.ts",
-  // Grants Phase 5 Task 4 (spec D5-6, contract C-2): registerVersion runs grant_version_begin with the member's own session first (reach, the
-  // workspace's document); only then is that document's stored path read through scopedDb, checked (checkPath), its object hashed
-  // (fingerprintStoredObject) and the hash recorded for that version (grant_version_fingerprint_set, service role only)
-  "src/lib/actions/grant-versions.ts",
+  // Grants Phase 5 Task 4 (spec D5-6, contract C-2), bridge B4: registerVersion and the release run grant_version_begin or grant_version_from_release
+  // with the member's own session first (reach, role, the workspace's document or its released package); only then is that document's stored path
+  // read through scopedDb, checked (checkPath), its object hashed (fingerprintStoredObject) and the hash recorded for that version
+  // (grant_version_fingerprint_set, service role only; pinned in GRANT_WORKER_DIRECT_CALLS)
+  "src/lib/grants/ops/version-file.ts",
   // Task F2-P (Ruling EN970): the one read of whether a client is our own agency's (public.own_agency_client, the service role's only), for
   // a page or action that has already reached the client with the member's own session, through scopedDb
   "src/lib/clients/own-agency.ts",
@@ -872,6 +873,9 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Phase 5
   // Task 4 (D5-6): a version's stored object from the vault bucket, at the path registerVersion read through scopedDb and checked (checkPath)
   "src/lib/grants/ops/fingerprint.ts: storage (not a literal name)",
+  // Bridge B4: fingerprinted (Task 4's, moved here from grant-versions.ts): the version's stored object hashed, and its hash recorded for that version
+  "src/lib/grants/ops/version-file.ts: handed to fingerprintStoredObject",
+  "src/lib/grants/ops/version-file.ts: rpc grant_version_fingerprint_set",
   // Task 26 (fix round 1, I-1): the Funder research page's progress (loadResearchProgress), after the member's own session read the client and
   // the grant; it writes nothing
   "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure

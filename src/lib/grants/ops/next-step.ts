@@ -1,7 +1,7 @@
 import type { GrantStage } from "@/lib/grants/retention";
 import type { OpsSnapshot, OpsStep, OpsStepKey } from "./contract";
 import { milestonePlan } from "./milestones";
-import { SUBMISSION_LINE } from "./words";
+import { SUBMISSION_LINE, USE_RELEASED } from "./words";
 
 // Grant platform Phase 5 (contract C-3, spec §9, §10): what happens next on an application, and who does it. Pure. The application page
 // shows it as its "What happens next" line; Phase 3's guide can append it after the strategy steps (C-4). Each step names the section of
@@ -82,12 +82,23 @@ export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" |
 
   const version = snapshot.currentVersion;
   if (PREPARING.has(stage) || stage === "client_review") {
+    // bridge B4 (B4-c): a released package that is no version yet comes first
+    if (stage === "client_review" && snapshot.releasedPackage?.next) {
+      return step("register_version", { title: USE_RELEASED, who: byAdmin, why: "The package released to the client becomes the next version, so the client approves exactly what was released." });
+    }
     // fix round 1 (I1): only before the final file is in; after it, the file's approval is next (spec §9.6)
     const preparing = PREPARING.has(stage) && !version;
     if (preparing && snapshot.milestones.length === 0 && snapshot.deadline && planAhead(snapshot.deadline, now)) return step("plan_dates");
     if (preparing && snapshot.checklist.required === 0) return step("build_checklist");
-    if (!version && writesHere(snapshot.prepTrack, stage)) return null; // Phase 4's writing steps come next: the guide shows them
+    // Phase 4's writing steps come next: the guide shows them (an earlier release's version says nothing while the writing is changed)
+    if ((!version || version.source === "platform_export") && writesHere(snapshot.prepTrack, stage)) return null;
     if (!version) return step("register_version");
+    if (snapshot.approval.state === "changes_requested" && version.source === "platform_export") {
+      return step("register_version", {
+        title: "Change the text and release it again",
+        why: "The client asked for changes. Send the writing back to drafting, change it and release it again. The new package becomes the next version and needs its own approvals.",
+      });
+    }
     if (snapshot.approval.state === "changes_requested") {
       return step("register_version", {
         title: "Upload the changed file",

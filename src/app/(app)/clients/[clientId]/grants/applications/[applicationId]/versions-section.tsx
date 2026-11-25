@@ -9,17 +9,19 @@ import { TestDataTag } from "@/components/grants/test-data-note";
 import { StatusBadge } from "@/components/status-badge";
 import { moveOutsideTrack } from "@/lib/actions/grant-ops";
 import {
-  approveVersionInside, checkVersionFile, recordClientApproval, recordSignedApproval, registerVersion, revokeClientApproval, sendApprovalForSignature,
-  withdrawVersion,
+  approveVersionInside, checkVersionFile, recordClientApproval, recordSignedApproval, registerReleasedPackage, registerVersion, revokeClientApproval,
+  sendApprovalForSignature, withdrawVersion,
 } from "@/lib/actions/grant-versions";
-import type { OpsStepKey, VersionStatus } from "@/lib/grants/ops/contract";
-import { SUBMISSION_LINE } from "@/lib/grants/ops/words";
+import type { OpsSnapshot, OpsStepKey, VersionStatus } from "@/lib/grants/ops/contract";
+import { SUBMISSION_LINE, USE_RELEASED } from "@/lib/grants/ops/words";
 import { ActionButton, Disclose, idOf, instant, Noticed, type Option, OpsForm, text } from "./ops-form";
 
 // Versions and client approval (spec §5.4, §5.5, §9.5 to §9.8, D5-3, D5-4; rulings T4-b, PF-2, PF-3): the outside track's start (owners and
 // admins), the final file registered as a numbered version with its fingerprint, the agency's approval (owners and admins), and the client's
 // written approval of that exact version, recorded from its evidence or from the CRM's e-signature. A version still being checked has
-// Check again; a file that cannot be checked says to upload it again (the action's words).
+// Check again; a file that cannot be checked says to upload it again (the action's words). Bridge B4: a version written on the platform is the released
+// client package (its files are on the Release page); one whose registration failed is used from here (owners and admins), and changes the client
+// asks for on it are made in the writing and released again.
 
 export type VersionView = {
   id: number; no: number; source: string; file: string; fingerprint: string | null; status: VersionStatus; registered: string; internal: string | null;
@@ -40,12 +42,13 @@ const METHODS: Option[] = [
 export function VersionsSection(p: {
   applicationId: number; primary: OpsStepKey | null; canWrite: boolean; admin: boolean; canWithdraw: boolean; outsideStart: boolean; canRegister: boolean; files: Option[];
   documentsHref: string; versions: VersionView[]; checklistIncomplete: boolean; statement: string | null; statementNote: string | null;
+  released: OpsSnapshot["releasedPackage"]; rewriteHref: string | null; packageHref: string | null;
   canDecide: boolean; canRevoke: boolean; approvals: ApprovalView[]; contacts: Option[]; evidence: Option[]; signing: SigningView[];
   zones: readonly Option[]; zone: string;
 }) {
   const current = p.versions.find((v) => v.current) ?? null;
   const inForce = p.approvals.find((a) => a.inForce) ?? null;
-  const register = p.primary === "register_version";
+  const register = p.primary === "register_version" && !p.released?.next && !p.rewriteHref;
   const writtenNext = p.primary === "get_client_approval" && !p.signing.some((s) => s.signed); // a signed request comes first (T11 M7)
   return (
     <Noticed>
@@ -66,9 +69,34 @@ export function VersionsSection(p: {
         </Disclose>
       )}
 
+      {p.released && (
+        <div className="flex min-w-0 flex-col gap-2 rounded-lg border px-4 py-3">
+          <p className="max-w-[70ch] text-sm">
+            A client package was released and is not a version yet. Using it makes it the next version, approved inside the agency as the release was. The
+            client then approves that exact package.
+          </p>
+          {p.canWrite && p.admin ? (
+            <ActionButton
+              label={USE_RELEASED}
+              primary={p.primary === "register_version" && p.released.next}
+              run={() => registerReleasedPackage({ applicationId: p.applicationId, exportId: p.released!.exportId })}
+              done={(r) => r.words}
+            />
+          ) : (
+            <p className="text-sm font-medium">An owner or admin needs to use the released package.</p>
+          )}
+        </div>
+      )}
+      {p.rewriteHref && (
+        <p role="note" className="max-w-[70ch] rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+          The client asked for changes. <AppLink href={p.rewriteHref}>Send the writing back to drafting</AppLink>, change it and release it again: the new
+          package becomes the next version and needs its own approvals.
+        </p>
+      )}
+
       {p.versions.length === 0 ? (
         <EmptyState icon={FileCheck} title="No final file yet">
-          The final application file is uploaded here as version 1 once it is written.
+          The final application file becomes version 1: the released client package, or a file uploaded here.
         </EmptyState>
       ) : (
         <ul aria-label="Versions" className="flex flex-col">
@@ -88,6 +116,11 @@ export function VersionsSection(p: {
                 <Term term="fingerprint">Fingerprint</Term>: {v.fingerprint ? <code className="font-mono">{v.fingerprint}</code> : "not recorded yet"}
               </p>
               {v.internal && <p className="text-sm [overflow-wrap:anywhere]">{v.internal}</p>}
+              {v.current && p.packageHref && (
+                <p className="text-sm">
+                  Download the package under <AppLink href={p.packageHref}>Files on the Release page</AppLink> and share it with the client. Nothing is sent from here.
+                </p>
+              )}
               {v.withdrawn && <p className="text-sm [overflow-wrap:anywhere]">{v.withdrawn}</p>}
               {p.canWrite && v.current && v.status === "fingerprinting" && (
                 <ActionButton

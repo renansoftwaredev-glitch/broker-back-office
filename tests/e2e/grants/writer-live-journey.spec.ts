@@ -61,7 +61,8 @@ test.describe.serial("grant writer live journey", () => {
     await expect(page.getByRole("region", { name: "Budget, review and sign-offs" })).toContainText("Released to the client on");
     await axe(page);
 
-    // and on the application page Phase 5's step leads: the file the client approves, under Versions and client approval
-    await live.applicationGuide(page, "Upload the final file", "Go to Versions and client approval");
+    // and on the application page Phase 5's step leads: the package is the version the client approves (bridge B4)
+    await expect(live.current(page).getByRole("link", { name: "Go to Versions and client approval" })).toHaveAttribute("href", `${live.application()}#ops-versions`);
+    await live.versionOfRelease(page);
   });
 });

@@ -6,17 +6,16 @@
 // so the e2e suite's single-agency check is untouched): the synthetic company OPS_COMPANY with its contact, its grant workspace, and two
 // applications on seed:grants' fixture grants, every row test data because the grants are (data_origin 'fixture'):
 //  * the NEEDS VERIFICATION application on fixture-grant-1 (its saved check, ruling T6-a), which the e2e journey takes from lead to closeout;
-//  * the C-2 stand-in for Phase 4: an application on fixture-329436 at client review on the platform track (C-5), with version 1 a
-//    platform_export of tests/fixtures/grants/phase4/export.json (its fingerprint and size as the fixture gives them, a vault row with no
-//    stored object behind it: nothing reads it), approved inside the agency by the demo owner, as Phase 4 releases it (C-2 v1.1: a release
-//    is an owner's or admin's step and counts as the internal approval), so it waits for the client's written approval. A fixture version is
-//    never live: test_data is true (C-8).
+//  * an application on fixture-329436 at client review on the platform track (C-5), with version 1 a file uploaded by hand (bridge B4: a released
+//    client package is live data only, so test data never has one, B4-e, B4-f; a vault row with no stored object behind it: nothing reads it),
+//    approved inside the agency by the demo owner, so it waits for the client's written approval. A fixture version is never live: test_data is
+//    true (C-8).
 // Everything runs in one statement as the local superuser, with app.grants_seed = 'on' for its own transaction (GR008). The previous run's
 // fixture goes first: its documents disposed of as the approved disposal does (app.grant_disposing, also this transaction only), then the
 // company (its workspace, applications and every Phase 5 row go with it), its contacts (their tasks and document links go with them) and
 // the document rows; then their stored objects are removed from Storage.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,17 +25,8 @@ export const OPS_CLIENT = "Trifecta Funding (Demo)";
 export const OPS_COMPANY = "Juniper Bakery Ops (synthetic test data)";
 export const OPS_GRANT = "fixture-grant-1";
 export const OPS_PLATFORM_GRANT = "fixture-329436";
-const EXPORT_FILE = "tests/fixtures/grants/phase4/export.json";
-
-type Export = { _note: string; export_ref: string; file_name: string; byte_size: number; pages: number; fingerprint: string };
-
-export function exportFixture(): Export {
-  const fx = JSON.parse(readFileSync(EXPORT_FILE, "utf8")) as Export;
-  if (!fx._note.startsWith("TEST DATA:") || !/^[0-9a-f]{64}$/.test(fx.fingerprint) || !(fx.byte_size > 0) || !(fx.pages > 0) || !fx.export_ref) {
-    throw new Error(`${EXPORT_FILE} is not the C-2 fixture: it needs its TEST DATA note, a 64-hex fingerprint, a size, pages and an export id`);
-  }
-  return fx;
-}
+// TEST DATA: the uploaded file's name, size, page count and fingerprint (no stored object is behind it)
+export const OPS_FILE = { name: "platform-upload-1.pdf", bytes: 48213, pages: 12, fingerprint: "daa404425b7a46c4a16b37db3bbdf841b03c6cab6956f8cf77e8775c4491ca1a" };
 
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
@@ -104,7 +94,7 @@ export async function removeOpsFixture(db: Db): Promise<void> {
   await removeFiles(db, files);
 }
 
-export function seedSql(fx: Export): string {
+export function seedSql(): string {
   return `do $seed$
 declare
   v_client bigint; v_owner uuid; v_old bigint[]; v_old_contacts bigint[]; v_old_docs bigint[];
@@ -136,22 +126,21 @@ ${removeLines()}
     values (v_client, v_ws, v_app, v_grant.id, 'needs_verification', 'open', v_grant.content_hash, 'seed-grants-ops', 'manual', v_owner, now()) returning id into v_check;
   update public.grant_applications a set latest_check_id = v_check, eligibility_decision = 'needs_verification' where a.id = v_app;
 
-  -- the C-2 stand-in: Phase 4's export registered as version 1 of a platform-track application at client review (C-5)
+  -- a platform-track application at client review (C-5) with a file uploaded by hand as version 1 (B4-f)
   insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage, prep_track, created_by)
     values (v_client, v_ws, v_grant2.id, 'client_review', 'platform', v_owner) returning id into v_app2;
   insert into public.grant_application_events (client_id, workspace_id, application_id, actor, from_stage, to_stage, note)
-    values (v_client, v_ws, v_app2, v_owner, null, 'client_review', 'Phase 4 stand-in written by the operations fixture seed (test data)');
+    values (v_client, v_ws, v_app2, v_owner, null, 'client_review', 'Written by the operations fixture seed (test data)');
   insert into public.grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash, engine_version, trigger, checked_by, checked_at)
     values (v_client, v_ws, v_app2, v_grant2.id, 'needs_verification', 'open', v_grant2.content_hash, 'seed-grants-ops', 'manual', v_owner, now()) returning id into v_check;
   update public.grant_applications a set latest_check_id = v_check, eligibility_decision = 'needs_verification' where a.id = v_app2;
   insert into public.vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
-    values (v_client, v_company, 'business_document', ${lit(fx.file_name)}, 'application/pdf', ${fx.byte_size}, 'stored', 'staff', v_client || '/' || gen_random_uuid())
+    values (v_client, v_company, 'business_document', ${lit(OPS_FILE.name)}, 'application/pdf', ${OPS_FILE.bytes}, 'stored', 'staff', v_client || '/' || gen_random_uuid())
     returning id into v_doc;
-  insert into public.grant_documents (client_id, company_id, workspace_id, vault_document_id, kind, pages) values (v_client, v_company, v_ws, v_doc, 'other', ${fx.pages});
-  -- C-2 v1.1: the release is the owner's step, so the version is approved inside the agency at release
-  insert into public.grant_application_versions (client_id, workspace_id, application_id, version_no, source, export_ref, grant_document_id, fingerprint, byte_size,
+  insert into public.grant_documents (client_id, company_id, workspace_id, vault_document_id, kind, pages) values (v_client, v_company, v_ws, v_doc, 'other', ${OPS_FILE.pages});
+  insert into public.grant_application_versions (client_id, workspace_id, application_id, version_no, source, grant_document_id, fingerprint, byte_size,
       file_name, status, internal_approved_by, internal_approved_at, test_data)
-    values (v_client, v_ws, v_app2, 1, 'platform_export', ${lit(fx.export_ref)}, v_doc, ${lit(fx.fingerprint)}, ${fx.byte_size}, ${lit(fx.file_name)}, 'internal_approved',
+    values (v_client, v_ws, v_app2, 1, 'outside_upload', v_doc, ${lit(OPS_FILE.fingerprint)}, ${OPS_FILE.bytes}, ${lit(OPS_FILE.name)}, 'internal_approved',
       v_owner, now(), v_grant2.data_origin <> 'live');
 end $seed$;`;
 }
@@ -159,18 +148,17 @@ end $seed$;`;
 async function main() {
   if (process.argv.length > 2) throw new Error("Usage: npm run seed:grants-ops");
   const db = localServiceClient(); // stops here unless the Supabase URL is local
-  const fx = exportFixture();
   const old = await fixtureFiles(db);
-  runLocal(seedSql(fx));
+  runLocal(seedSql());
   await removeFiles(db, old);
-  console.log(`Wrote the grant operations fixture (test data): ${OPS_COMPANY} in ${OPS_CLIENT}, two applications, version 1 of the Phase 4 stand-in.`);
+  console.log(`Wrote the grant operations fixture (test data): ${OPS_COMPANY} in ${OPS_CLIENT}, two applications.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e: unknown) => {
     // the CLI's own error carries the database's words (the seed's own raise says which seed to run first); never a key or a path of a file
     const message = e instanceof Error ? e.message : String(e);
-    console.error(message.split("\n").find((l) => /ERROR|Run npm|Could not|Usage|Refusing|is not the C-2/.test(l)) ?? message);
+    console.error(message.split("\n").find((l) => /ERROR|Run npm|Could not|Usage|Refusing/.test(l)) ?? message);
     process.exit(1);
   });
 }

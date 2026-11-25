@@ -1,9 +1,8 @@
-// Grant platform Phase 5 Task 14 (contracts C-2, C-4, C-8) against the local Supabase and its Storage: the stand-ins for the unfinished Phase 3
-// and 4 interfaces. The C-2 fixture (tests/fixtures/grants/phase4/export.json) registers as a platform_export version through registerVersion
-// and goes through approval, submission and an award like any other; its grant is a fixture, so every row is test data and the analytics reader
-// leaves it out and says so. The C-4 fixture items (FixtureChecklistSource) are refused as source = 'fixture' without the seed flag (GR008).
+// Grant platform Phase 5 Task 14 (contracts C-2, C-4, C-8) against the local Supabase and its Storage. On a fixture grant's application at client
+// review on the platform track, a platform_export is never taken (bridge B4: only a released client package is one, and test data is never released;
+// the released package itself is writer-release.test.ts's), and a file uploaded by hand (B4-f) goes through approval, submission and an award like
+// any other; every row is test data and the analytics reader leaves it out and says so. The C-4 fixture items (FixtureChecklistSource) are refused as source = 'fixture' without the seed flag (GR008).
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -25,7 +24,6 @@ import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 
 const admin = localAdmin();
 const STAMP = `fixture-p5-contract-${Date.now()}`;
-const exportFixture = JSON.parse(readFileSync("tests/fixtures/grants/phase4/export.json", "utf8")) as { export_ref: string };
 const paths: string[] = [];
 let fx: Fixture;
 let clientId = 0;
@@ -61,7 +59,7 @@ beforeAll(async () => {
       "instruments":["grant"],"source_status":"posted","close_date":"2037-06-01","close_time_basis":"unknown","applicant_codes":["22","23"],"detail":true}'::jsonb); end $$`);
   const opportunityId = ok(await admin.from("grant_opportunities").select("id").eq("source_id", STAMP).single(), "read the fixture grant").id;
   applicationId = ok(await staff.client.rpc("grant_application_start", { p_workspace_id: workspaceId, p_opportunity_id: opportunityId }), "start the application");
-  // the C-2 stand-in's place (C-5): the platform track, at client review
+  // the platform track, at client review (C-5)
   superuserExec(`update public.grant_applications set prep_track = 'platform', stage = 'client_review' where id = ${applicationId}`);
 });
 
@@ -93,17 +91,20 @@ async function uploaded(line: string): Promise<number> {
   return begun.data.id;
 }
 
-it("registers the C-2 fixture as a platform_export version, and refuses one without its export id", async () => {
-  const documentId = await uploaded("Phase 4 export stand-in (test data).");
+it("refuses a platform export that is no released package, with or without an export id, and registers an uploaded file", async () => {
+  const documentId = await uploaded("The final file (test data).");
   superuserExec(`update public.grant_documents set pages = 12 where workspace_id = ${workspaceId} and vault_document_id = ${documentId}`);
 
   expect(await registerVersion({ applicationId, grantDocumentId: documentId, source: "platform_export" })).toMatchObject({ ok: false, fieldErrors: { exportRef: expect.any(String) } });
-  const registered = await registerVersion({ applicationId, grantDocumentId: documentId, source: "platform_export", exportRef: exportFixture.export_ref });
+  expect(await registerVersion({ applicationId, grantDocumentId: documentId, source: "platform_export", exportRef: 999_999_999 })).toMatchObject({
+    ok: false, fieldErrors: { grantDocumentId: "This package is not the one released last, or the application is no longer at client review. Open the application again." },
+  });
+  const registered = await registerVersion({ applicationId, grantDocumentId: documentId, source: "outside_upload" });
   expect(registered).toEqual({ ok: true, data: { versionId: expect.any(Number), versionNo: 1 } });
   if (!registered.ok) return;
   versionId = registered.data.versionId;
   expect(ok(await admin.from("grant_application_versions").select("source, export_ref, status, test_data").eq("id", versionId).single(), "read the version")).toEqual({
-    source: "platform_export", export_ref: exportFixture.export_ref, status: "registered", test_data: true,
+    source: "outside_upload", export_ref: null, status: "registered", test_data: true,
   });
 });
 

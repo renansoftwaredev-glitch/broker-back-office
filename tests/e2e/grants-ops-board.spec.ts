@@ -111,7 +111,7 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     await expect(soon).toContainText(/Next.*Client documents due, .* ET/);
     await expect(soon).toContainText("No required items yet");
     await expect(soon.getByRole("link", { name: SOON })).toHaveAttribute("href", `/clients/${clientId}/grants/applications/${soonAppId}`);
-    await expect(column(page, "Client review")).toContainText("TEST DATA"); // the Phase 4 stand-in (C-2)
+    await expect(column(page, "Client review")).toContainText("TEST DATA"); // the platform-track application of the fixture
     await expect(page.getByRole("button", { name: "deadline", exact: true })).toHaveAccessibleDescription(TERMS.deadline);
     await axe(page);
     await shots(page, "ops-board");
@@ -172,7 +172,7 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     await shots(page, "ops-deadlines");
   });
 
-  test("My grant work shows the admin's tasks and the application they lead; the released C-2 stand-in waits on no one here", async ({ page }) => {
+  test("My grant work shows the admin's tasks and the application they lead; the one at client review waits on no one here", async ({ page }) => {
     await loginWithMfa(page, admin);
     await open(page, "my-work");
     await expect(page.getByRole("heading", { level: 1, name: "My grant work" })).toBeVisible();
@@ -181,7 +181,7 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     await expect(tasks.getByRole("listitem").first()).toContainText(/Client documents due.*Due .* 5:00 PM ET/);
     await expect(tasks.getByRole("listitem").filter({ hasNotText: SOON })).toHaveCount(0);
     await expect(page.getByRole("list", { name: "Applications I lead" })).toContainText(SOON);
-    // stage 2 (T11 M9): the C-2 stand-in is seeded as Phase 4 releases it, approved inside the agency, so no approval waits on the admin
+    // stage 2 (T11 M9): the platform-track application's version is approved inside the agency, so no approval waits on the admin
     await expect(page.getByRole("list", { name: "Approvals waiting on me" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "lead", exact: true })).toHaveAccessibleDescription(TERMS.lead);
     await axe(page);

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/data/team", () => ({ getClientTeam: async () => [] }));
 
-import { shapeOps } from "@/lib/grants/ops/snapshot";
+import { releasedPackageOf, shapeOps } from "@/lib/grants/ops/snapshot";
 
 const OWNER = "11111111-1111-1111-1111-111111111111";
 const STAFF = "22222222-2222-2222-2222-222222222222";
@@ -50,5 +50,22 @@ describe("shapeOps", () => {
     const outcomes = [{ id: 7, supersedes_id: null }];
     expect(shapeOps({ ...base, submissions, outcomes })).toMatchObject({ submission: { id: 3 }, outcome: { id: 7 } });
     expect(shapeOps(base)).toMatchObject({ submission: null, outcome: null });
+  });
+});
+
+// bridge B4 (B4-c): the released client package that no version holds yet, and whether it comes before the version the application has
+describe("releasedPackageOf", () => {
+  const package1 = { id: 9, consumed_at: "2026-11-25T12:00:00.000000+00:00" };
+  const version = (over: Partial<{ id: number; status: string; export_ref: number | null; created_at: string }>) => ({ id: 1, status: "registered", export_ref: null, created_at: "2026-11-25T11:00:00+00:00", ...over });
+  it("is none without a release, or once a version holds it, withdrawn ones too", () => {
+    expect(releasedPackageOf(null, [], null)).toBeNull();
+    expect(releasedPackageOf(package1, [version({ export_ref: 9, status: "withdrawn" })], null)).toBeNull();
+  });
+  it("comes next before any version, or when the version was registered before the release; not after a file uploaded by hand since", () => {
+    expect(releasedPackageOf(package1, [], null)).toEqual({ exportId: 9, next: true });
+    const before = version({ export_ref: 8 });
+    expect(releasedPackageOf(package1, [before], before)).toEqual({ exportId: 9, next: true });
+    const after = version({ created_at: "2026-11-25T12:00:01+00:00" });
+    expect(releasedPackageOf(package1, [after], after)).toEqual({ exportId: 9, next: false });
   });
 });

@@ -13,7 +13,7 @@ import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
@@ -107,6 +107,10 @@ export default async function ApprovePage({ params }: Props) {
     getClientTeam(client.id),
   ]);
   const files = rows(exports, "load the files");
+  // Phase 5 bridge B4: the version the released package became (the newest release's)
+  const releasedFile = files.filter((f) => f.consumed_at !== null).sort((a, b) => b.consumed_at!.localeCompare(a.consumed_at!))[0] ?? null;
+  const version = releasedFile && row(await supabase.from("grant_application_versions").select("version_no, status").eq("workspace_id", app.workspace_id)
+    .eq("application_id", app.id).eq("export_ref", releasedFile.id).maybeSingle(), "load the released version");
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const admin = canManageBilling(roles, client.agency_id);
   const steps = writerGuide(snapshot);
@@ -237,6 +241,13 @@ export default async function ApprovePage({ params }: Props) {
                   package is under Files. What was checked: {release.released.note}
                 </p>
                 <p className="max-w-[70ch] text-sm">{WRITER_WORDS.takesOver}</p>
+                <p className="max-w-[70ch] text-sm">
+                  {!version ? "The package is not a version of the application yet: an owner or admin uses it there."
+                    : version.status === "internal_approved" ? `The package is version ${version.version_no} of the application, approved inside the agency. The client's written approval of it is recorded there.`
+                    : version.status === "superseded" || version.status === "withdrawn" ? `The package was version ${version.version_no} of the application and is not the newest one now.`
+                    : `The package is version ${version.version_no} of the application. An owner or admin approves it inside the agency there.`}{" "}
+                  <AppLink href={`${base}#ops-versions`}>{WRITER_WORDS.actions.approval}</AppLink>
+                </p>
               </>
             ) : (
               <>

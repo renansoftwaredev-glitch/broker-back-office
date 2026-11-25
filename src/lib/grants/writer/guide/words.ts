@@ -50,7 +50,7 @@ export const WRITER_WORDS = {
     points: "Record the review or waive it",
     handChecks: "Tick the items checked",
     release: "Release to the client",
-    files: "Open the client package", // step 20: the Release page's Files, Phase 4's own (fix round 1, M6)
+    approval: "Go to Versions and client approval", // step 20: Phase 5's section of the application page (Phase 5 bridge B4)
     takeResearch: "Take the new research",
     sendBack: "Send back to drafting",
   },
@@ -66,7 +66,7 @@ export const WRITER_WORDS = {
   // fix wave round 1 (I1): the whole-branch review's M6 words, for a critical finding of the compliance pass (a document, the deadline), which
   // no text change clears; the guide's step 16 says each finding first, and the Review page says them at internal review
   codeCriticalWays: "Ask for a new review, or have an owner or admin reject the finding with a note.",
-  // step 20: the client's approval comes next, outside these pages (contract §12: named, never linked)
+  // step 20: the client's approval comes next, on the application page (Phase 5 bridge B4 links it)
   takesOver:
     "Next is the client's approval of this package. Nothing is sent from here: download the client package under Files and share it with the client, who approves it, signs it and submits it through the funder's system.",
   waived: "Not reviewed by a grant professional", // spec §16.5, on the checklist and the Writing page

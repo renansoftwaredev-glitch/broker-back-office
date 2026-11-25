@@ -8,6 +8,9 @@ export const SUBMISSION_LINE = "The client reviews, signs and submits. We never 
 export const AWARDS_LINE = "These are the amounts recorded from funder notices. They do not predict future awards.";
 // Task 4 fix round 1 (ruling T4-b): a version whose stored file cannot be read is never checked by waiting
 export const FILE_NOT_CHECKED = "This file could not be checked. Upload the final file again.";
+// Bridge B4: the release whose package could not be registered as a version (B4-c), and the two ways on after the release
+export const RELEASE_PENDING = "The package was released. Open the application and press Use the released package.";
+export const USE_RELEASED = "Use the released package";
 
 // Task 11: the application page's operations sections. Each term they use has its tooltip (spec §10: every term gets one).
 export const TERMS = {
