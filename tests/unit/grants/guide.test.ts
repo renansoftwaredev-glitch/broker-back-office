@@ -181,6 +181,18 @@ describe("guideFor while the application is being written (B6)", () => {
       why: "A fact changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
     });
   });
+  it("B6-f: a brief approved again as Investigate further makes the brief the step to do, never a dead end; Decline keeps Withdraw", () => {
+    for (const stage of WRITING) {
+      const s = snap({ stage, brief: { state: "approved", recommendation: "investigate" } });
+      expect(nextStep(s), stage).toMatchObject({
+        key: "brief", action: { label: BRIEF_AGAIN_LABEL, href: `${BASE}/strategy` },
+        why: "The brief was approved as Investigate further. Settle what it lists, build it again and have it approved as Proceed. Next: take the new research on the Writing page.",
+      });
+      expect(nextStep(snap({ stage, brief: { state: "approved", recommendation: "decline" } }))).toMatchObject({ key: "writing", action: { label: "Withdraw" } });
+    }
+    expect(step(snap({ stage: "drafting", testData: true, brief: { state: "approved", recommendation: "investigate" } }), "brief").state).toBe("done"); // test data is never Proceed
+    expect(step(snap({ brief: { state: "approved", recommendation: "investigate" } }), "brief").state).toBe("done"); // at strategy approval, as before
+  });
   it("says what to do about an ineligible decision: check again, or withdraw", () => {
     for (const stage of WRITING) {
       const g = guideFor(snap({ stage, decision: "ineligible" }));

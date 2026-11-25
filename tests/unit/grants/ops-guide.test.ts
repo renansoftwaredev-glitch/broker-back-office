@@ -152,8 +152,23 @@ describe("withOpsSteps on the platform track", () => {
       expect(last(steps)).toMatchObject({ title: decide.title, state: "current" });
     }
   });
-  it("without Phase 5's step (the customers' list) a released application waits on the client; before the writing Phase 3's guide stands", () => {
-    expect(last(withOpsSteps(snap({ stage: "ready_to_submit" }), { track: null, stage: "ready_to_submit" }, null))).toMatchObject({ title: WRITER_WORDS.steps[20].title, state: "current", action: null });
+  // the customers' list and the Strategy page, which read neither Phase 4's guide nor Phase 5's step
+  it("without Phase 4's guide it names the writing stages in words: Writing, Our own review, With the client; before the writing Phase 3's guide stands", () => {
+    const listed = (stage: GuideOf["stage"], over: Partial<GuideSnapshot> = {}) => withOpsSteps(snap({ stage, ...over }), { track: null, stage, base }, null);
+    expect(last(listed("drafting"))).toMatchObject({ key: "write", title: "Writing", state: "current", who: "you", action: { label: "Open Writing", href: `${base}/writing` } });
+    expect(last(listed("internal_review"))).toMatchObject({ key: "own_review", title: "Our own review", state: "current", action: { label: "Open Writing", href: `${base}/writing` } });
+    for (const stage of ["client_review", "ready_to_submit"] as const) {
+      expect(last(listed(stage))).toMatchObject({ key: "client", title: "With the client", state: "current", who: "ask_client", action: null });
+    }
+    for (const stage of ["drafting", "internal_review", "client_review"] as const) {
+      expect(current(listed(stage))).toHaveLength(1);
+      expect(listed(stage).some((s) => s.title.includes("eady for writing")), stage).toBe(false);
+    }
+    // what Phase 3 holds comes first; test data's own block never stops its writing
+    expect(current(listed("drafting", { brief: { state: "stale", recommendation: null } })).map((s) => s.key)).toEqual(["brief"]);
+    expect(last(listed("drafting", { brief: { state: "stale", recommendation: null } }))).toMatchObject({ title: "Writing", state: "upcoming", action: null });
+    expect(current(listed("drafting", { closed: true })).map((s) => s.title)).toEqual(["Not ready for writing"]);
+    expect(current(listed("drafting", { testData: true })).map((s) => s.title)).toEqual(["Writing"]);
     expect(withOpsSteps(snap(), { track: null, stage: "strategy_approval" }, null)).toEqual(snap());
   });
   it("appends nothing to a withdrawn or closed-out application, nor to an ineligible one, whose only step is Withdraw", () => {

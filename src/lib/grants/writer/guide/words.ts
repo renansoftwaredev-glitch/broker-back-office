@@ -84,7 +84,7 @@ export const WRITER_WORDS = {
     brief_missing: "The research changed. The strategy brief is being built again. Have it approved when it is ready, then take the new research.",
     brief_not_approved: "The research changed. The strategy brief is not approved. Have it approved first, then take the new research.",
     brief_stale: "The research changed. The strategy brief is out of date. Build it again and have it approved first, then take the new research.",
-    recommendation_not_proceed: "The research changed. The approved recommendation is not Proceed. See what the Strategy page lists.",
+    recommendation_not_proceed: "The research changed. The approved recommendation is not Proceed. Settle what the Strategy page lists, or withdraw the application.",
     disclosure_missing: "The research changed. The client has not been told, and a second person has not reviewed it, that this grant may pay for our services. Record it first, then take the new research.",
     test_data: "The research changed. This grant's records are test data.",
   } satisfies Record<PacketBlock, string>,

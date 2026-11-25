@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
@@ -141,7 +142,7 @@ export default async function WritingPage({ params }: Props) {
     : null;
   // a control of this page carries its fragment as its id, so a link to it from another page (the Release page) lands on it
   const control = !action ? null : own ? <div id={here!} className="scroll-mt-24">{own}</div>
-    : <Link href={action.href} className={buttonVariants()}>{action.label}</Link>;
+    : <Link href={action.href} className={cn(buttonVariants(), "h-auto min-h-9 max-w-full py-1.5 text-left whitespace-normal")}>{action.label}</Link>; // a section's whole title wraps on a phone
   // otherwise the way back to drafting sits under the steps, closed, wherever the text can go back
   const sendBack = here !== "send-back" && BACK_STAGES.has(app.stage) && proposal !== null && !snapshot.outside;
   const released = steps.find((s) => s.n === 19)?.state === "done";

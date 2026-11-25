@@ -1616,7 +1616,7 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
       facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
       documents: documentsBy.get(app.workspace_id) ?? [],
       services: servicesOf(app),
-    }, now)), { track: app.prep_track as "platform" | "outside" | null, stage: app.stage as GrantStage }, null);
+    }, now)), { track: app.prep_track as "platform" | "outside" | null, stage: app.stage as GrantStage, base: `/clients/${clientId}/grants/applications/${app.id}` }, null);
     // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
     const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
     return [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }];

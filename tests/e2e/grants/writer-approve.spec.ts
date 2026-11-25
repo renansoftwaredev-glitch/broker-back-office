@@ -103,9 +103,9 @@ test.describe.serial("grant writer guide and release", () => {
     const guide = page.getByRole("region", { name: "Writing guide" });
     const now = guide.locator("li[aria-current='step']");
     await expect(now).toHaveCount(1);
-    await expect(now).toContainText("Step 12. Start writing");
+    await expect(now).toContainText("Start writing");
     await expect(now).toContainText("Freezes the approved research this application will be written from.");
-    await expect(guide.locator("li").filter({ hasText: "Step 19. Release to the client" })).toContainText(GR102); // never released, said up front
+    await expect(guide.locator("li").filter({ hasText: "Release to the client" })).toContainText(GR102); // never released, said up front
     await axe(page);
     await shots(page, "writing-guide-start");
 
@@ -124,7 +124,7 @@ test.describe.serial("grant writer guide and release", () => {
     await hydrated(page);
 
     // step 14, in the review-only words: no AI rule is recorded for this funder here
-    await expect(now).toContainText("Step 14. Write each section");
+    await expect(now).toContainText("Write each section");
     await expect(now).toContainText(REVIEW_ONLY);
     await expect(now.getByRole("link", { name: /^Open / })).toHaveCount(1);
     await axe(page);
@@ -133,11 +133,11 @@ test.describe.serial("grant writer guide and release", () => {
     // step 15 once every section has text, then 16 once the budget is confirmed (no line: nothing for the client to fill in)
     writeEverySection();
     await open(page, writing());
-    await expect(now).toContainText("Step 15. Build the budget");
+    await expect(now).toContainText("Build the budget");
     sql(`insert into public.grant_budgets (client_id, workspace_id, proposal_id, version_no, input_id, periods, status, confirmed_at)
       select p.client_id, p.workspace_id, p.id, 1, p.input_id, 1, 'confirmed', now() from public.grant_proposals p where p.id = ${proposal()}`);
     await open(page, writing());
-    await expect(now).toContainText("Step 16. Review the draft");
+    await expect(now).toContainText("Review the draft");
     await expect(now.getByRole("link", { name: "Open the review" })).toBeVisible();
     const plan = page.getByRole("region", { name: "Application plan" });
     await expect(plan).not.toContainText("Next step:"); // fix round 1 (I1): the guide alone says what is next from the budget on
@@ -153,7 +153,7 @@ test.describe.serial("grant writer guide and release", () => {
     await axe(page);
     await ask.getByRole("button", { name: "Yes, send it" }).click();
     await expect(page.getByText("Stage: Internal review")).toBeVisible({ timeout: PAGE_LOAD_MS });
-    await expect(now).toContainText("Step 17. Grant professional review");
+    await expect(now).toContainText("Grant professional review");
     await expect(now).toContainText("An owner or admin, recording a grant professional's review or a waiver"); // fix wave round 1 (M4)
     await expect(plan).not.toContainText("Next step:");
     await expect(guide.locator("summary", { hasText: "Send back to drafting" })).toBeVisible(); // the way back, closed until opened
@@ -182,7 +182,7 @@ test.describe.serial("grant writer guide and release", () => {
       select r.client_id, r.workspace_id, r.id, 'critical', 'compliance', '${closed}', '${deadline}', 'code', 'deadline_passed'
       from public.grant_reviews r where r.proposal_id = ${proposal()} and r.round_no = 1`);
     await open(page, writing());
-    await expect(now).toContainText("Step 16. Review the draft");
+    await expect(now).toContainText("Review the draft");
     await expect(now.getByRole("note")).toHaveText(`${closed} ${deadline} ${M6}`);
     await expect(now.getByRole("link", { name: "Open the review" })).toBeVisible();
     await axe(page);
@@ -196,7 +196,7 @@ test.describe.serial("grant writer guide and release", () => {
     sql(`update public.grant_review_findings set status = 'rejected', status_note = 'The funder still takes this application (synthetic).',
       status_by = (select u.id from auth.users u where u.email = '${ownerEmail}'), status_at = now() where id = ${closedFinding}`);
     await open(page, writing());
-    await expect(now).toContainText("Step 17. Grant professional review");
+    await expect(now).toContainText("Grant professional review");
     grantStatus("posted");
 
     // step 17 on the Release page: O waives every point, acknowledging each one
@@ -265,7 +265,7 @@ test.describe.serial("grant writer guide and release", () => {
 
     // back on the Writing page: the guide stands at step 19 with the same words, and the sign-offs say the review was waived
     await open(page, writing());
-    await expect(now).toContainText("Step 19. Release to the client");
+    await expect(now).toContainText("Release to the client");
     await expect(now).toContainText(GR102);
     await expect(now).toContainText("Who: Owner or admin"); // fix round 1 (M1): spec §17's words
     await expect(now.getByRole("link")).toHaveCount(0); // no action that could never succeed

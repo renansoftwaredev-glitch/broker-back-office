@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { CircleCheck, CircleDashed, CircleDot, Lock, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { Section } from "@/components/contact-sections";
@@ -69,7 +70,8 @@ export function GuideSteps({ steps, here, anchors, primary, openEvidence = null,
                 )}
                 {s.key === "professional" && waived && <p className="text-sm font-medium text-warning">{NOT_REVIEWED}</p>}
                 {open && href && (
-                  <Link href={href} className={`${buttonVariants({ variant: primary && s.state === "current" ? "default" : "outline", size: "sm" })} w-fit`}>
+                  // a label can hold a section's whole title ("Open <title>"), so it wraps on a phone
+                  <Link href={href} className={cn(buttonVariants({ variant: primary && s.state === "current" ? "default" : "outline", size: "sm" }), "h-auto min-h-8 w-fit max-w-full py-1 text-left whitespace-normal")}>
                     {s.action!.label}
                   </Link>
                 )}

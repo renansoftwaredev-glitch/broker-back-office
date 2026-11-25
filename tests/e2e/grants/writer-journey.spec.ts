@@ -117,7 +117,7 @@ end $$`);
 async function startAndConfirm(page: Page, app: number) {
   await open(page, writing(app));
   const now = page.getByRole("region", { name: "Writing guide" }).locator("li[aria-current='step']");
-  await expect(now).toContainText("Step 12. Start writing");
+  await expect(now).toContainText("Start writing");
   await axe(page);
   await now.getByRole("button", { name: "Start writing" }).click();
   await expect(page).toHaveURL(new RegExp(`${writing(app)}/plan$`), { timeout: PAGE_LOAD_MS });
@@ -231,7 +231,7 @@ test.describe.serial("grant writer fixture journey", () => {
     await startAndConfirm(page, nsfApp);
     const guide = page.getByRole("region", { name: "Writing guide" });
     const now = guide.locator("li[aria-current='step']");
-    await expect(now).toContainText("Step 14. Write each section");
+    await expect(now).toContainText("Write each section");
     await expect(now).toContainText("Draft each section from the verified facts, then read it."); // full drafting: the allowed rule
 
     // draft (the spend question first); the worker writes it from the recorded answer, two untraceable sentences dropped
@@ -257,7 +257,7 @@ test.describe.serial("grant writer fixture journey", () => {
 
     // the flag holds the guide at step 14: the text cannot go to internal review until it is fixed
     await open(page, writing(nsfApp));
-    await expect(now).toContainText("Step 14. Write each section");
+    await expect(now).toContainText("Write each section");
     await expect(now.getByRole("link", { name: "Open Project Description" })).toBeVisible();
     await expect(page.getByRole("main")).toContainText("Next step: Fix the flagged sentences in Project Description.");
     await expect(page.getByRole("button", { name: "Send to internal review" })).toHaveCount(0);
@@ -280,7 +280,7 @@ test.describe.serial("grant writer fixture journey", () => {
     await writeByHand(page, nsfApp, "Commercialization Plan", "The plan describes the market for the sensors and the path to sales."); // no number: one with no source is flagged
     await open(page, writing(nsfApp));
     for (const item of await page.getByRole("region", { name: "Sections" }).getByRole("listitem").all()) await expect(item).toContainText("Done");
-    await expect(now).toContainText("Step 15. Build the budget");
+    await expect(now).toContainText("Build the budget");
 
     // the budget by hand: one line, its note at confirmation, confirmed
     await now.getByRole("link", { name: "Build the budget" }).click();
@@ -309,7 +309,7 @@ test.describe.serial("grant writer fixture journey", () => {
 
     // the review (the spend question first); the worker reviews each criterion from the recorded answers
     await open(page, writing(nsfApp));
-    await expect(now).toContainText("Step 16. Review the draft");
+    await expect(now).toContainText("Review the draft");
     await now.getByRole("link", { name: "Open the review" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     await hydrated(page);
@@ -347,13 +347,13 @@ test.describe.serial("grant writer fixture journey", () => {
     await open(page, writing(nsfApp));
     const guide = page.getByRole("region", { name: "Writing guide" });
     const now = guide.locator("li[aria-current='step']");
-    await expect(now).toContainText("Step 16. Review the draft");
+    await expect(now).toContainText("Review the draft");
     await now.getByRole("button", { name: "Send to internal review" }).click();
     const send = page.getByRole("dialog", { name: "Send to internal review?" });
     await axe(page);
     await send.getByRole("button", { name: "Yes, send it" }).click();
     await expect(page.getByText("Stage: Internal review")).toBeVisible({ timeout: PAGE_LOAD_MS });
-    await expect(now).toContainText("Step 17. Grant professional review");
+    await expect(now).toContainText("Grant professional review");
 
     // the waiver of every professional point, on the Release page
     await now.getByRole("link", { name: "Record the review or waive it" }).click();
@@ -403,10 +403,10 @@ test.describe.serial("grant writer fixture journey", () => {
 
     // back on the Writing page: the guide stands at the release with GR102's words, and the client's approval cannot be done
     await open(page, writing(nsfApp));
-    await expect(now).toContainText("Step 19. Release to the client");
+    await expect(now).toContainText("Release to the client");
     await expect(now).toContainText(GR102);
     await expect(now.getByRole("link")).toHaveCount(0);
-    await expect(guide.locator("li").filter({ hasText: "Step 20. Client approval and submission" })).toContainText(GR102);
+    await expect(guide.locator("li").filter({ hasText: "Client approval and submission" })).toContainText(GR102);
     await axe(page);
 
     // Task 25 (carried): at step 20 the Release page shows the normal wait in its release section, with no warning-toned stop note. The
@@ -424,7 +424,7 @@ end $$`);
     await open(page, `${writing(nsfApp)}/approve`);
     await expect(release).toContainText("Released to the client on");
     await expect(release).toContainText("Next is the client's approval of this package.");
-    await expect(page.getByRole("note").filter({ hasText: /^Step 20/ })).toHaveCount(0);
+    await expect(page.getByRole("note").filter({ hasText: /^Client approval and submission/ })).toHaveCount(0);
     await expect(page.getByText("Next is the client's approval of this package.")).toHaveCount(1);
     await expect(files.getByRole("button", { name: "Make a draft file" })).toBeVisible(); // the page's primary action again
     await axe(page);
@@ -447,7 +447,7 @@ end $$`);
     await loginWithMfa(page, staff);
     await startAndConfirm(page, nihApp);
     const now = page.getByRole("region", { name: "Writing guide" }).locator("li[aria-current='step']");
-    await expect(now).toContainText("Step 14. Write each section");
+    await expect(now).toContainText("Write each section");
     await expect(now).toContainText("This funder's rule does not allow AI-written text. Write each section yourself; the plan shows what to cover.");
     const titles = localQuery<{ title: string }>(`select s.title from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id
       where p.application_id = ${nihApp} order by s.position`).map((s) => s.title);
@@ -460,7 +460,7 @@ end $$`);
     }
     await open(page, writing(nihApp));
     for (const item of await page.getByRole("region", { name: "Sections" }).getByRole("listitem").all()) await expect(item).toContainText("Done");
-    await expect(now).toContainText("Step 15. Build the budget");
+    await expect(now).toContainText("Build the budget");
     await axe(page);
     expect(claude.requests.length).toBe(calls); // no model call on the hand-written path
   });

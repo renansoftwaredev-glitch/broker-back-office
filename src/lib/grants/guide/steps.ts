@@ -74,6 +74,8 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   }
   // B6-c: the writing rests on Eligible, so a decision that needs verification again comes first (test data is never decided Eligible, GR047)
   const recheck = writing && s.decision === "needs_verification" && !s.testData;
+  // B6-f: approved again as Investigate further, the brief is the step to do (test data is never Proceed)
+  const again = writing && s.brief.state === "approved" && s.brief.recommendation === "investigate" && !s.testData;
   const rebuild = writing && s.brief.state === "stale";
   const done: Record<GuideStepKey, boolean> = {
     profile: s.missingFactKeys.length === 0,
@@ -82,7 +84,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     eligibility: s.decision !== null && !recheck,
     disclosure: s.disclosureReviewed,
     research: s.profileState === "approved",
-    brief: (s.brief.state === "ready" || s.brief.state === "approved") && !movedBack(s), // spec §15.4: the step to redo
+    brief: (s.brief.state === "ready" || s.brief.state === "approved") && !movedBack(s) && !again, // spec §15.4: the step to redo
     ask_client: s.signoffs.objectives && s.signoffs.budget && s.openEvidence === 0,
     professional: s.professionalPoints.length === 0 || s.signoffs.professional !== "none",
     decide: s.brief.state === "approved",
@@ -95,7 +97,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   const block = packetBlock(s);
   const words = (key: GuideStepKey) => (key === "writing" && block !== null ? { title: NOT_READY_FOR_WRITING, why: PACKET_BLOCK_WORDS[block] }
     : key === "eligibility" && recheck ? { title: CHECK_AGAIN, why: WRITING_WHY.eligibility }
-    : key === "brief" && rebuild ? { title: GUIDE_WORDS.brief.title, why: WRITING_WHY.brief } : GUIDE_WORDS[key]);
+    : key === "brief" && (rebuild || again) ? { title: GUIDE_WORDS.brief.title, why: again ? WRITING_WHY.investigate : WRITING_WHY.brief } : GUIDE_WORDS[key]);
   const declined = s.brief.state === "approved" && s.brief.recommendation === "decline" && BRIEF_IN_FORCE.includes(s.stage);
   return keys.map((key, i): GuideStep => {
     let { why } = words(key);
@@ -104,7 +106,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     let blockedBy: string | null = null;
     if (key === "eligibility" && recheck) label = CHECK_AGAIN;
     if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
-    if (key === "brief") label = s.brief.state === "stale" || movedBack(s) ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
+    if (key === "brief") label = s.brief.state === "stale" || movedBack(s) || again ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
     if (s.closed && i > keys.indexOf("eligibility") && key !== "writing") why = `${why} ${CLOSED_DECIDE_NOTE}`;
     if (key === "decide" && s.closed) label = DECLINE_LABEL;
     if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }

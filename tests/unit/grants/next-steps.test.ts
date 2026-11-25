@@ -169,6 +169,17 @@ describe("loadNextSteps", () => {
     expect(await open([older])).toEqual([]);
   });
 
+  // Phase 5 bridge B4's flow fixes: an application past the strategy is named by its writing stage, never left at Ready for writing
+  it("names the writing stages in words", async () => {
+    const { loadNextSteps } = await import("@/lib/grants/data");
+    const named = async (stage: string) => {
+      const tables = { ...TABLES, grant_applications: TABLES.grant_applications!.map((a) => (a.id === 71 ? { ...a, stage } : a)) };
+      return (await loadNextSteps(fakeDb(tables).client as never, 1, [107])).get(107);
+    };
+    expect(await named("drafting")).toMatchObject({ applicationId: 71, title: "Writing", state: "current", action: { label: "Open Writing", href: "/clients/1/grants/applications/71/writing" } });
+    expect(await named("internal_review")).toMatchObject({ title: "Our own review", state: "current" });
+    expect(await named("client_review")).toMatchObject({ title: "With the client", state: "current", action: null });
+  });
   it("keeps a finished application's workspace, with its last step, Ready for writing, done and with no action (ruling T38-h)", async () => {
     const { loadGuideSnapshot, loadNextSteps } = await import("@/lib/grants/data");
     expect(nextStep(await loadGuideSnapshot(fakeDb(TABLES).client as never, 1, 71))).toBeNull(); // every step is done

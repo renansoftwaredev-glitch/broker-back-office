@@ -36,6 +36,7 @@ export const WRITING_WHY = {
   eligibility: "A fact changed while the application was being written, so the decision has to be made again. Next: the strategy brief, then the new research.",
   ineligible: "A hard rule of this grant is not met, so the writing cannot go on. If the changed fact is wrong, correct it and check eligibility again. If it is right, withdraw the application and tell the client.",
   brief: "A fact changed while the application was being written. Build the brief again and have it approved. Next: take the new research on the Writing page.",
+  investigate: "The brief was approved as Investigate further. Settle what it lists, build it again and have it approved as Proceed. Next: take the new research on the Writing page.",
 } as const;
 /** B6-d: from the release on nothing is reopened; this note only says what changed and the way back. */
 export const CHANGED_AFTER_RELEASE = {

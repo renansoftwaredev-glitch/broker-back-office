@@ -1,5 +1,5 @@
 import type { GuideStep } from "@/lib/grants/guide/steps";
-import { NOT_READY_FOR_WRITING } from "@/lib/grants/guide/words";
+import { NOT_READY_FOR_WRITING, PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 import type { GuideStepView } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import type { OpsStep, OpsStepKey } from "./contract";
@@ -20,9 +20,16 @@ const WRITING: readonly { key: GuideStep["key"]; title: string; steps: readonly 
   { key: "release", title: WRITER_WORDS.steps[19].title, steps: [19] },
 ];
 const CLIENT: GuideStep = { key: "client", ...WRITER_WORDS.steps[20], state: "current", who: "ask_client", action: null, blockedBy: null };
+// without Phase 4's guide (the customers' list, the Strategy page): where the application stands from the writing on
+const LISTED: Partial<Record<Stage, Pick<GuideStep, "key" | "title" | "why">>> = {
+  drafting: { key: "write", title: "Writing", why: "The application is being written from the approved research." },
+  internal_review: { key: "own_review", title: "Our own review", why: "The text is checked the way the funder's reviewers will read it, then an owner or admin releases it to the client." },
+};
+const WITH_CLIENT: GuideStep = { ...CLIENT, title: "With the client" };
 
 /** `writer`: Phase 4's writing guide (writerGuide), read by the application page on the platform track until the release; without it (the
- *  customers' list) the guide ends with Phase 3's steps until then. `base`: the application page's address. */
+ *  customers' list, the Strategy page) the guide ends with Phase 3's steps before the writing, then with the writing stage in words (LISTED).
+ *  `base`: the application page's address. */
 export type GuideOf = { track: "platform" | "outside" | null; stage: Stage; base?: string; writer?: readonly GuideStepView[] | null };
 
 export function withOpsSteps(guide: readonly GuideStep[], app: GuideOf, ops: OpsStep | null): GuideStep[] {
@@ -43,10 +50,18 @@ export function withOpsSteps(guide: readonly GuideStep[], app: GuideOf, ops: Ops
   if (!writesHere(app.track, app.stage)) {
     const before = [...guide.filter((s) => s.key !== "writing"), ...WRITING.map(({ key, title }) => ({ ...CLIENT, key, title }))];
     return [...before.map((s): GuideStep => ({ ...s, state: "done", action: null, blockedBy: null })),
-      ...(ops ? [opsView(ops)] : app.stage === "client_review" || app.stage === "ready_to_submit" ? [CLIENT] : [])];
+      ...(ops ? [opsView(ops)] : app.stage === "client_review" || app.stage === "ready_to_submit" ? [WITH_CLIENT] : [])];
   }
   const gate = guide.find((s) => s.key === "writing");
-  if (!app.writer || gate?.action) return [...guide]; // a strategy approved as Decline ends with Phase 3's Withdraw
+  if (gate?.action) return [...guide]; // a strategy approved as Decline ends with Phase 3's Withdraw
+  if (!app.writer) {
+    const listed = LISTED[app.stage];
+    if (!listed) return [...guide];
+    const held = gate?.state === "current" && gate.title === NOT_READY_FOR_WRITING && gate.why !== PACKET_BLOCK_WORDS.test_data; // a grant that closed, say
+    const steps = guide.filter((s) => s.key !== "writing" || held);
+    const current = steps.every((s) => s.state === "done");
+    return [...steps, { ...listed, state: current ? "current" : "upcoming", who: "you", blockedBy: null, action: current && app.base ? { label: "Open Writing", href: `${app.base}/writing` } : null }];
+  }
 
   const writer = app.writer;
   const first = writer.find((s) => s.n === 12)!;

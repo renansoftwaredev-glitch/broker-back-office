@@ -5,7 +5,8 @@ import { Section } from "@/components/contact-sections";
 import type { GuideStepView } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 
-// The writing guide on the Writing page (grant writer Phase 4 Task 24, spec §17): steps 12 to 20 in order, the current one drawn in brass
+// The writing guide on the Writing page (grant writer Phase 4 Task 24, spec §17): its steps in order (12 to 20 in the spec; shown without numbers,
+// Phase 5's flow fixes, as the application page's guide counts the whole application), the current one drawn in brass
 // with why it matters, who acts, what stops it and its one action (`control`: the page's primary action), every other step one line. The
 // state is in words as well as in the mark (never colour alone). `after`: what follows the list (the send-back form, when the text can go
 // back to drafting).
@@ -27,12 +28,12 @@ export function WritingGuide({ steps, control, after }: { steps: GuideStepView[]
                 s.state === "done" && "border-success bg-success text-primary-foreground", now && "border-brand text-brand-strong",
                 s.state === "blocked" && "border-dashed text-muted-foreground")}>
                 {s.state === "done" ? <Check className="size-3.5" strokeWidth={3} /> : now ? <CircleDot className="size-3.5" />
-                  : s.state === "blocked" ? <Ban className="size-3.5" /> : s.n}
+                  : s.state === "blocked" ? <Ban className="size-3.5" /> : null}
               </span>
               <div className="flex min-w-0 flex-col gap-1">
                 <p className={cn("font-semibold", s.state !== "current" && "font-medium", s.state === "done" && "text-muted-foreground")}>
                   <span className="sr-only">{STATE_WORDS[s.state]}: </span>
-                  Step {s.n}. {s.title}
+                  {s.title}
                 </p>
                 {now ? (
                   <>

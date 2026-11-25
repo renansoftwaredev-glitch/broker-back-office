@@ -195,6 +195,8 @@ describe("writerGuide (spec §17)", () => {
         blockedBy: "The research changed. The strategy brief is out of date. Build it again and have it approved first, then take the new research." });
       expect(held("brief_missing", brief).blockedBy).toBe("The research changed. The strategy brief is being built again. Have it approved when it is ready, then take the new research.");
       expect(held("brief_not_approved", brief).blockedBy).toBe("The research changed. The strategy brief is not approved. Have it approved first, then take the new research.");
+      expect(held("recommendation_not_proceed", brief)).toMatchObject({ action: brief,
+        blockedBy: "The research changed. The approved recommendation is not Proceed. Settle what the Strategy page lists, or withdraw the application." });
       expect(held("grant_closed", null)).toMatchObject({ blockedBy: "The research changed. The grant is closed.", action: { label: "Open the application", href: base } });
     }
     for (const words of Object.values(WRITER_WORDS.held)) expect(words.startsWith("The research changed. ")).toBe(true);

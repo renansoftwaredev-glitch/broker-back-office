@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { FileText, FlaskConical } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -155,8 +156,8 @@ export default async function ApprovePage({ params }: Props) {
       {/* fix round 1 (M3): what stops the guide's current step, and its way past it as the page's primary action */}
       {release && stopped && (
         <div className="flex max-w-[70ch] flex-col items-start gap-3 rounded-lg bg-warning-soft px-4 py-3">
-          <p role="note" className="text-sm text-warning">Step {stopped.n}, {stopped.title.toLowerCase()}: {stopped.blockedBy}</p>
-          <Link href={stopped.action!.href} className={buttonVariants()}>{stopped.action!.label}</Link>
+          <p role="note" className="text-sm text-warning">{stopped.title}: {stopped.blockedBy}</p>
+          <Link href={stopped.action!.href} className={cn(buttonVariants(), "h-auto min-h-9 max-w-full py-1.5 text-left whitespace-normal")}>{stopped.action!.label}</Link>
         </div>
       )}
 
@@ -242,10 +243,10 @@ export default async function ApprovePage({ params }: Props) {
                 </p>
                 <p className="max-w-[70ch] text-sm">{WRITER_WORDS.takesOver}</p>
                 <p className="max-w-[70ch] text-sm">
-                  {!version ? "The package is not a version of the application yet: an owner or admin uses it there."
-                    : version.status === "internal_approved" ? `The package is version ${version.version_no} of the application, approved inside the agency. The client's written approval of it is recorded there.`
+                  {!version ? "The package is not a version of the application yet: an owner or admin uses it on the application page."
+                    : version.status === "internal_approved" ? `The package is version ${version.version_no} of the application, approved inside the agency. The client's written approval of it is recorded on the application page.`
                     : version.status === "superseded" || version.status === "withdrawn" ? `The package was version ${version.version_no} of the application and is not the newest one now.`
-                    : `The package is version ${version.version_no} of the application. An owner or admin approves it inside the agency there.`}{" "}
+                    : `The package is version ${version.version_no} of the application. An owner or admin approves it inside the agency on the application page.`}{" "}
                   <AppLink href={`${base}#ops-versions`}>{WRITER_WORDS.actions.approval}</AppLink>
                 </p>
               </>
