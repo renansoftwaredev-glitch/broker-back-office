@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(55);
+select plan(58);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -177,6 +177,11 @@ select throws_ok($$select grant_brief_submit(pg_temp.id('stl2'))$$, '42501', nul
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_brief_submit(pg_temp.id('stl2'))$$, 'staff submit it at drafting');
 select lives_ok($$select grant_brief_submit(pg_temp.id('i2'))$$, 'and at internal review');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select grant_brief_submit(pg_temp.id('stl2'))$$, '22023', 'This brief was submitted for approval already.',
+  'once: a second submission while the application is written is refused, whoever asks (S I-1)');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select grant_brief_submit(pg_temp.id('stl2'))$$, '22023', null, 'the submitter''s own too');
 select throws_ok($$select grant_brief_approve(pg_temp.id('stl2'), 'proceed', null)$$, 'GR004', null, 'staff cannot approve it (GR004)');
 reset role;
 select is(pg_temp.stage('d-stl') || ' ' || pg_temp.stage('i-stl'), 'drafting internal_review', 'submitting moves no stage here');
@@ -213,6 +218,9 @@ select is(pg_temp.notes('grant_brief_approved:' || pg_temp.id('stl2')), 'AS', 't
 select is((select row(n.text like '%was approved: Proceed. Next: take the new research on the Writing page.', n.link like '%/writing')::text
            from notifications n where n.engine_key like 'grant_brief_approved:' || pg_temp.id('stl2') || '%'), '(t,t)',
   'with the step that comes next, and its link');
+select is((select row(n.text like '%was approved: Proceed. Next: send the writing back to drafting on the Writing page, then take the new research there.', n.link like '%/writing')::text
+           from notifications n where n.engine_key like 'grant_brief_approved:' || pg_temp.id('i2') || '%'), '(t,t)',
+  'at internal review the send-back comes first: the research is taken at drafting only (M9)');
 select is((select count(*)::int from grant_jobs where kind = 'recheck'), 2, 'each approval queues its re-check, as before');
 
 -- ---------------------------------------------------------------- what stays refused

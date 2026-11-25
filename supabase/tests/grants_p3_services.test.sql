@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(75);
+select plan(76);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -72,6 +72,16 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
 
 create temp table ids (name text, id bigint);
 grant select, insert on ids to authenticated, service_role;
+-- D3 (W1): a client package made here, stored as grant_export_store leaves it (Phase 5 bridge B4, S M-2)
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select k.client_id, k.id, 'grant_evidence', 'grant-package-1.zip', 'application/zip', 10, 'stored', 'staff', k.client_id || '/' || gen_random_uuid()
+  from companies k where k.name = 'K1';
+select set_config('app.grant_export_storing', 'on', true);
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind, text_status)
+  select w.client_id, w.company_id, w.id, d.id, 'platform_export', 'no_text' from vault_documents d join grant_workspaces w on w.company_id = d.company_id
+  where d.file_name = 'grant-package-1.zip';
+select set_config('app.grant_export_storing', '', true);
+insert into ids select 'package', id from grant_documents where kind = 'platform_export';
 create function pg_temp.id(p_name text) returns bigint language sql stable as $$ select id from ids where name = p_name $$;
 create function pg_temp.as_user(p_id text) returns void language sql as $$
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', 'aal2')::text, true);
@@ -87,7 +97,7 @@ create function pg_temp.app(p_company text, p_grant text) returns bigint languag
 create function pg_temp.stage(p_company text, p_grant text) returns text language sql security definer as $$
   select stage from public.grant_applications where id = pg_temp.app(p_company, p_grant) $$;
 create function pg_temp.doc(p_company text) returns bigint language sql security definer as $$
-  select d.id from public.grant_documents d where d.workspace_id = pg_temp.ws(p_company) $$;
+  select d.id from public.grant_documents d where d.workspace_id = pg_temp.ws(p_company) and d.kind = 'other' $$;
 -- a disclosure as the application page sends it
 create function pg_temp.told(p_company text, p_grant text, p_more jsonb default '{}') returns jsonb language sql as $$
   select jsonb_build_object('workspace_id', pg_temp.ws(p_company), 'opportunity_id', pg_temp.grant_id(p_grant), 'client_person_name', 'Ines Rivera',
@@ -202,6 +212,8 @@ select throws_ok($$select grant_disclosure_record(pg_temp.told('K1', 'g-no'))$$,
   'a grant that does not overlap what we sell takes no disclosure');
 select throws_ok($$select grant_disclosure_record(pg_temp.told('K1', 'g-sv', jsonb_build_object('evidence_document_id', pg_temp.doc('K2'))))$$, '22023',
   null, 'an evidence document of another workspace is refused');
+select throws_ok($$select grant_disclosure_record(pg_temp.told('K1', 'g-sv', jsonb_build_object('evidence_document_id', pg_temp.id('package'))))$$, '22023',
+  'A client package made here is not evidence that the client was told.', 'nor a client package made here (Phase 5 bridge B4, S M-2)');
 select throws_ok($$select grant_disclosure_record(pg_temp.told('K1', 'g-sv', '{"told_how": "letter"}'))$$, '22023', null,
   'how the client was told is in person, by phone, by email or a signed document');
 select throws_ok($$select grant_disclosure_record(pg_temp.told('K1', 'g-sv', '{"client_person_name": " "}'))$$, '22023', null,

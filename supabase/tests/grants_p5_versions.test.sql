@@ -133,8 +133,8 @@ set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'platform_export', null)$$, '22023', null,
   'a platform export needs its export id');
-select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'platform_export', 42)$$, '22023', null,
-  'a made-up one is refused (bridge B4: grants_ops_bridge_releases.test.sql)');
+select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'platform_export', 42)$$, 'GR004', null,
+  'staff register none (S M-1), and a made-up one is refused to anyone (bridge B4: grants_ops_bridge_releases.test.sql)');
 select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'outside_upload', 1)$$, '22023', null,
   'an upload has no export id');
 select throws_ok($$select grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'email', null)$$, '22023', null,

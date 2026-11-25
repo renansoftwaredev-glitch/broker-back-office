@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(54);
+select plan(63);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -157,8 +157,16 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$insert into ids select 'v1', grant_version_from_release(pg_temp.id('app1'), pg_temp.id('pk'))$$, 'the owner uses the released package');
 reset role;
 select is((select row(status, version_no, source, export_ref, grant_document_id, file_name, test_data, created_by)::text from pg_temp.v('v1')),
-  row('fingerprinting', 1, 'platform_export', pg_temp.id('pk'), pg_temp.id('doc_pk'), (select file_name from vault_documents where id = pg_temp.id('doc_pk')), false,
-      '11111111-1111-1111-1111-111111111111'::uuid)::text, 'version 1 is the stored package, by the owner, live data');
+  row('fingerprinting', 1, 'platform_export', pg_temp.id('pk'), pg_temp.id('doc_pk'), 'Rural-grant-g1-client-package-v1.zip', false,
+      '11111111-1111-1111-1111-111111111111'::uuid)::text, 'version 1 is the stored package, by the owner, live data, named by its grant and number (S M-4)');
+select is(array[private.grant_package_name('Café & Co: Rural “Press” Grant', 2), private.grant_package_name('地方創生', 3), private.grant_package_name(repeat('Long title ', 20), 1),
+                private.grant_package_name(null, 1)],
+  array['Cafe-Co-Rural-Press-Grant-client-package-v2.zip', 'application-client-package-v3.zip',
+        left(btrim(replace(repeat('Long title ', 20), ' ', '-'), '-'), 80) || '-client-package-v1.zip', 'application-client-package-v1.zip'],
+  'letters, digits and hyphens only, at most 80 of the title, never empty');
+select is(array[has_function_privilege('authenticated', 'private.grant_package_name(text, int)', 'execute'),
+                has_function_privilege('service_role', 'private.grant_package_name(text, int)', 'execute'),
+                has_function_privilege('anon', 'private.grant_package_name(text, int)', 'execute')], array[false, false, false], 'the helper is SQL''s only');
 select is((select after from audit_log where action = 'grant_version.begin' and object_id = pg_temp.id('v1')::text),
   jsonb_build_object('application_id', pg_temp.id('app1'), 'version_no', 1, 'source', 'platform_export', 'grant_document_id', pg_temp.id('doc_pk'),
                      'export_ref', pg_temp.id('pk'), 'superseded', '[]'::jsonb), 'audited with the export it is (ids only)');
@@ -189,6 +197,10 @@ select is((select array_agg(user_id::text) from notifications where engine_key l
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_version_begin(pg_temp.id('app2'), pg_temp.id('doc_pk2'), 'platform_export', pg_temp.id('pk2'))$$, 'GR004', null,
+  'staff cannot register the released package by the other door either (S M-1)');
+select is((select count(*) from grant_application_versions where application_id = pg_temp.id('app2')), 0::bigint, 'and nothing is registered or replaced');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select throws_ok($$select grant_version_begin(pg_temp.id('app2'), pg_temp.id('x-file'), 'platform_export', 999999)$$, '22023', null, 'an export id that is not there');
 select throws_ok($$select grant_version_begin(pg_temp.id('app2'), pg_temp.id('x-file'), 'platform_export', null)$$, '22023', null, 'or none');
 select throws_ok($$select grant_version_begin(pg_temp.id('app2'), pg_temp.id('x-file'), 'outside_upload', pg_temp.id('pk2'))$$, '22023', null, 'an upload has none');
@@ -205,6 +217,7 @@ select throws_ok($$select grant_version_begin(pg_temp.id('app1'), pg_temp.id('do
 select lives_ok($$insert into ids select 'v2', grant_version_begin(pg_temp.id('app2'), pg_temp.id('doc_pk2'), 'platform_export', pg_temp.id('pk2'))$$,
   'the application''s own released package is registered (contract C-2)');
 select is(grant_version_begin(pg_temp.id('app2'), pg_temp.id('doc_pk2'), 'platform_export', pg_temp.id('pk2')), pg_temp.id('v2'), 'once');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$insert into ids select 'v2b', grant_version_begin(pg_temp.id('app2'), pg_temp.id('x-file'), 'outside_upload', null)$$,
   'a file uploaded by hand at client review stays possible (B4-f)');
 reset role;
@@ -222,7 +235,8 @@ create function pg_temp.ap(p_version text) returns jsonb language sql stable as 
            'evidence_document_id', pg_temp.id('x-form'), 'client_decided_at', now(), 'client_decided_tz', 'America/Chicago') $$;
 -- sent back and released again: pk_held is consumed now, after version 1 was registered
 update grant_application_versions set created_at = now() - interval '30 minutes' where id = pg_temp.id('v1');
-update grant_exports set consumed_at = now() where id = pg_temp.id('pk_held');
+update grant_exports set consumed_at = now() - interval '20 minutes' where id = pg_temp.id('pk_held');
+select pg_temp.pack('pk_spare', 'app2', null); -- stored, never released, and no version
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_client_approval_record(pg_temp.ap('v1'))$$, 'GR504', null,
@@ -242,7 +256,14 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select grant_version_internal_approve(pg_temp.id('v3'), 'Read the changed budget page.');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_client_approval_record(pg_temp.ap('v1'))$$, 'GR504', null, 'the replaced version is never approved');
-select lives_ok($$select grant_client_approval_record(pg_temp.ap('v3'))$$, 'the client approves the new one');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v3') || jsonb_build_object('evidence_document_id', pg_temp.id('doc_pk_spare')))$$, 'GR506', null,
+  'a package made here is never the client''s written approval (S M-2)');
+-- I4: the package was released 20 minutes ago and became version 2 now (its registration failed first); the client may decide from the release on
+select throws_like($$select grant_client_approval_record(pg_temp.ap('v3') || jsonb_build_object('client_decided_at', now() - interval '22 minutes'))$$,
+  'The client decided before this package was released (%). Enter the date of their decision on this version.', 'a decision before the release is refused, naming it');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v3') || jsonb_build_object('client_decided_at', now() - interval '22 minutes'))$$, '22023', null, 'as 22023');
+select lives_ok($$select grant_client_approval_record(pg_temp.ap('v3') || jsonb_build_object('client_decided_at', date_trunc('minute', now() - interval '20 minutes')))$$,
+  'the client approves the new one, in the minute it was released');
 reset role;
 select is((select stage from grant_applications where id = pg_temp.id('app1')), 'ready_to_submit', 'and it is ready to submit');
 set local role authenticated;
@@ -250,6 +271,18 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(grant_version_from_release(pg_temp.id('app1'), pg_temp.id('pk_held')), pg_temp.id('v3'), 'a late retry still gives the same version and moves nothing');
 reset role;
 select is((select stage from grant_applications where id = pg_temp.id('app1')), 'ready_to_submit', 'the stage stays');
+-- an uploaded file keeps its rule, from its registration, cut to the minute too: the form takes whole minutes
+update grant_application_versions set status = 'internal_approved', fingerprint = pg_temp.hex('c'), byte_size = 10, internal_approved_by = '11111111-1111-1111-1111-111111111111',
+  internal_approved_at = now(), created_at = date_trunc('minute', now()) - interval '1 second'
+where id = pg_temp.id('v2b');
+create function pg_temp.chg(p_at timestamptz) returns jsonb language sql stable as $$
+  select pg_temp.ap('v2b') || jsonb_build_object('decision', 'changes_requested', 'method', 'phone', 'evidence_document_id', null, 'client_decided_at', p_at) $$;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_client_approval_record(pg_temp.chg(date_trunc('minute', now()) - interval '2 minutes'))$$, '22023',
+  'The client decided before this version was registered. Enter the date of their decision on this version.', 'a decision the minute before an uploaded file was registered is refused');
+select lives_ok($$select grant_client_approval_record(pg_temp.chg(date_trunc('minute', now()) - interval '1 minute'))$$, 'one in the same minute is taken');
+reset role;
 
 select * from finish();
 rollback;

@@ -8800,6 +8800,9 @@ isOneToOne: false
 "grant_recheck_fanout":
 { Args: { "p_opportunity_id": number }; Returns: number
                            },
+"grant_rechecks_waiting":
+{ Args: { "p_application_ids": (number)[] }; Returns: number[]
+                           },
 "grant_requirement_add":
 { Args: { "p": Json,"p_opportunity_id": number }; Returns: number
                            },
