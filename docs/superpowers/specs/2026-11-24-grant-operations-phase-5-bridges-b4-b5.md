@@ -64,7 +64,7 @@ whole flow (where results land, who is told, what comes next); client-facing wor
 - `src/lib/actions/grant-release.ts` (one call after the move), `src/lib/actions/grant-versions.ts` (a shared helper for register plus fingerprint plus approve),
   `versions-section.tsx`, `ops-sections.tsx`, `next-step.ts`/`guide.ts` only if the next step needs it, `words.ts`.
 - pgTAP `grants_ops_bridge_releases.test.sql`; integration for the action; e2e: Phase 4's live journey continues into Phase 5 (release, version shown, client
-  approval recorded, submission recorded, outcome recorded), in a new spec `grants-full-journey.spec.ts`.
+  approval recorded, submission recorded, outcome recorded), in a new spec `tests/e2e/grants/full-journey.spec.ts`.
 
 ## B5. Strategy and writing time in analytics
 
