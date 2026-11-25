@@ -36,17 +36,23 @@ export const S = {
 };
 export const ANALYSIS = "The narrative should lead with the jobs the equipment creates, since jobs are a stated priority.";
 export const SECTION = S.criterion; // the plan's one section: the criterion, as no instruction names a part
-export const EDITED = "An LLC registered in Texas"; // the entity type fact's claim after the edit
+export const EDITED = "Type of organization: LLC"; // the entity type fact's claim once a person saved it in Evidence (claimFor)
 export const FRAMING = "This section describes the proposed work and why it matters.";
-export const FACT_SENTENCE = "The applicant is an LLC registered in Texas.";
+export const FACT_SENTENCE = "The applicant is an LLC by its type of organization.";
 export const CHANGED = "The research changed. Take the new research to go on.";
 export const GR100 = "The research for this application is not ready for writing. Open the Strategy page to see what is missing.";
 export const ASK = "This will use part of this month's AI allowance. Continue?";
 export const TEST_MARK = "TEST DATA. NOT FOR SUBMISSION.";
 export const MARKER = /\[\d+(?:, \d+)*\]/; // a draft's source marker, " [1]" or " [1, 2]"
 export const LINE = "Milling equipment for the new line (synthetic)";
+export const CHECKING = { title: "Eligibility is being checked again", why: "Something the decision rests on changed, so eligibility is being checked again by itself." }; // the guide's
 export const HELD = "The research changed. The strategy brief is out of date. Build it again and have it approved first, then take the new research."; // WRITER_WORDS.held
 export const RELEASE_NOTE = "Read every section and the budget against the plan (synthetic).";
+
+// what a release says of its package once it is the version the client approves (bridge B4)
+export const RELEASED = (versionNo: number) => ({
+  said: `The released package is version ${versionNo}, approved inside the agency.`, kept: `The package is version ${versionNo} of the application, approved inside the agency.`,
+});
 
 export const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 export const one = <T>(q: string) => localQuery<T>(q)[0]!;
@@ -90,7 +96,7 @@ function answer(body: Record<string, unknown>) {
   let text: unknown = sections ? { claims: [], recommendation: sections.endsWith("recommendation") ? "proceed" : null, recommendation_refs: [] } : { level: "meets", reason: "The section names the applicant and answers the criterion in its own words.", findings: [] };
   if (content.includes('"task":"Write the first draft of this section."')) {
     const data = dataOf(content);
-    const fact = data.sources?.find((s) => s.text.startsWith(EDITED))?.key ?? "fact:0"; // none: the sentence is dropped, and the spec says so
+    const fact = data.sources?.find((s) => s.text.startsWith(EDITED) || s.text.startsWith("An LLC"))?.key ?? "fact:0"; // none: the sentence is dropped, and the spec says so
     const criterion = data.section?.criteria?.[0] ?? { key: "item:0", text: S.criterion };
     text = { paragraphs: [{ sentences: [
       { text: FRAMING, kind: "framing", cites: [], gap: null },
@@ -154,23 +160,27 @@ export function liveJourney(o: { src: string; grant: string; client: string; com
   const current = (page: Page) => page.getByRole("region", { name: "Writing guide" }).locator("li[aria-current='step']");
   const steps = (page: Page) => region(page, "What to do next").locator("ol[aria-label='Steps'] > li");
   // the application page's one guide ("What to do next"): its current step, named, with every step before it done and none of it doubled
-  async function applicationGuide(page: Page, title: string, action: string, name?: string) {
+  // (action null: there is nothing to press, as while a check runs)
+  async function applicationGuide(page: Page, title: string, action: string | null, name?: string) {
     await open(page, application());
     const now = region(page, "What to do next").locator("li[aria-current='step']");
     await expect(now).toHaveCount(1);
     await expect(now).toContainText(title);
-    await expect(now.getByRole("link")).toHaveText(action);
+    await expect(now.getByRole("link")).toHaveText(action === null ? [] : [action]);
     const titles = (await steps(page).allInnerTexts()).map((t) => t.split("\n")[0]!.replace(/^\d+\. /, "").trim());
-    const order = ["Review the grant's official rules", "Check eligibility", "Review the funder research", "Build the strategy brief", "Decide",
-      "Write the application", "Our own review", "Release to the client"];
-    const at = order.map((t) => titles.findIndex((x) => x.startsWith(t)));
+    const order = [["Review the grant's official rules"], ["Check eligibility", CHECKING.title, "Settle what the eligibility check lists"], ["Review the funder research"],
+      ["Build the strategy brief"], ["Decide"], ["Write the application"], ["Our own review"], ["Release to the client"]];
+    const at = order.map((words) => titles.findIndex((x) => words.some((t) => x.startsWith(t))));
     expect(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!)), titles.join(" | ")).toBe(true);
     // before the writing opens Phase 3's last step says it is not ready; from there on Phase 4's steps say the rest
     const early = ["eligibility_review", "strategy_in_progress"].includes(one<{ stage: string }>(`select stage from grant_applications where id = ${j.appId}`).stage);
     expect(titles.filter((t) => t.includes("eady for writing")), titles.join(" | ")).toEqual(early ? ["Not ready for writing"] : []);
     const states = await steps(page).evaluateAll((lis) => lis.map((li) => (li.hasAttribute("aria-current") ? "now" : li.textContent!.includes("Done") ? "done" : "later")));
     expect(states.slice(0, states.indexOf("now")).every((s) => s === "done"), titles.join(" | ")).toBe(true);
-    expect(states.slice(states.indexOf("now") + 1).includes("done"), titles.join(" | ")).toBe(false);
+    // what is done comes before what is next; only text already written stays done while Phase 3 asks for something first (B6)
+    const nowAt = states.indexOf("now");
+    const doneLater = titles.filter((t, i) => i > nowAt && states[i] === "done");
+    expect(doneLater.every((t) => nowAt < titles.indexOf("Write the application") && ["Write the application", "Our own review"].includes(t)), titles.join(" | ")).toBe(true);
     await check(page, name);
   }
 
@@ -195,6 +205,15 @@ export function liveJourney(o: { src: string; grant: string; client: string; com
     seed(`delete from public.grant_opportunities where source_id = ${lit(SRC)}; delete from public.grant_awards where source_id like ${lit(`${SRC}-aw-%`)}`);
   }
 
+  // the grant's record as the sync of its source writes it, and as its source closed it
+  const record = (status: "posted" | "closed") => ({
+    source_key: "grants_gov", source_id: SRC, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: GRANT,
+    official_url: `https://www.grants.gov/search-results-detail/${SRC}`, instruments: ["grant"], source_status: status, close_date: inDays(90),
+    close_time_basis: "unknown", close_date_text: "Applications are due on the closing date.", applicant_codes: ["22", "23"],
+    eligibility_text: "For-profit businesses may apply.", detail: true,
+  });
+  const closeGrant = () => seed(`perform public.grant_opportunity_upsert(${lit(JSON.stringify(record("closed")))}::jsonb)`);
+
   async function seedRows() {
     await removeAll(); // left by an interrupted run
     j.claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
@@ -204,12 +223,6 @@ export function liveJourney(o: { src: string; grant: string; client: string; com
     j.staff = await signedUp(o.staffEmail, { role: "staff", clientIds: [j.clientId] });
 
     // the workspace and its confirmed facts; the live grant with its approved rules and review, research, award records and AI rule
-    const record = {
-      source_key: "grants_gov", source_id: SRC, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: GRANT,
-      official_url: `https://www.grants.gov/search-results-detail/${SRC}`, instruments: ["grant"], source_status: "posted", close_date: inDays(90),
-      close_time_basis: "unknown", close_date_text: "Applications are due on the closing date.", applicant_codes: ["22", "23"],
-      eligibility_text: "For-profit businesses may apply.", detail: true,
-    };
     const text = Object.values(S).join(" ");
     sql(`do $$
 declare
@@ -232,7 +245,7 @@ begin
                ('state', 'Located in Texas', '"TX"'), ('desired_amount', 'The customer asks for $40,000.', '4000000'),
                ('registrations', 'Active in SAM.gov', '{"sam_gov": {"yes": true, "expires_on": null}}')) f (k, claim, v);
 
-  perform public.grant_opportunity_upsert(${lit(JSON.stringify(record))}::jsonb);
+  perform public.grant_opportunity_upsert(${lit(JSON.stringify(record("posted")))}::jsonb);
   select id, content_hash, official_url into v_grant, v_hash, v_url from public.grant_opportunities where source_id = ${lit(SRC)};
   insert into public.grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, origin, review_state, approved_hash, severity)
   values (v_grant, v_agency, 'registration', '{"name": "sam_gov"}', 'Active in SAM.gov', v_url, 'Section C', 'staff', 'approved', v_hash, 'hard');
@@ -363,14 +376,15 @@ end $$`);
 
   // ---------------------------------------------------------------- the steps
 
-  // the owner, in a window of their own
-  async function asOwner(browser: Browser, run: (page: Page) => Promise<void>) {
+  // one person in a window of their own
+  async function asPerson(browser: Browser, who: Credentials, run: (page: Page) => Promise<void>) {
     const context = await browser.newContext();
     const page = await context.newPage();
-    await loginWithMfa(page, j.owner);
+    await loginWithMfa(page, who);
     await run(page);
     await context.close();
   }
+  const asOwner = (browser: Browser, run: (page: Page) => Promise<void>) => asPerson(browser, j.owner, run);
   const status = (page: Page) => region(page, "Status and approval");
 
   // builds the strategy brief with the Strategy page's button (its spend question first) and the worker; the brief is ready, its cap Proceed
@@ -432,13 +446,36 @@ end $$`);
     await work(); // the approval's re-check
   }
 
-  // a fact the research cites is edited as the database owner, as grant_fact_edit writes it (a new confirmed row superseding it), which holds the
-  // brief stale and queues a re-check
-  const editFact = () => sql(`insert into public.grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note, checked_on,
-         valid_until, supersedes_id, created_by)
-    select f.client_id, f.workspace_id, f.field_key, ${lit(EDITED)}, f.value, 'staff_entry', 'confirmed', f.confirmed_by, now(), 'The new filing', current_date,
-           f.valid_until, f.id, f.created_by
-    from public.grant_facts f where f.workspace_id = ${j.workspaceId} and f.field_key = 'entity_type'`);
+  // a confirmed fact is edited on the customer's Evidence page, as a person does (a new confirmed version that replaces it), which makes the brief that
+  // rests on it out of date and queues a re-check
+  async function editFact(page: Page, title: string, fill: (form: Page) => Promise<void>, note: string) {
+    await open(page, `/clients/${j.clientId}/grants/customers/${j.workspaceId}/evidence`);
+    await page.getByRole("region", { name: /^Confirmed/ }).getByRole("button", { name: `Edit: ${title}` }).click();
+    await fill(page);
+    await page.getByLabel(`How you checked it: ${title}`).fill(note);
+    await page.getByRole("button", { name: `Save edit: ${title}` }).click();
+    await expect(page.getByRole("region", { name: /^(Confirmed|Expired)/ }).filter({ hasText: note })).toHaveCount(1, { timeout: PAGE_LOAD_MS }); // past its end date it is listed as expired
+  }
+  // the pages of the writing beside the Writing page itself, as their paths under it
+  const writingPages = () => ["plan", "budget", "review", `sections/${one<{ id: number }>(`select s.id from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id
+    where p.application_id = ${j.appId} order by s.position limit 1`).id}`];
+  const editType = (page: Page, note = "The new filing (synthetic)") =>
+    editFact(page, "Type of organization", async (p) => { await p.getByLabel("Type of organization", { exact: true }).selectOption("llc"); }, note);
+  const editAmount = (page: Page, dollars: string) =>
+    editFact(page, "Amount wanted", async (p) => { await p.getByLabel("Amount wanted (USD)", { exact: true }).fill(dollars); }, `The owner asks for ${dollars} (synthetic)`);
+
+  // while a check is queued: the application, Strategy and Writing pages all say it runs, and none offers what the database would refuse (GR058)
+  async function checking(page: Page, name?: string) {
+    await applicationGuide(page, CHECKING.title, null, name && `${name}-application`);
+    await open(page, strategy());
+    await expect(status(page)).toContainText(`${CHECKING.title}. ${CHECKING.why}`);
+    await expect(page.getByRole("button", { name: /^Build the|^Submit for/ })).toHaveCount(0);
+    await check(page, name && `${name}-strategy`);
+    await open(page, writing());
+    await expect(current(page).getByRole("note")).toContainText(`${CHECKING.title}. ${CHECKING.why}`);
+    await expect(page.getByRole("button", { name: "Take the new research" })).toHaveCount(0);
+    await check(page, name && `${name}-writing`);
+  }
 
   // S chooses the lead and plans the dates and the funder's documents (B1), as the guide asks before the writing
   async function prepare(page: Page) {
@@ -488,12 +525,60 @@ end $$`);
     await applicationGuide(page, "Write the application", `Open ${SECTION}`);
   }
 
-  // bridge B6: a fact changed while the application is being written (drafting). Phase 3 holds the new research back; the three pages name the same
-  // order and link it: the brief again on the Strategy page (built, confirmed, submitted by S, approved by O, the stage unmoved), then the research
-  async function wayBack(page: Page, browser: Browser) {
-    const events = () => one<{ n: number }>(`select count(*)::int as n from grant_application_events where application_id = ${j.appId}`).n;
-    const before = events();
-    editFact();
+  // the brief again, where the application stands (bridge B6): built on the Strategy page, confirmed and submitted by S, approved by O; no stage moves
+  async function briefAgain(page: Page, browser: Browser, name?: string) {
+    const at = () => one<{ stage: string; n: number }>(`select stage, (select count(*)::int from grant_application_events e where e.application_id = a.id) as n from grant_applications a where id = ${j.appId}`);
+    const before = at();
+    await applicationGuide(page, "Build the strategy brief", "Build the brief again", name && `${name}-application-held`);
+    await region(page, "What to do next").getByRole("link", { name: "Build the brief again" }).click();
+    await expect(page).toHaveURL(new RegExp(`${strategy()}(#.*)?$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await expect(status(page)).toContainText("Build it again. Once it is approved, take the new research on the Writing page.");
+    await check(page, name && `${name}-strategy-stale`);
+    await buildBrief(page, "Build the brief again");
+    await confirmAndSubmit(page);
+    expect(at()).toEqual(before);
+    await asOwner(browser, async (owner) => {
+      await open(owner, `/clients/${j.clientId}/grants/review`); // the review queue names it
+      await expect(owner.getByRole("main")).toContainText(GRANT);
+      await approveProceed(owner);
+      await open(owner, strategy());
+      await expect(status(owner)).toContainText("Approved: Proceed");
+      await expect(status(owner)).toContainText("If the research changed, take the new research there.");
+      await check(owner, name && `${name}-strategy-approved`);
+    });
+    expect(at()).toEqual(before); // the stage never moved
+  }
+
+  // the Take the new research button as a page left open offers it, while the brief goes stale again in another tab: refused in GR100's words, with the
+  // step that comes first (the check that runs) as its link
+  async function refusedTake(page: Page) {
+    await open(page, writing());
+    const take = current(page).getByRole("button", { name: "Take the new research" });
+    await expect(take).toBeVisible();
+    const tab = await page.context().newPage();
+    await editType(tab, "The filing again (synthetic)");
+    await tab.close();
+    await take.click();
+    await expect(page.locator("#take-research-error")).toHaveText(GR100);
+    await expect(current(page).getByRole("link", { name: "Open the application" })).toHaveAttribute("href", application());
+    await work();
+  }
+
+  // at drafting, with nothing held back: Take the new research, from the Writing page (the guide's step is the first of the writing's not done yet)
+  async function takeResearch(page: Page, step = "Write the application") {
+    await applicationGuide(page, step, "Take the new research");
+    await open(page, writing());
+    await expect(current(page).getByRole("note")).toHaveText(CHANGED);
+    await current(page).getByRole("button", { name: "Take the new research" }).click();
+    await expect(page.getByText(CHANGED)).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+  }
+
+  // bridge B6: a fact changed while the application is being written (drafting). Phase 3 holds the new research back; the pages name the same order and
+  // link it: the check that runs, the brief again, then the research
+  async function wayBack(page: Page, browser: Browser, o: { refused?: boolean } = {}) {
+    await editType(page);
+    await checking(page, "b6-checking");
     await work(); // the re-check the edit queued: still Eligible
     expect(one(`select stage, eligibility_decision from grant_applications where id = ${j.appId}`)).toEqual({ stage: "drafting", eligibility_decision: "eligible" });
     await open(page, writing());
@@ -502,31 +587,20 @@ end $$`);
     await expect(now.getByRole("note")).toHaveText(HELD);
     await expect(page.getByRole("button", { name: "Take the new research" })).toHaveCount(0); // it would be refused
     await check(page, "b6-writing-held");
-    await applicationGuide(page, "Build the strategy brief", "Build the brief again", "b6-application-held");
-    await region(page, "What to do next").getByRole("link", { name: "Build the brief again" }).click();
-    await expect(page).toHaveURL(new RegExp(`${strategy()}(#.*)?$`), { timeout: PAGE_LOAD_MS });
-    await hydrated(page);
-    await expect(status(page)).toContainText("Build it again. Once it is approved, take the new research on the Writing page.");
-    await check(page, "b6-strategy-stale");
-    await buildBrief(page, "Build the brief again");
-    await confirmAndSubmit(page);
-    expect(one(`select stage from grant_applications where id = ${j.appId}`)).toEqual({ stage: "drafting" });
-    await asOwner(browser, async (owner) => {
-      await open(owner, `/clients/${j.clientId}/grants/review`); // the review queue names it
-      await expect(owner.getByRole("main")).toContainText(GRANT);
-      await approveProceed(owner);
-      await open(owner, strategy());
-      await expect(status(owner)).toContainText("Approved: Proceed");
-      await expect(status(owner)).toContainText("If the research changed, take the new research there.");
-      await check(owner, "b6-strategy-approved");
-    });
-    expect(one(`select stage from grant_applications where id = ${j.appId}`)).toEqual({ stage: "drafting" });
-    expect(events()).toBe(before); // the stage never moved
-    await applicationGuide(page, "Write the application", "Take the new research");
-    await open(page, writing());
-    await expect(now.getByRole("note")).toHaveText(CHANGED);
-    await now.getByRole("button", { name: "Take the new research" }).click();
-    await expect(page.getByText(CHANGED)).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+    // every page of the writing says the same, with the same link, and none offers the take (fix round 1, I6)
+    for (const path of writingPages()) {
+      await open(page, `${writing()}/${path}`);
+      const held = page.getByRole("note").filter({ hasText: HELD });
+      await expect(held.getByRole("link", { name: "Build the brief again" })).toHaveAttribute("href", strategy());
+      await expect(page.getByRole("button", { name: "Take the new research" })).toHaveCount(0);
+      await check(page, `b6-${path.split("/")[0]}-held`);
+    }
+    await briefAgain(page, browser, "b6");
+    if (o.refused) {
+      await refusedTake(page);
+      await briefAgain(page, browser);
+    }
+    await takeResearch(page);
     await expect(now).toContainText("Write each section");
     expect(localQuery<{ current: boolean; edited: boolean }>(`select superseded_at is null as current, packet::text like ${lit(`%${EDITED}%`)} as edited
       from grant_writer_inputs where application_id = ${j.appId} order by id`)).toEqual([{ current: false, edited: false }, { current: true, edited: true }]);
@@ -556,15 +630,15 @@ end $$`);
     await check(page);
   }
 
-  // the budget by hand: one line, its note at confirmation, confirmed
-  async function budget(page: Page) {
+  // the budget by hand: one line, its note at confirmation, confirmed (`again`: a new one, on research taken since the last)
+  async function budget(page: Page, again = false) {
     await open(page, writing());
     await expect(current(page)).toContainText("Build the budget");
-    await current(page).getByRole("link", { name: "Build the budget" }).click();
+    await current(page).getByRole("link", { name: again ? "Open the budget" : "Build the budget" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     await hydrated(page);
     await page.getByLabel("Budget periods").selectOption("1");
-    await page.getByRole("button", { name: "Start the budget" }).click();
+    await page.getByRole("button", { name: again ? "Start a new budget" : "Start the budget" }).click();
     await expect(page.getByRole("main")).toContainText("No budget lines yet.", { timeout: PAGE_LOAD_MS });
     await page.locator("summary", { hasText: "Add a line" }).click();
     const add = page.getByRole("form", { name: "Add a line" });
@@ -602,6 +676,16 @@ end $$`);
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Where it stands" })).toContainText("Internal practice score: 30 of 30 points assessed.");
     await check(page);
+  }
+
+  // S sends the text back to drafting from the Writing page, with why
+  async function sendBack(page: Page, note: string) {
+    await open(page, `${writing()}#send-back`);
+    await page.locator("#send-back summary", { hasText: "Send back to drafting" }).first().click();
+    const form = page.getByRole("form", { name: "Send back to drafting" });
+    await form.getByLabel("Why").fill(note);
+    await form.getByRole("button", { name: "Send back to drafting" }).click();
+    await expect(page.getByText("Stage: Drafting")).toBeVisible({ timeout: PAGE_LOAD_MS });
   }
 
   // O sends it to internal review, waives every professional point and ticks the hand checks
@@ -648,8 +732,9 @@ end $$`);
     await check(page);
   }
 
-  // the release: the package built, checked and stored, the application moved to client review; returns the stored package
-  async function release(page: Page) {
+  // the release: the package built, checked and stored, the application moved to client review; returns the stored package. `words`: what became of it,
+  // said once in the page's status line (`said`) and kept in the section (`kept`); by itself it is the next version (bridge B4)
+  async function release(page: Page, words = RELEASED(1)) {
     await applicationGuide(page, "Release to the client", "Release to the client");
     await open(page, `${writing()}/approve`);
     const section = page.getByRole("region", { name: "Release to the client" });
@@ -661,9 +746,8 @@ end $$`);
     await axe(page);
     await sure.getByRole("button", { name: "Yes, release it" }).click();
     await expect(section).toContainText("Released to the client on", { timeout: 60_000 });
-    // bridge B4: the package is a version already, said once in the page's status line and kept in the section, with the link to what comes next
-    await expect(page.getByRole("status").filter({ hasText: "Released to the client. The released package is version 1, approved inside the agency." })).toBeVisible();
-    await expect(section).toContainText("The package is version 1 of the application, approved inside the agency.");
+    await expect(page.getByRole("status").filter({ hasText: `Released to the client. ${words.said}` })).toBeVisible();
+    await expect(section).toContainText(words.kept);
     await expect(section.getByRole("link", { name: "Go to Versions and client approval" })).toHaveAttribute("href", `${application()}#ops-versions`);
     await expect(page.getByText("Stage: Client review")).toBeVisible();
     expect(one(`select stage from grant_applications where id = ${j.appId}`)).toEqual({ stage: "client_review" });
@@ -676,35 +760,40 @@ end $$`);
 
   // the application page after the release (bridge B4): version 1 is the package, approved inside the agency by the owner with the release's note, and
   // the guide asks for the client's written approval; there is nothing left to upload or to use
-  async function versionOfRelease(page: Page, name?: string) {
+  const packageName = (versionNo: number) => `${GRANT.replaceAll(" ", "-")}-client-package-v${versionNo}.zip`;
+  async function versionOfRelease(page: Page, stored: { content_hash: string }, name?: string, versionNo = 1) {
     await applicationGuide(page, "Get the client's written approval", "Go to Versions and client approval", name);
     const versions = region(page, "Versions and client approval");
-    const first = versions.getByRole("list", { name: "Versions" }).getByRole("listitem", { name: "Version 1" });
-    await expect(first).toContainText(/Written on the platform · grant-package-\d+\.zip/);
-    await expect(first).toContainText(/Fingerprint: [0-9a-f]{12}/, { useInnerText: true });
-    await expect(first).toContainText(`Approved inside the agency by ${o.ownerEmail}`);
-    await expect(first).toContainText(RELEASE_NOTE);
-    await expect(first.getByRole("link", { name: "Files on the Release page" })).toBeVisible();
+    const made = versions.getByRole("list", { name: "Versions" }).getByRole("listitem", { name: `Version ${versionNo}` });
+    // the name and the fingerprint of the file the client downloads, the same here and in the words they approve it with (S M-4)
+    const fingerprint = stored.content_hash.slice(0, 12);
+    await expect(made).toContainText(`Client package · ${packageName(versionNo)}`);
+    await expect(made).toContainText(new RegExp(`Fingerprint: ${fingerprint}`), { useInnerText: true });
+    await expect(made).toContainText(`Approved inside the agency by ${o.ownerEmail}`);
+    await expect(made).toContainText(RELEASE_NOTE);
+    await expect(made.getByRole("link", { name: "Files on the Release page" })).toBeVisible();
     await expect(versions.getByRole("button", { name: "Use the released package" })).toHaveCount(0);
-    await expect(versions).toContainText(/client package grant-package-\d+\.zip, fingerprint [0-9a-f]{12}/); // the approval wording names the package, no page count
+    await expect(versions).toContainText(`I have read version ${versionNo} of our application`);
+    await expect(versions).toContainText(`(client package ${packageName(versionNo)}, fingerprint ${fingerprint})`); // no page count
   }
 
-  // downloads the client package from the page's Files and returns its entries; its bytes are the stored ones
-  async function downloadPackage(page: Page, stored: { content_hash: string }) {
+  // downloads the client package from the page's Files and returns its entries; its bytes are the stored ones, under its version's name
+  async function downloadPackage(page: Page, stored: { content_hash: string }, versionNo = 1) {
     const row = region(page, "Files").getByRole("listitem").filter({ hasText: "Client package, ZIP" }).first();
     await expect(row).toContainText("Stored for the client");
     await expect(row).not.toContainText("Test data");
     const download = page.waitForEvent("download");
     await row.getByRole("button", { name: /^Download/ }).click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe(`${GRANT.replaceAll(" ", "-")}-client-package.zip`);
+    expect(file.suggestedFilename()).toBe(packageName(versionNo));
     await expect(row.getByRole("status")).toHaveText("Downloaded.");
     const bytes = new Uint8Array(readFileSync(await file.path()));
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(stored.content_hash);
     return unzip(bytes);
   }
 
-  return { j, application, writing, strategy, current, steps, applicationGuide, work, seedRows, seedApplication, teardown, asOwner, buildBrief, confirmAndSubmit, approveProceed,
-    prepare, startWriting, wayBack, draft, budget, review, internalReview, release, versionOfRelease, downloadPackage };
+  return { j, application, writing, strategy, current, steps, applicationGuide, work, closeGrant, seedRows, seedApplication, teardown, asPerson, asOwner, buildBrief, confirmAndSubmit, approveProceed,
+    prepare, startWriting, editFact, editType, editAmount, writingPages, checking, briefAgain, takeResearch, wayBack, sendBack, draft, budget, review, internalReview, release, packageName, versionOfRelease,
+    downloadPackage };
 }
 export type LiveJourney = ReturnType<typeof liveJourney>;

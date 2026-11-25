@@ -5,9 +5,10 @@ import { docxText, FACT_SENTENCE, LEGAL, liveJourney, MARKER, one, open, pdfText
 // The live journey (grant writer Phase 4 Task 27 Step 1): the writer on live rows, end to end, from the application page to the client
 // package, on the rows and steps of live-journey.ts (seedRows, seedApplication).
 // S, staff on the workspace: opens the application, follows its Writing link, starts writing (the research taken from Phase 3 then, origin
-// phase3), confirms the plan. A cited fact is then edited: the brief goes stale and Phase 3 holds the new research back. The three pages name what
-// comes first (Phase 5 bridge B6): S builds the brief again, records the client's confirmations and submits it, O approves it, the application
-// still at drafting; then S takes the new research, drafts the section, builds and confirms the budget by hand and asks for a review. O, owner:
+// phase3), confirms the plan. A cited fact is then edited on the customer's Evidence page: the brief goes stale and Phase 3 holds the new research back.
+// The pages name what comes first (Phase 5 bridge B6): the check that runs, then S builds the brief again, records the client's confirmations and submits
+// it, O approves it, the application still at drafting; a take pressed on a page left open while the brief went stale again is refused in GR100's words;
+// then S takes the new research, drafts the section, builds and confirms the budget by hand and asks for a review. O, owner:
 // sends the text to internal review, waives the grant professional review, ticks the hand checks, releases it to the client and downloads the
 // client package. The application is at client_review; the package is the workspace's platform_export document, its bytes the stored ones,
 // and its narrative (PDF and DOCX) holds the drafted text with no test mark and no citation marker. Every page passes axe.
@@ -28,15 +29,15 @@ test.describe.serial("grant writer live journey", () => {
   });
 
   test("S starts writing from the application page, gets past a fact edit with the Strategy page's buttons, drafts, budgets and asks for a review", async ({ page, browser }) => {
-    test.setTimeout(900_000); // one journey: the plan, the brief again, the take twice, the worker's runs, many saves, axe on every page
+    test.setTimeout(1_200_000); // one journey: the plan, the brief again, the take twice, the worker's runs, many saves, axe on every page
     await loginWithMfa(page, live.j.staff);
     await live.prepare(page);
     await live.startWriting(page);
-    await live.wayBack(page, browser);
+    await live.wayBack(page, browser, { refused: true });
     await live.draft(page);
     await live.budget(page);
     await live.review(page);
-    expect(live.j.claude!.requests.length).toBe(6); // the brief's four calls, one draft, one review of the one criterion
+    expect(live.j.claude!.requests.length).toBe(10); // the brief's four calls twice, one draft, one review of the one criterion
   });
 
   test("O sends it to internal review, waives the review, ticks the hand checks, releases it and downloads the client package", async ({ page }) => {
@@ -63,6 +64,6 @@ test.describe.serial("grant writer live journey", () => {
 
     // and on the application page Phase 5's step leads: the package is the version the client approves (bridge B4)
     await expect(live.current(page).getByRole("link", { name: "Go to Versions and client approval" })).toHaveAttribute("href", `${live.application()}#ops-versions`);
-    await live.versionOfRelease(page);
+    await live.versionOfRelease(page, stored);
   });
 });
