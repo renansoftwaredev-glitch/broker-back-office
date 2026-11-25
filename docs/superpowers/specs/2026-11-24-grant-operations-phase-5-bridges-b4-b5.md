@@ -14,8 +14,8 @@ whole flow (where results land, who is told, what comes next); client-facing wor
    stores it as a workspace document of kind `platform_export`, and moves the application to `client_review`.
 2. NEW: the same action then registers that stored document as the application's newest version and fingerprints it. The version reads as approved
    inside the agency, by the same person, with the release note.
-3. The staff see it on the application page, under Versions, as "Written on the platform" with its file name, its fingerprint and "Approved inside the
-   agency". The guide's next step is Phase 5's own: ask the client for approval, record it, submit, record the outcome.
+3. The staff see it on the application page, under Versions, as "Client package" with the name and the fingerprint of the file the client gets (B4-k) and
+   "Approved inside the agency". The guide's next step is Phase 5's own: ask the client for approval, record it, submit, record the outcome.
 4. When the writing goes back to drafting (the client asked for changes) and is released again, the new package is a new version that replaces the old one,
    and any approval of the old one stops counting (already so in `grant_version_begin`).
 
@@ -33,7 +33,10 @@ whole flow (where results land, who is told, what comes next); client-facing wor
   registered, says so in plain words, and the existing "Approve inside the agency" button does it later. The release is never undone.
 - **B4-c. A failed registration never fails the release.** The release returns ok with `version: "pending"` and the words "The package was released. Open the application and press Use the
   released package." The Versions section shows that button whenever the application is at `client_review` on the platform track and its newest consumed
-  package has no version. Owners and admins press it; staff see "An owner or admin needs to use the released package."
+  package has no version. Owners and admins press it; staff see "An owner or admin needs to use the released package." Fix round 1: in an archived workspace the page
+  says so instead (M5); the Release page names the button only while it is there (M6); My grant work lists the package for owners and admins at once, and the daily
+  reminder names it once, a day after the release (M7, B4-o). Another admin who presses it never gives the releaser's note: the version is then registered, and an
+  incomplete checklist asks that person in their own words (S I-2, B4-n).
 - **B4-d. `export_ref` becomes `bigint` with a foreign key** `(workspace_id, export_ref) references public.grant_exports (workspace_id, id)`. Phase 5 is not on any
   live database, so no data moves; the migration refuses loudly if a non-numeric value exists. `registerVersion`'s `exportRef` becomes a number. Contract C-2 goes to
   1.2 and its change log says so.
@@ -52,10 +55,32 @@ whole flow (where results land, who is told, what comes next); client-facing wor
   wrong: one trigger to drop. A file uploaded by hand after the release is the newer one, and may be approved (B4-f).
 - **B4-j (added while building). A package made here is never an upload**: `grant_version_begin` refuses a `platform_export` document as an `outside_upload`, and the page lists no such
   document as a final file, evidence, receipt or notice. Cost if wrong: one condition.
-- **B4-k (added while building). The approval wording of a released package names no page count**: it is several files in one ZIP and is never read (T1-a), so asking for its pages
-  would have blocked the e-signature for good. The statement version stays `p5-approval-1`. Cost if wrong: one wording.
+- **B4-k (added while building; fix round 1, S M-4, I7). The approval wording of a released package names the file the client gets, and no page count**: it is several files in one ZIP
+  and is never read (T1-a), so asking for its pages would have blocked the e-signature for good. The name is the version's `file_name`,
+  `<Grant-Slug>-client-package-v<N>.zip` (`private.grant_package_name`, from the grant's title and the version's number); the fingerprint is the first 12 characters of
+  `grant_exports.content_hash`, the bytes the client downloads. The statement, the Versions section, the e-signature document, the Documents tab, the retention list and
+  the download use the same name and the same fingerprint. The vault keeps its own label (`grant-package-N.zip`, its check constraint). The statement version stays
+  `p5-approval-1`, since the words around the two values did not change. Cost if wrong: one function and one wording.
 - **B4-l (added while building). Changes the client asks for on a released package** send staff to the writing ("Change the text and release it again"), not to an upload; at drafting an
-  earlier release's version adds no step of its own. Cost if wrong: words and one condition in `opsNextStep`.
+  earlier release's version adds no step of its own. Fix round 1 (I3): a withdrawn version of a release has the same step and the same link. Cost if wrong: words and one
+  condition in `opsNextStep`.
+- **B4-m (fix round 1, S M-1, S M-2). Only an owner or admin registers a released package, and it is nobody's evidence**: `grant_version_begin` takes a
+  `platform_export` from owners and admins alone (GR004), as `grant_version_from_release` did; the client's written approval takes no package made here as its signed
+  form (GR506, in `private.grant_client_approval_release()`), and the disclosure takes none as its evidence (its list and `grant_disclosure_record`, 22023). Cost if
+  wrong: one condition in each.
+- **B4-n (fix round 1, S I-2). The releaser's note is the releaser's**: "Use the released package" gives the release's note only when the person who presses it recorded it.
+  Cost if wrong: the same person types a note twice.
+- **B4-o (fix round 1, M7). The unregistered package is work of the owners and admins**: `grant_ops_my_work` lists it (kind `package`) from the release on, and
+  `grant_ops_daily` reminds them once per package after a day (key `package_waiting`). None of it while a newer file was uploaded by hand (B4-f). Cost if wrong: one
+  reminder too many per failed registration.
+- **B4-p (fix round 1, I4). The client's decision is compared with the release to the minute**: the form takes whole minutes, so a decision in the release's own minute counts. The
+  database and the action cut the release's `consumed_at` the same way; a version uploaded by hand keeps its own rule. Cost if wrong: a decision up to 59 seconds
+  before the release.
+- **B4-q (fix round 1, I5). A released package that could not be read has its own words**: "Press Check again on its version. If it still cannot be read, send the writing back to drafting
+  and release it again." The step is "Check the released package again", and anyone may press it; no page says to upload a file. Cost if wrong: words.
+- **B4-r (fix round 1, S M-3). An e-signature of an old version is refused before anything is sent** (GR504), as the record of it was. Cost if wrong: one check.
+- **B4-s (fix round 1, M1, M8). One instruction at client review**: the pages ask to share the package, and wait for the approval, only there; with an ineligible decision the Versions
+  section asks for nothing and the one step is Withdraw. Cost if wrong: words.
 
 ### Where
 
@@ -98,25 +123,42 @@ brief again" and the Writing page "Take the new research", and both were refused
 - **B6-f. A brief approved again as Investigate further may also be built again there (added while building)**, as at strategy approval, and the guide makes it the step to do;
   otherwise that approval would be a new dead end. Cost if wrong: one more brief build.
 - **B6-b. Then "Take the new research" works** through Phase 4's take path (`grant_writer_input_take`, unchanged).
-- **B6-c. Eligibility first.** At those two stages on the platform track a decision that needs verification makes "Check eligibility again" the guide's step, then
-  the brief, then the research; an ineligible one keeps its one step and says what to do (correct the fact and check again, or withdraw). The application,
-  Strategy and Writing pages name that order and link it; the Writing page says what Phase 3 holds the research back for, with Phase 3's step as its way, in
-  place of a "Take the new research" that would be refused. Test data is never decided Eligible (GR047), so it is left out. The steps before eligibility in
-  Phase 3's guide (the profile, facts to confirm, the rules) still come before it: the check reads them.
-- **B6-d. Nothing is reopened from `client_review` on.** At `client_review` a stale brief shows a note on the three pages with the way back (Phase 4's move to
-  drafting); at `ready_to_submit` the note says to withdraw the version first; from `submitted` on nothing is shown.
+- **B6-c. Eligibility first (rewritten in fix round 1: I1, I2, I6).** At those two stages on the platform track a decision that needs verification comes before the brief, and the
+  brief before the research. The step is the one that ends it:
+  - a check that is queued: "Eligibility is being checked again", with nothing to press (a build would be refused, GR058);
+  - a check that could answer differently now: "Check eligibility again";
+  - else the first thing the latest check lists for a person, under its own step ("Complete the customer profile", "Add documents and confirm facts" or "Settle what the
+    eligibility check lists"), with who does it and the link to where it is done.
+  An ineligible decision has one step, Withdraw, and says how to correct a wrong fact; a closed grant has one step, Withdraw (its check and its brief are refused, GR006). The
+  application and Strategy pages show the same list, and the Writing page says the list's current step in its words and with its link. The Plan, Budget, Section and
+  Review pages show the Writing page's note, and offer "Take the new research" only when nothing holds it back (I6). Test data is never decided Eligible (GR047), so it is
+  left out. The steps before eligibility in Phase 3's guide (the profile, facts to confirm, the rules) still come before it: the check reads them.
+- **B6-d. Nothing is reopened from `client_review` on.** At `client_review` a stale brief shows a note on the pages with the way back (Phase 4's move to drafting); at
+  `ready_to_submit` the note says to withdraw the version first; from `submitted` on nothing is shown. Fix round 1 (M3, M8): the note says "Something the brief rests on changed
+  after the client package was made" with the reason the brief was marked out of date for; it shows on the platform track only, and never beside an ineligible decision.
+- **B6-g (fix round 1, I2). "Could answer differently" is the engine's own answer**: the pages run `evaluate` in memory, under the reader's row-level security, and compare its decision and
+  findings with the latest check's; the queued check comes from `public.grant_rechecks_waiting` (GR058's two keys). Cost if wrong: one set of reads for each written application that
+  is not Eligible, and a "Check eligibility again" that answers the same.
+- **B6-h (fix round 1, S I-1). The brief is submitted once while the application is written**: a second `grant_brief_submit` of the same build is refused (22023), so the owners
+  and admins are told once. Cost if wrong: one condition.
+- **B6-i (fix round 1, M9). The approval's notice fits the stage**: at internal review it says to send the writing back to drafting first, since the research is taken at drafting only.
+  Cost if wrong: words.
 
 Migration `20261125004200_grants_brief_while_writing.sql`; pgTAP `grants_ops_brief_while_writing.test.sql`; unit tests of the guides and `strategyState`; e2e: Phase 4's
 live journey and the full journey use the real buttons. Cost if wrong: staff may approve a new brief mid-writing; the take path still makes them check the text again.
+Fix round 1: migration `20261125004300_grants_ops_bridge_fixes.sql`, pgTAP `grants_ops_bridge_fixes.test.sql`, integration `writing-check.test.ts`, and the e2e spec
+`tests/e2e/grants/release-loops.spec.ts` (a change at internal review, a failed registration, changes asked for, a package not checked, a withdrawn version, a closed grant).
 
 ## Small flow fixes (taken with B4)
 
-- `DOC_KIND_LABELS` names `platform_export` ("Released client package").
+- `DOC_KIND_LABELS` names `platform_export` ("Client package", fix round 1, M11).
 - The Writing page's last step, and the Release page once released, link to the application's Versions and client approval.
 - The Writing page's steps are shown without numbers: the application page's one list is numbered and counts the whole application, so the two never number a step
   differently. The titles of the shared steps stay equal (they are one constant). Cost if wrong: one line to put the numbers back.
-- Without Phase 4's guide (the customers' list, the contact's Grants card, the Strategy page) an application names where it stands from the writing on: "Writing", "Our own
-  review", "With the client". What Phase 3 holds comes first.
+- Without Phase 4's guide (the customers' list, the contact's Grants card) an application names where it stands from the writing on by the application page's own titles: "Write the
+  application", "Our own review", then "With the client". What Phase 3 holds comes first. Fix round 1 (M2): the Strategy page shows the application page's whole list.
+- A finding whose answer does not say enough links "Update in <step>", and a rule that waits links "Approve or reject this rule" (fix round 1, I2).
+- "1 section." and a "Released" badge on what was released (fix round 1, M12).
 - "Not ready for writing" stays in the application's guide after the writing opened only while it is the step to do.
 
 ## Left out

@@ -1,4 +1,4 @@
-# Grant platform integration contracts, version 1.2
+# Grant platform integration contracts, version 1.3
 
 Date: 2026-11-16. Written by the Phase 5 session (branch `claude/grant-operations-p5`). Status: **proposed**. A contract becomes **agreed** when the owning sessions have acknowledged it; the acknowledgement is recorded in §10.
 
@@ -31,7 +31,7 @@ Guarantees:
 
 Test before merge: Phase 5's pgTAP drives every Phase 5 move and every refusal. A pgTAP case moves `strategy_approval → drafting` with a plain `update` as the database owner to prove the guard lets other phases' moves through.
 
-## C-2 Version handoff, Phase 4 → Phase 5 (v1.2)
+## C-2 Version handoff, Phase 4 → Phase 5 (v1.3)
 
 Owner: Phase 5 (provides). Consumer: Phase 4.
 
@@ -66,15 +66,22 @@ that package with its own stored file, and never takes a package made here as an
 refused (GR504) until that release's package is a version. `registerReleasedPackage({ applicationId, exportId })` is the retry. `exportRef` became a number: a tightening no other
 phase's code relied on (nothing but Phase 5's bridge calls it). A client package names no page count in the approval wording.
 
+v1.3 (2026-11-25, bridge fix round 1). `grant_version_begin` takes a `platform_export` from owners and admins only (GR004). A platform export's `file_name` is the name the client
+gets the package under (`private.grant_package_name`: `<Grant-Slug>-client-package-v<N>.zip`), and the fingerprint every page and the approval wording show for it is the first 12
+characters of `grant_exports.content_hash`, the hash of the bytes the client downloads; `fingerprint` on the version stays the hash of the stored file. A package made here is never
+the evidence of a client's written approval (GR506) nor of a disclosure (22023). An e-signature is asked for the current version only (GR504 before anything is sent). The client's
+decision on a platform export is compared with its release (`grant_exports.consumed_at`) to the minute. The release's note approves the version only for the person who recorded
+the release. These tighten what only Phase 5's bridge calls; Phase 4's release is unchanged.
+
 Test: the released package itself is tested on live rows (`grants_ops_bridge_releases.test.sql`, `writer-release.test.ts`, the writer live journey and the full journey e2e). The seed-only stand-in `tests/fixtures/grants/phase4/export.json` is gone (v1.2, B4-e): a client package is live data only, so a fixture application at client review keeps a file uploaded by hand.
 
-## C-3 Phase 5 read model for other phases (v1.2)
+## C-3 Phase 5 read model for other phases (v1.3)
 
 Owner: Phase 5. Consumers: Phase 3's guide (after merge), any dashboard.
 
 ```ts
 // src/lib/grants/ops/contract.ts
-export const OPS_CONTRACT_VERSION = "1.2";
+export const OPS_CONTRACT_VERSION = "1.3";
 
 export type OpsSnapshot = {
   applicationId: number;
@@ -94,6 +101,9 @@ export type OpsSnapshot = {
   // v1.2 (bridge B4): at client review on the platform track, the newest released client package while no version holds it; next: it comes before
   // the version the application has
   releasedPackage: { exportId: number; next: boolean } | null;
+  // v1.3 (bridge fix round 1): at client review on the platform track after a release, whether or not its package is a version: the text can be changed
+  // and released again
+  releasedHere: boolean;
 };
 
 export type OpsStep = {
@@ -211,3 +221,4 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 - Document 1.1, C-3 1.1, stage 2 rules (2026-11-19): `submission.onTime` is now true or false for a deadline with a day and no time, which counts to 23:59:59 that day in its zone (ruling D-1); null means the grant had no deadline date. Phase 5 error code GR519 (a funder update's follow-up date before the submission) is added under C-9. No field changed, so the version stays 1.1.
 - Document 1.1, C-3 1.1, Phase 4 merge note (2026-11-24): on the platform track `opsNextStep` gives no step between the preparation (lead, dates, checklist) and Phase 4's release; the writing steps are Phase 4's. No field changed, so the version stays 1.1. C-7's migration stamps name the re-stamped files.
 - Document 1.2, C-2 1.2, C-3 1.2 (2026-11-25, bridge B4): the release registers its own package as the version the client approves; `export_ref` and `exportRef` are the export's id, with a foreign key; a platform export is taken only as the application's own package released last; `OpsSnapshot.releasedPackage` and `currentVersion.source` added (additive); the C-2 fixture is gone.
+- Document 1.3, C-2 1.3, C-3 1.3 (2026-11-25, bridge fix round 1): a platform export is registered by owners and admins only, is nobody's evidence, and is named and fingerprinted as the client gets it (C-2 v1.3); `OpsSnapshot.releasedHere` added (additive), so a withdrawn version of a release leads back to the writing.
