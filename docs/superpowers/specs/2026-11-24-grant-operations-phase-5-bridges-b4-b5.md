@@ -75,6 +75,8 @@ whole flow (where results land, who is told, what comes next); client-facing wor
   applications released in the period, with the count, by the same rule. Test data excluded as elsewhere.
 - **B5-c.** Nothing is projected or scored. Outside-track applications have no writing on the platform; they are left out of the writing and review pairs only
   when they never had those stages (no row, no figure).
+- **B5-d (added while building).** The research's first stage is `eligibility_review` (the stage an application starts in). Review rounds count the `done` rounds up to the
+  application's first release, as the stage pairs use first entries; a second release adds none. Cost if wrong: one condition in one subquery.
 - `grant_ops_analytics` re-created from its newest body in the same or the next migration (`20261125004100_grants_ops_bridge_analytics.sql`); `analytics.ts` schema and
   words; unit, pgTAP and the analytics e2e updated.
 
@@ -93,8 +95,8 @@ brief again" and the Writing page "Take the new research", and both were refused
 - **B6-e. The submit step stays (added while building).** The ruling named the request and the approval. Without the submission no owner or admin would be told
   the brief waits, so `grant_brief_submit` takes the two stages too, the approval there asks for it ("Submit the brief for approval first."), and the review queue
   (`grant_review_counts`, the Review page) lists it. Cost if wrong: one more press for an owner who works alone.
-- **B6-f. A brief approved again as Investigate further may also be built again there (added while building)**, as at strategy approval; otherwise that approval would
-  be a new dead end. Cost if wrong: one more brief build.
+- **B6-f. A brief approved again as Investigate further may also be built again there (added while building)**, as at strategy approval, and the guide makes it the step to do;
+  otherwise that approval would be a new dead end. Cost if wrong: one more brief build.
 - **B6-b. Then "Take the new research" works** through Phase 4's take path (`grant_writer_input_take`, unchanged).
 - **B6-c. Eligibility first.** At those two stages on the platform track a decision that needs verification makes "Check eligibility again" the guide's step, then
   the brief, then the research; an ineligible one keeps its one step and says what to do (correct the fact and check again, or withdraw). The application,
@@ -106,6 +108,16 @@ brief again" and the Writing page "Take the new research", and both were refused
 
 Migration `20261125004200_grants_brief_while_writing.sql`; pgTAP `grants_ops_brief_while_writing.test.sql`; unit tests of the guides and `strategyState`; e2e: Phase 4's
 live journey and the full journey use the real buttons. Cost if wrong: staff may approve a new brief mid-writing; the take path still makes them check the text again.
+
+## Small flow fixes (taken with B4)
+
+- `DOC_KIND_LABELS` names `platform_export` ("Released client package").
+- The Writing page's last step, and the Release page once released, link to the application's Versions and client approval.
+- The Writing page's steps are shown without numbers: the application page's one list is numbered and counts the whole application, so the two never number a step
+  differently. The titles of the shared steps stay equal (they are one constant). Cost if wrong: one line to put the numbers back.
+- Without Phase 4's guide (the customers' list, the contact's Grants card, the Strategy page) an application names where it stands from the writing on: "Writing", "Our own
+  review", "With the client". What Phase 3 holds comes first.
+- "Not ready for writing" stays in the application's guide after the writing opened only while it is the step to do.
 
 ## Left out
 - B3 (C613): after the grant release, with Phase 3's review.

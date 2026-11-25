@@ -39,8 +39,8 @@ Date: 2026-11-16. Companion to the Phase 5 spec (`2026-11-16-grant-operations-ph
 | B1 | Checklist import from approved funder research | C-4 | Phase 3 milestone 3B merged (`grant_profile_items`) | **Needs Phase 3** | Bridge, after merge |
 | B2 | Phase 5 steps inside Phase 3's guide | C-3, C-4 | Phase 3 milestone 3C merged (`guideFor`) | **Needs Phase 3** | Bridge |
 | B3 | Application Readiness counts the Phase 5 checklist | C-4 | Phase 3 3C merged, Phase 3's agreement | **Needs Phase 3** (Phase 3's change) | Bridge, Phase 3 owns |
-| B4 | Platform-track versions from real exports; `export_ref` foreign key | C-2, C-5 | Phase 4 exports merged | **Needs Phase 4** | Bridge |
-| B5 | Analytics: strategy and writing time from Phase 3 and 4 rows | §7 | Phases 3 and 4 merged | **Needs both** | Bridge |
+| B4 | Platform-track versions from real exports; `export_ref` foreign key | C-2, C-5 | Phase 4 exports merged | **Done** (2026-11-25) | Bridge |
+| B5 | Analytics: strategy and writing time from Phase 3 and 4 rows | §7 | Phases 3 and 4 merged | **Done** (2026-11-25) | Bridge |
 
 Everything Renan uses day to day in stage 1 (rows 1 to 13) works on the outside track without Phase 3 or 4. Rows B1 to B5 add to it later and change nothing already built.
 

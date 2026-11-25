@@ -165,7 +165,9 @@ export function liveJourney(o: { src: string; grant: string; client: string; com
       "Write the application", "Our own review", "Release to the client"];
     const at = order.map((t) => titles.findIndex((x) => x.startsWith(t)));
     expect(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!)), titles.join(" | ")).toBe(true);
-    expect(titles.filter((t) => t.includes("eady for writing")), titles.join(" | ")).toEqual([]);
+    // before the writing opens Phase 3's last step says it is not ready; from there on Phase 4's steps say the rest
+    const early = ["eligibility_review", "strategy_in_progress"].includes(one<{ stage: string }>(`select stage from grant_applications where id = ${j.appId}`).stage);
+    expect(titles.filter((t) => t.includes("eady for writing")), titles.join(" | ")).toEqual(early ? ["Not ready for writing"] : []);
     const states = await steps(page).evaluateAll((lis) => lis.map((li) => (li.hasAttribute("aria-current") ? "now" : li.textContent!.includes("Done") ? "done" : "later")));
     expect(states.slice(0, states.indexOf("now")).every((s) => s === "done"), titles.join(" | ")).toBe(true);
     expect(states.slice(states.indexOf("now") + 1).includes("done"), titles.join(" | ")).toBe(false);
