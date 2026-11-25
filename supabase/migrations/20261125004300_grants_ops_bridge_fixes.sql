@@ -459,6 +459,17 @@ $$;
 revoke execute on function public.grant_brief_submit(bigint) from public, anon, service_role;
 grant execute on function public.grant_brief_submit(bigint) to authenticated;
 
+-- What a brief approved as Proceed leads to, where its application stands (M9: the research is taken at drafting only, grant_writing_input_move). Its
+-- own function, so that the approval, which updates the application, names no stage of Phases 4 and 5 (contract C-1). No API role calls it.
+create function private.grant_brief_proceed_words(p_app public.grant_applications) returns text
+language sql immutable set search_path = ''
+as $$
+  select case when not private.grant_brief_while_writing(p_app) then 'Proceed. Next: start writing.'
+              when p_app.stage = 'internal_review' then 'Proceed. Next: send the writing back to drafting on the Writing page, then take the new research there.'
+              else 'Proceed. Next: take the new research on the Writing page.' end;
+$$;
+revoke execute on function private.grant_brief_proceed_words(public.grant_applications) from public, anon, authenticated, service_role;
+
 -- As 20261125004200; new (M9): the Proceed notice at internal review.
 create or replace function public.grant_brief_approve(p_brief_id bigint, p_recommendation text, p_note text) returns void
 language plpgsql security definer set search_path = ''
@@ -538,11 +549,7 @@ begin
   perform private.grant_notify(v_app.client_id,
     array(select u from unnest(private.grant_workspace_audience(v_app.workspace_id) || v_brief.submitted_by) u where u is distinct from v_me),
     'The strategy brief for ' || (select left(btrim(o.title), 150) from public.grant_opportunities o where o.id = v_app.opportunity_id) || ' was approved: '
-      || case p_recommendation when 'proceed' then case when not private.grant_brief_while_writing(v_app) then 'Proceed. Next: start writing.'
-                                                        -- M9: the research is taken at drafting only (grant_writing_input_move)
-                                                        when v_app.stage = 'internal_review'
-                                                        then 'Proceed. Next: send the writing back to drafting on the Writing page, then take the new research there.'
-                                                        else 'Proceed. Next: take the new research on the Writing page.' end
+      || case p_recommendation when 'proceed' then private.grant_brief_proceed_words(v_app)
                                when 'investigate' then 'Investigate further. Next: check what the brief lists, then build it again.'
                                else 'Decline. Next: withdraw the application.' end,
     '/clients/' || v_app.client_id || '/grants/applications/' || v_app.id
