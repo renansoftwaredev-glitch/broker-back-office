@@ -286,7 +286,7 @@ test.describe.serial("grant funder research", () => {
     await expect(awards.getByRole("heading", { name: "What award records cannot tell us" })).toBeVisible();
     await expect(awards).toContainText("They hold no application text, no reviewer scores or comments, no count of applicants");
     await expect(awards).toContainText("Typical award size is not available yet: SAM.gov is not connected."); // FR-3 (L33)
-    await expect(awards.getByRole("link", { name: "Setup on the Sources page" })).toHaveAttribute("href", `/clients/${clientId}/grants/sources#source-sam_listings`);
+    await expect(awards.getByRole("link", { name: "Setup on the Sources page" })).toHaveAttribute("href", `/clients/${clientId}/grants/sources#source-sam_listings-heading`); // fix round 5 (Known 1): the card's own anchor
 
     const rule = page.getByRole("region", { name: "Rule on AI-written text" });
     await expect(rule).toContainText(NOT_RECORDED);

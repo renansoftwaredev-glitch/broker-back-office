@@ -39,6 +39,8 @@ const FIRST_READ: Readonly<Record<string, string>> = {
 };
 // Usable with no approval (private.grant_source_usable): Phase 2's sources keep their Phase 2 behaviour, so only the new ones get the form
 const PHASE_2_SOURCES: readonly string[] = ["grants_gov", "sam_listings", "staff"];
+// fix round 5 (review-fix4.md m-B): the syncs that count the listings with no id (sync-sam.ts, sync-ca-portal.ts)
+const COUNTED: readonly string[] = ["sam_listings", "ca_grants_portal"];
 const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const zoneName = (tz: string) => DEADLINE_ZONES.find(([id]) => id === tz)?.[1] ?? tz;
 
@@ -108,8 +110,8 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
             <Row term="Last attempt">{when(s.lastAttemptAt)}</Row>
             <Row term="Last success">{when(s.lastSuccessAt)}</Row>
             <Row term="Records at the last sync">{formatCount(s.records)}</Row>
-            {/* fix round 4 (review-fix3.md I-1): the guide's "not read in full" step links here */}
-            {skippedWords(s.lastRunSkipped) && <Row term="Not saved at the last sync">{skippedWords(s.lastRunSkipped)}</Row>}
+            {/* fix round 4 (review-fix3.md I-1), round 5 (m-B): also when the last sync did not count them */}
+            {COUNTED.includes(s.key) && <Row term="Listings with no id at the last sync">{skippedWords(s.lastRunSkipped)}</Row>}
             <Row term="Last error">{s.errorCode ? `${upper(errorWords(s.errorCode))} (${s.errorCode})` : "None"}</Row>
           </>
         )}

@@ -50,6 +50,7 @@ const MONITOR_OFF = "Automatic checks are off for this page. Check it by hand ev
 const LIST_URL = "https://www.e2e-watch.example.gov/grants/list"; // Task 48a: a list of programs the platform owner adds, then stops
 const RETIRED_URL = "https://www.e2e-watch.example.gov/grants/retired"; // Task 48a fix round 1 (m-2): a retired program's stopped page
 let statesBefore: string[] | null = null;
+let countedBefore: { key: string; last_run_skipped: number | null }[] = []; // fix round 5 (m-B, m-E): the two counted sources' counts, put back afterwards
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -122,12 +123,16 @@ test.describe.serial("grant sources", () => {
         'dates_hash', repeat('a', 64), 'amounts_hash', repeat('b', 64), 'status_words', '[]'::jsonb, 'flags', '[]'::jsonb, 'robots_status', 'allowed'));
       update public.grant_source_checks set fetched_at = now() - interval '1 hour' where watched_page_id = v; end $$`);
     superuser("update grant_sources set approved_by = null, approved_at = null, terms_reviewed_at = null, terms_url = null, license_note = null where key = 'usaspending'");
+    // fix round 5 (review-fix4.md m-B, m-E): the portal's last sync counted 2 listings with no id; SAM.gov's has not counted any
+    countedBefore = localQuery<{ key: string; last_run_skipped: number | null }>("select key, last_run_skipped from grant_sources where key in ('sam_listings', 'ca_grants_portal')");
+    superuser("update grant_sources set last_run_skipped = case key when 'ca_grants_portal' then 2 end where key in ('sam_listings', 'ca_grants_portal')");
   });
   test.afterAll(async () => {
     superuser(`update private.platform_settings set own_agency_id = ${platformBefore ?? "null"}`);
     if (statesBefore) superuser(`update grant_settings set coverage_states = '{${statesBefore.join(",")}}' where agency_id = (select agency_id from clients where id = ${clientId})`);
     superuser(`update grant_sources s set (${APPROVAL}) = (select ${APPROVAL} from jsonb_populate_record(null::grant_sources, '${JSON.stringify(usaBefore).replaceAll("'", "''")}'::jsonb))
                where s.key = 'usaspending'`);
+    for (const c of countedBefore) superuser(`update grant_sources set last_run_skipped = ${c.last_run_skipped ?? "null"} where key = '${c.key}'`);
     await removeAll();
     for (const email of [a1Email, s1Email, ownerEmail]) await deleteUserByEmail(email);
   });
@@ -144,6 +149,13 @@ test.describe.serial("grant sources", () => {
     const gov = page.getByRole("region", { name: "Grants.gov" });
     await expect(gov).toContainText("Set: the sync uses the Simpler.Grants.gov API");
     await expect(gov.getByRole("note")).toHaveText("Live records and test data are both stored for this source. Test data always shows as Test data and is never verified.");
+    // fix round 5 (review-fix4.md m-B, m-E): the listings with no id at the last sync, for the two sources whose syncs count them only
+    const NO_ID = "Listings with no id at the last sync";
+    await expect(sam.getByRole("term").filter({ hasText: NO_ID })).toHaveCount(1);
+    await expect(sam.getByRole("definition").filter({ hasText: /^Not counted at the last sync$/ })).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "California Grants Portal" }).getByRole("definition")
+      .filter({ hasText: /^2 listings with no id it could read, so a grant missing from it may still be listed$/ })).toHaveCount(1);
+    await expect(gov.getByRole("term").filter({ hasText: NO_ID })).toHaveCount(0);
     // Minor 4: the terms, read only
     const terms = gov.getByRole("definition").filter({ hasText: "approval not recorded" });
     await expect(terms.getByRole("link", { name: /^https:\/\/www\.grants\.gov\/api/ })).toHaveAttribute("href", "https://www.grants.gov/api");

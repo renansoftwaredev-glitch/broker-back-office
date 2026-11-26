@@ -7,13 +7,13 @@ import { errorWords, failureWords, groupFailures, needsAttention, skippedWords, 
 
 const synced = { status: "available", reason: null, errorCode: null, lastAttemptAt: "2026-11-14T07:30:00Z", retrieval: "official_api" } as const;
 
-// fix round 4 (review-fix3.md I-1): what the guide's "not read in full" step links to: the listings the last successful sync did not save
+// fix round 4 (review-fix3.md I-1), round 5 (review-fix4.md I-A, m-B): the listings whose id the last successful sync of SAM.gov or the portal could not read
 describe("skippedWords", () => {
-  it("says how many listings the last successful run read but did not save, and nothing where no sync counts them", () => {
-    expect(skippedWords(0)).toBe("None: every listing it read was saved");
-    expect(skippedWords(1)).toBe("1 listing it could not read or save, so a grant missing from it may still be listed");
-    expect(skippedWords(1234)).toBe("1,234 listings it could not read or save, so a grant missing from it may still be listed");
-    expect(skippedWords(null)).toBeNull();
+  it("says how many listings had no id the last successful run could read, and when it did not count them", () => {
+    expect(skippedWords(0)).toBe("None: every listing it read had an id");
+    expect(skippedWords(1)).toBe("1 listing with no id it could read, so a grant missing from it may still be listed");
+    expect(skippedWords(1234)).toBe("1,234 listings with no id it could read, so a grant missing from it may still be listed");
+    expect(skippedWords(null)).toBe("Not counted at the last sync");
   });
 });
 

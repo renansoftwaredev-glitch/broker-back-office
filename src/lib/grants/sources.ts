@@ -123,10 +123,10 @@ export const errorWords = (code: string): string => (/^http_5\d\d$/.test(code) ?
 
 export type SourceRow = { status: string; reason: string | null; errorCode: string | null; lastAttemptAt: string | null; retrieval: string };
 
-/** Fix round 4 (review-fix3.md I-1): the listings a source's last successful run read but did not save (grant_sources.last_run_skipped), which the guide's
- *  "not read in full" step sends an owner or admin here to see; null for a source whose sync does not count them. */
-export const skippedWords = (n: number | null): string | null =>
-  n === null ? null : n === 0 ? "None: every listing it read was saved" : `${plural(n, "listing")} it could not read or save, so a grant missing from it may still be listed`;
+/** Fix round 4 (review-fix3.md I-1), round 5 (review-fix4.md I-A, m-B): the listings whose id the last successful run of SAM.gov or the portal could not
+ *  read (grant_sources.last_run_skipped), any of which might be a grant it no longer seems to list; null: that run did not count them. */
+export const skippedWords = (n: number | null): string =>
+  n === null ? "Not counted at the last sync" : n === 0 ? "None: every listing it read had an id" : `${plural(n, "listing")} with no id it could read, so a grant missing from it may still be listed`;
 export type StateView = { tone: "success" | "warning" | "danger" | "neutral"; words: string };
 
 /**

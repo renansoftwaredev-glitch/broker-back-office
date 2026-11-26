@@ -70,7 +70,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
   const base = `/clients/${client.id}/grants`;
   const title = plainText(grant.title);
   // the Sources page is for owners and admins; its setup steps are the platform owner's (ruling T24-d)
-  const setup = operator ? `${base}/sources#setup-sam` : admin ? `${base}/sources#source-sam_listings` : null;
+  const setup = operator ? `${base}/sources#setup-sam` : admin ? `${base}/sources#source-sam_listings-heading` : null; // fix round 5 (Known 1): the card's heading
   const ruleDocuments = sources.flatMap((s) => (!s.funderLevel && s.citable ? [{ id: s.id, title: s.title, linkOnly: s.citable === "link_only" }] : []));
   // spec §16.2: the grant's own documents never read, whose last try failed
   const unreadable = sources.filter((s) => !s.funderLevel && s.retrievedAt === null && s.lastCheckCode && !["ok", "not_modified"].includes(s.lastCheckCode)
