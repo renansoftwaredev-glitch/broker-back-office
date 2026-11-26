@@ -176,8 +176,10 @@ describe("checkEligibility: §7.1 decision rules", () => {
 
   it("with no applicant rule at all, the record's codes still read as no rule built from them (M-2)", () => {
     const r = check({ requirements: [], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
-    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });
-    expect(r.findings.find((f) => f.kind === "applicant_type")).toMatchObject({ explanation: "The record lists eligible applicant codes, but no rule was built from them" });
+    // fix round 3 (m2): reading the record again builds no rule, so the rules are what is unresolved, and the step is to record one
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
+    expect(r.findings.find((f) => f.kind === "applicant_type")).toMatchObject({ explanation: "The record lists eligible applicant codes, but no rule was built from them",
+      missing: "Who may apply is not recorded as a rule", action: "Add a rule saying who may apply, quoted from the official documents" });
   });
 
   it("under only 22 or only 23, an approved size rule of either severity defines small for the hard applicant finding (T19-a)", () => {
@@ -266,7 +268,7 @@ describe("checkEligibility: §7.1 decision rules", () => {
 
   it("record applicant codes with no applicant rule passed are never read as no restriction (M-2)", () => {
     const r = check({ requirements: [], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
-    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
     expect(r.findings).toContainEqual(expect.objectContaining({ kind: "applicant_type", requirement_id: null, outcome: "unknown" }));
   });
 

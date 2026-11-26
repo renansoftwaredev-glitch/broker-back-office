@@ -39,6 +39,9 @@ export const CHECK_RUNNING = {
 export const SETTLE_TITLE = "Settle what the eligibility check lists";
 export const SETTLE_THEN = "Eligibility is checked again by itself after that. Next: the strategy brief, then the new research.";
 export const SEE_FINDINGS = "See what the check lists";
+// fix round 3 (I-A): the grant's record that is not current while the application is written, read again by itself, or no longer listed by its source
+export const RECORD_READING = "The grant's record is being read again";
+export const RECORD_GONE = "The grant is no longer listed";
 export const WRITING_WHY = {
   eligibility: "Something the decision rests on changed after the latest check, so check eligibility again. Next: the strategy brief, then the new research.",
   ineligible: "A hard rule of this grant is not met, so the writing cannot go on. If a fact is wrong, correct it on the customer's profile: eligibility is checked again by itself. If it is right, withdraw the application and tell the client.",

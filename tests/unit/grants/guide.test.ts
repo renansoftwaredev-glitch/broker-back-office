@@ -219,6 +219,30 @@ describe("guideFor while the application is being written (B6)", () => {
     expect(nextStep(snap({ stage: "drafting", decision: "needs_verification", check: { queued: false, outdated: false, needs: {} } }))).toMatchObject({
       key: "eligibility", title: "Settle what the eligibility check lists", who: "you", action: { label: "See what the check lists", href: `${BASE}#findings-heading` } });
   });
+  // fix round 3 (I-A): the grant's record that is not current, while it is written
+  it("a record being read again by itself is the step, with nothing to press and no one named", () => {
+    const reading = { title: "The grant's record is being read again", who: null, action: null,
+      words: "The grant's record is current and verified: it is being read again from Grants.gov by itself. It takes about a minute: open this page again then." };
+    for (const stage of WRITING) {
+      expect(nextStep(snap({ stage, decision: "needs_verification", brief: stale, check: { queued: false, outdated: false, needs: { eligibility: reading } } })), stage).toMatchObject({
+        key: "eligibility", title: reading.title, who: null, action: null, why: `${reading.words} Eligibility is checked again by itself after that. ${NEXT}` });
+    }
+  });
+  it("a grant its source no longer lists: the one step is Withdraw, for an owner or admin, whatever else is missing", () => {
+    const gone = { title: "The grant is no longer listed", who: "owner_or_admin" as const, action: { label: "Withdraw", href: BASE }, only: true as const,
+      words: "Grants.gov no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client." };
+    for (const stage of WRITING) {
+      expect(guideFor(snap({ stage, decision: "needs_verification", brief: stale, missingFactKeys: ["state"], unconfirmedRuleFacts: 1,
+        check: { queued: false, outdated: false, needs: { eligibility: gone } } })), stage).toEqual([{ key: "eligibility", title: gone.title, why: gone.words, state: "current",
+        who: "owner_or_admin", action: gone.action, blockedBy: null }]);
+    }
+    // a check that waits or would answer differently comes first, as for any finding
+    expect(nextStep(snap({ stage: "drafting", decision: "needs_verification", check: { queued: true, outdated: false, needs: { eligibility: gone } } }))?.title)
+      .toBe("Eligibility is being checked again");
+    // test data is never decided Eligible and is written to the end: no source step
+    expect(guideFor(snap({ stage: "drafting", decision: "needs_verification", testData: true, check: { queued: false, outdated: false, needs: { eligibility: gone } } }))
+      .some((s) => s.title === gone.title)).toBe(false);
+  });
   it("a missing fact and a fact to confirm keep their own steps, with the place the finding links", () => {
     const fill = { words: "Located in Texas: State is missing. Next: Add State to the customer's profile.", who: "you" as const,
       action: { label: "Add in Organization", href: "/clients/7/grants/customers/3/onboarding/organization" } };

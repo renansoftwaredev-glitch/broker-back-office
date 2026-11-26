@@ -5,7 +5,9 @@
 // an owner confirms it; "Check eligibility again" only when a check now would answer differently with none waiting (the grant's record went stale and was
 // read again); and Withdraw alone on a closed grant. The record is a synthetic live Grants.gov row, removed at the end. No model. Fix round 2 (I-A): a
 // stale record is read again by what the grant's page does when it opens (detailDue, queueDetailFetch, the worker's fetch_detail), against a Grants.gov
-// stand-in (the connector's grantsGovBackend); no test reaches Grants.gov.
+// stand-in (the connector's grantsGovBackend); no test reaches Grants.gov. Fix round 3 (I-A): while that read waits the step says so and names no one; a
+// read Grants.gov answers without the record leaves Withdraw alone, for an owner or admin; m8: the read is this record's own job, run as the worker runs
+// it, so no other file's job is touched.
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -193,9 +195,9 @@ it("the new judgement waits for an owner or admin, who is named; once confirmed 
     why: "Something the brief rests on changed while the application was being written: a fact was edited. Build the brief again and have it approved. Next: take the new research on the Writing page." });
 });
 
-it("a record gone stale: anyone opens the grant's page, which reads it again; then the check would answer differently, so Check eligibility again is the step", async () => {
+it("a record gone stale: the grant's page asks Grants.gov to read it again; while the read waits the step says so; a source that no longer has it leaves Withdraw alone; given again, Check eligibility again", async () => {
   brief("approved");
-  record("last_verified_at = now() - interval '5 days', detail_retrieved_at = now() - interval '5 days'"); // as three days without a sync leave it
+  record("last_verified_at = now() - interval '5 days', detail_retrieved_at = now() - interval '5 days', source_missing_at = null"); // as three days without a sync leave it
   as(staff);
   await startApplication({ workspace_id: workspaceId, opportunity_id: recordId });
   expect(await decision()).toBe("needs_verification");
@@ -205,24 +207,35 @@ it("a record gone stale: anyone opens the grant's page, which reads it again; th
   // what the grant's page does when it opens (page.tsx: detailDue, then queueDetailFetch after the response), and the worker's read (the stand-in)
   vi.stubEnv("GRANTS_GOV_BASE_URL", "https://api.grants.gov"); // the vendor's own origin: the record read stays live (originFor); the stand-in answers
   try {
-    ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).is("client_id", null)
-      .select("id"), "set aside the public jobs");
     const verified = async () => ok(await admin.from("grant_opportunities").select("last_verified_at").eq("id", recordId).single(), "read the record").last_verified_at!;
     const reads = async () => ok(await admin.from("grant_jobs").select("id").eq("dedupe_key", `fetch_detail:${recordId}`), "read the reads").length;
+    // m8: this record's queued read, run by its handler as the worker runs it and finished, so no other file's job is claimed here
+    const read = async () => {
+      const job = ok(await admin.from("grant_jobs").select("id, payload").eq("dedupe_key", `fetch_detail:${recordId}`).eq("status", "queued").single(), "read the queued read");
+      await grantJobHandlers.fetch_detail!({ id: job.id, kind: "fetch_detail", payload: job.payload as Record<string, unknown>, client_id: null, attempts: 1 }, { admin, deadline: Date.now() + 30_000 });
+      ok(await admin.from("grant_jobs").update({ status: "done", finished_at: new Date().toISOString() }).eq("id", job.id).select("id"), "finish the read");
+    };
     const seen = ok(await staff.client.from("grant_opportunities").select("source_key, data_origin, detail_retrieved_at").eq("id", recordId).single(), "read the record as staff");
     expect(detailDue(seen, new Date())).toBe(true);
-    // not always: Grants.gov no longer giving the record leaves it as it was, and the page asks once a day (DETAIL_MAX_AGE_HOURS)
+    await queueDetailFetch(recordId);
+    // the read waits: it comes by itself, so nothing is pressed and no one is named
+    expect((await now()).step).toMatchObject({ key: "eligibility", title: "The grant's record is being read again", who: null, action: null,
+      why: expect.stringContaining("it is being read again from Grants.gov by itself. It takes about a minute: open this page again then.") });
+    // Grants.gov no longer has the record: it stays as it was, the database records the answer, and the one step left is Withdraw, for an owner or admin
     const before = await verified();
     gov.answer = null;
+    await read();
+    expect(await verified()).toBe(before);
+    expect((await now()).step).toEqual({ key: "eligibility", title: "The grant is no longer listed", state: "current", who: "owner_or_admin", action: { label: "Withdraw", href: app },
+      blockedBy: null, why: "Grants.gov no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client." });
+    // the page asks once a day (DETAIL_MAX_AGE_HOURS), so opening it again asks for nothing
     await queueDetailFetch(recordId);
-    await drain();
-    await queueDetailFetch(recordId);
-    expect([await reads(), await verified()]).toEqual([1, before]);
-    // the next day the page asks again, and Grants.gov gives the record: it is verified now
+    expect(await reads()).toBe(1);
+    // the next day the page asks again, and Grants.gov gives the record: it is verified, and listed again
     superuserExec(`update public.grant_jobs set created_at = created_at - interval '25 hours' where dedupe_key = 'fetch_detail:${recordId}'`);
     gov.answer = SOURCE;
     await queueDetailFetch(recordId);
-    await drain();
+    await read();
     expect(Date.parse(await verified())).toBeGreaterThan(Date.now() - 60_000);
   } finally {
     vi.unstubAllEnvs();

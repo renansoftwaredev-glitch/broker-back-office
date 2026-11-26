@@ -27,13 +27,15 @@ const clip = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX).trimE
 // changed since, as a confirm does in place until the re-check lands (review 1, Minor 5). An `other` rule's fact is its staff judgement,
 // whose next step is the page's own "Judged by hand" (ruling T23-e).
 // stale: a confirmed judgement the facts changed after (fix wave A, F-A6)
-const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired", stale: "out of date: confirm it again" };
+const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired", stale: "out of date: record a new judgement" };
 const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
-export function FindingsTable({ findings, facts, checkedStates, links }: {
+export function FindingsTable({ findings, facts, checkedStates, links, reviewState }: {
   findings: FindingRow[];
   facts: ReadonlyMap<number, CitedFact>;
   checkedStates: ReadonlyMap<number, string>;
-  links: { workspace: string; requirements: string; grant: string };
+  links: { workspace: string; requirements: string; grant: string; review: string; check: string };
+  /** a staff record's review now, which says where its review is done (findingWay, fix round 3, I2) */
+  reviewState: string | null;
 }) {
   return (
     <DataList
@@ -83,7 +85,7 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
           className: "md:min-w-44",
           cell: (f) => {
             if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
-            const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null));
+            const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null), reviewState);
             // T23-e: an `other` rule is judged under "Judged by hand" on this page
             if (way?.whole) return way.href.startsWith("#") ? <a href={way.href} className={APP_LINK}>{way.label}</a> : <AppLink href={way.href}>{way.label}</AppLink>;
             return (

@@ -7,14 +7,17 @@ import type { Verification } from "../status";
 import { compare, sizeIsDefinitionOnly } from "./comparators";
 import { eligibilityTooLong, NV_REASONS, type EligibilityInput, type EligibilityResult, type Finding, type NvReason } from "./types";
 
-// what staff can do when the record is not verified; test data is never a real opportunity, so it is never decided either
-const SOURCE_ACTION: Record<Exclude<Verification, "verified">, string> = {
+// what staff can do when the record is not verified; test data is never a real opportunity, so it is never decided either (findings.ts links each)
+export const SOURCE_ACTION: Record<Exclude<Verification, "verified">, string> = {
   stale: "Refresh the record from its source",
   unreviewed: "Review this grant record",
   no_close_date: "Find the close date on the official page",
   closes_today_time_unknown: "Check the closing time on the official page",
   test_data: "Check the live record of this grant",
 };
+
+/** Who may apply, recorded as a rule on the requirements page (findings.ts links it). */
+export const WHO_MAY_APPLY = "Add a rule saying who may apply, quoted from the official documents";
 
 export function checkEligibility(input: EligibilityInput): EligibilityResult {
   const { profile, status, review, record } = input;
@@ -55,16 +58,17 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
 
   // the record's applicant codes always come with their rule; without it they are never read as no restriction (M-2)
   if (record.applicant_codes.length > 0 && !requirements.some((q) => q.kind === "applicant_type" && q.severity === "hard")) {
-    // E2 (foundation check): a rule that only can be adjusted is there but never decides, so the rules are what is unresolved
+    // E2 (foundation check): a rule that only can be adjusted is there but never decides, so the rules are what is unresolved; fix round 3 (m2): with
+    // none built from the codes too, since reading the record again builds none
     const adjustable = requirements.some((q) => q.kind === "applicant_type");
-    reasons.add(adjustable ? "text_unresolved" : "source_stale");
+    reasons.add("text_unresolved");
     findings.push({
       requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: `Eligible applicant codes: ${record.applicant_codes.join(", ")}`,
       citation_url: record.official_url, citation_section: "Eligible applicants", fact_id: null,
       ...(adjustable
         ? { explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
             missing: "Who may apply is not recorded as a rule that must be met", action: "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents" }
-        : { explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: null, action: SOURCE_ACTION.stale }),
+        : { explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: "Who may apply is not recorded as a rule", action: WHO_MAY_APPLY }),
     });
   } else if (!requirements.some((q) => q.kind === "applicant_type" && q.approved && q.severity === "hard")) {
     // fix wave A, F-A1 (C-1, R2): who may apply is part of every grant's rules; with no approved hard rule saying it (a search-only record
@@ -73,7 +77,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
     findings.push({
       requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: "Who may apply", citation_url: record.official_url,
       citation_section: "Eligible applicants", fact_id: null, explanation: "No approved rule of this grant says who may apply",
-      missing: "Who may apply is not recorded", action: "Add a rule saying who may apply, quoted from the official documents",
+      missing: "Who may apply is not recorded", action: WHO_MAY_APPLY,
     });
   }
 

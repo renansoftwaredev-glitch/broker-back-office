@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { type CheckedFinding, checkNeeds, findingsSignature, findingWay } from "@/lib/grants/findings";
 
-const links = { workspace: "/clients/7/grants/customers/3", requirements: "/clients/7/grants/9/requirements", grant: "/clients/7/grants/9", application: "/clients/7/grants/applications/42" };
+const links = { workspace: "/clients/7/grants/customers/3", requirements: "/clients/7/grants/9/requirements", grant: "/clients/7/grants/9", application: "/clients/7/grants/applications/42",
+  review: "/clients/7/grants/review", check: "/clients/7/grants/programs/grant/9" };
 const finding = (o: Partial<CheckedFinding> = {}): CheckedFinding => ({
   requirement_id: 80, kind: "registration", outcome: "unknown", severity: "hard", requirement_text: "Active in SAM.gov", fact_id: null, missing: null, action: null, cause: null, ...o,
 });
@@ -14,6 +15,13 @@ const STALE = finding({ kind: "other", fact_id: 9, requirement_text: "The projec
 const JUDGED = finding({ kind: "other", fact_id: 9, requirement_text: "The project must be in a rural area.", action: "An owner or admin confirms or rejects this judgement" });
 const PENDING = finding({ outcome: "met", fact_id: 5, action: "Approve or reject this rule" });
 const SOURCE = finding({ requirement_id: null, kind: "source", requirement_text: "The grant's record is current and verified", action: "Refresh the record from its source" });
+const STAFF_RECORD = { ...SOURCE, action: "Review this grant record" };
+const NO_DATE = { ...SOURCE, action: "Find the close date on the official page" };
+const NO_TIME = { ...SOURCE, action: "Check the closing time on the official page" };
+// m2: the record's codes with no rule built from them, and no rule saying who may apply at all
+const CODES = finding({ requirement_id: null, kind: "applicant_type", requirement_text: "Eligible applicant codes: 22, 23", missing: "Who may apply is not recorded as a rule",
+  action: "Add a rule saying who may apply, quoted from the official documents" });
+const WHO = { ...CODES, requirement_text: "Who may apply", missing: "Who may apply is not recorded" };
 // fix round 2 (M-a): the size standard's rule waits in its own words (comparators.ts), with its cause
 const SIZE = finding({ kind: "applicant_type", requirement_text: "A small business", cause: "rule_pending", action: "Approve or reject the size standard rule" });
 const SHORT = finding({ kind: "naics", requirement_text: "Needs a NAICS code starting with 5415", fact_id: 6, missing: "The customer's full 6-digit NAICS code",
@@ -38,6 +46,17 @@ describe("findingWay", () => {
     expect(findingWay(SOURCE, links)).toEqual({ label: "Refresh the record from its source", href: links.grant, whole: true });
     expect(findingWay(finding(), links)).toBeNull();
   });
+  it("links what only the agency's own records end where they are recorded (fix round 3: I2, m1, m2)", () => {
+    // a staff record's re-check is decided in the Review page's queue; one waiting there under Programs; a rejected one is checked again by staff
+    expect(findingWay(STAFF_RECORD, links)).toEqual({ label: "Review this grant record", href: `${links.review}#rechecks`, whole: true });
+    expect(findingWay(STAFF_RECORD, links, null, "approved")).toEqual({ label: "Review this grant record", href: `${links.review}#rechecks`, whole: true });
+    expect(findingWay(STAFF_RECORD, links, null, "pending")).toEqual({ label: "Review this grant record", href: `${links.review}#programs`, whole: true });
+    expect(findingWay(STAFF_RECORD, links, null, "rejected")).toEqual({ label: "Check its official page", href: links.check, whole: true });
+    // a deadline is recorded in the requirement review, which an owner or admin approves
+    for (const f of [NO_DATE, NO_TIME]) expect(findingWay(f, links)).toEqual({ label: f.action, href: `${links.requirements}#deadline-heading`, whole: true });
+    // who may apply is a rule on the requirements page
+    for (const f of [CODES, WHO]) expect(findingWay(f, links)).toEqual({ label: f.action, href: links.requirements, whole: true });
+  });
 });
 
 describe("checkNeeds", () => {
@@ -61,15 +80,53 @@ describe("checkNeeds", () => {
     expect(checkNeeds([PENDING], NO_FACTS, links).eligibility).toEqual({ words: "Active in SAM.gov: the rule is not approved yet. Next: Approve or reject this rule.",
       who: "owner_or_admin", action: { label: "Approve or reject this rule", href: links.requirements } });
     expect(checkNeeds([SIZE], NO_FACTS, links).eligibility).toMatchObject({ who: "owner_or_admin", action: { label: "Approve or reject the size standard rule", href: links.requirements } });
-    expect(checkNeeds([{ ...SOURCE, action: "Review this grant record" }], NO_FACTS, links).eligibility).toEqual({
+    // fix round 3 (I2, m1): a staff record is reviewed in the Review page's queue; a deadline is recorded in the requirement review an owner or admin approves
+    expect(checkNeeds([STAFF_RECORD], NO_FACTS, links).eligibility).toEqual({
       words: "The grant's record is current and verified: not settled yet. Next: Review this grant record.", who: "owner_or_admin",
-      action: { label: "Review this grant record", href: links.grant } });
+      action: { label: "Review this grant record", href: `${links.review}#rechecks` } });
+    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, reviewState: "pending" }, links).eligibility?.action).toEqual({ label: "Review this grant record", href: `${links.review}#programs` });
+    for (const f of [NO_DATE, NO_TIME]) {
+      expect(checkNeeds([f], NO_FACTS, links).eligibility).toEqual({ words: `The grant's record is current and verified: not settled yet. Next: ${f.action}.`, who: "owner_or_admin",
+        action: { label: f.action, href: `${links.requirements}#deadline-heading` } });
+    }
+  });
+  it("gives staff a rejected staff record to check again on its verification screen, and who may apply to record as a rule (I2, m2)", () => {
+    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, reviewState: "rejected" }, links).eligibility).toEqual({
+      words: "The grant's record is current and verified: not settled yet. Next: Check its official page.", who: "you", action: { label: "Check its official page", href: links.check } });
+    expect(checkNeeds([CODES], NO_FACTS, links).eligibility).toEqual({
+      words: "Eligible applicant codes: 22, 23: Who may apply is not recorded as a rule is missing. Next: Add a rule saying who may apply, quoted from the official documents.",
+      who: "you", action: { label: "Add a rule saying who may apply, quoted from the official documents", href: links.requirements } });
   });
   it("gives anyone who reaches it the grant's record to read again, on the grant's page (I-A)", () => {
     expect(checkNeeds([SOURCE], NO_FACTS, links).eligibility).toEqual({ words: "The grant's record is current and verified: not settled yet. Next: Refresh the record from its source.",
       who: "you", action: { label: "Refresh the record from its source", href: links.grant } });
-    expect(checkNeeds([{ ...SOURCE, action: "Find the close date on the official page" }], NO_FACTS, links).eligibility)
-      .toMatchObject({ who: "you", action: { label: "Find the close date on the official page", href: links.grant } });
+    // fix round 3: Grants.gov, no read waiting: the grant's page asks for one when it opens
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "page", after: null } }, links).eligibility)
+      .toEqual(checkNeeds([SOURCE], NO_FACTS, links).eligibility);
+  });
+  // fix round 3 (I-A): what ends a record that is not current, as writing-check.ts reads it (grant_record_reads)
+  it("a read that comes on its own says so and names no one, with when", () => {
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "reading", at: null } }, links).eligibility).toEqual({
+      title: "The grant's record is being read again", who: null, action: null,
+      words: "The grant's record is current and verified: it is being read again from Grants.gov by itself. It takes about a minute: open this page again then." });
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "reading", at: "Nov 25, 2026, 3:10 PM" } }, links).eligibility?.words)
+      .toBe("The grant's record is current and verified: it is being read again from Grants.gov by itself. It is asked for again at Nov 25, 2026, 3:10 PM: open this page again then.");
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "SAM.gov Assistance Listings", kind: "daily" } }, links).eligibility).toEqual({
+      title: "The grant's record is being read again", who: null, action: null,
+      words: "The grant's record is current and verified: it is read again from SAM.gov Assistance Listings by its daily sync, within a day." });
+  });
+  it("a read the grant's page asks for only after a day says from when", () => {
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "page", after: "Nov 26, 2026, 9:00 AM" } }, links).eligibility).toEqual({
+      words: "The grant's record is current and verified: Grants.gov could not give it when it was last asked. Next: Open the grant's page after Nov 26, 2026, 9:00 AM: it is read again then.",
+      who: "you", action: { label: "Refresh the record from its source", href: links.grant } });
+  });
+  it("a source that no longer lists the grant leaves Withdraw alone, for an owner or admin, before anything else the check lists", () => {
+    const gone = { words: "Grants.gov no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client.", title: "The grant is no longer listed",
+      who: "owner_or_admin", action: { label: "Withdraw", href: links.application }, only: true };
+    expect(checkNeeds([MISSING, finding({ requirement_id: null, kind: "review", action: "Review the official requirements" }), SOURCE],
+      { ...NO_FACTS, read: { source: "Grants.gov", kind: "gone" } }, links)).toEqual({ eligibility: gone });
+    // a staff record's review is never a source's answer
+    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, read: { source: "Grants.gov", kind: "gone" } }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: { label: "Review this grant record" } });
   });
   it("links an answer that does not say enough to where it was asked", () => {
     expect(checkNeeds([SHORT], { ...NO_FACTS, keys: new Map([[6, "naics"]]) }, links).eligibility).toEqual({ who: "you",
@@ -82,7 +139,7 @@ describe("checkNeeds", () => {
   it("clips a whole eligibility text", () => {
     const long = checkNeeds([finding({ requirement_id: null, kind: "eligibility_text", requirement_text: `${"Any business may apply. ".repeat(40)}`, action: "Turn each eligibility sentence into a rule" })], NO_FACTS, links);
     expect(long.eligibility!.words.length).toBeLessThan(260);
-    expect(long.eligibility!.action.href).toBe(links.requirements);
+    expect(long.eligibility!.action!.href).toBe(links.requirements);
   });
 });
 

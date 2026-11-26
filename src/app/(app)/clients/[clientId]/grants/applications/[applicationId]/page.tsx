@@ -231,7 +231,8 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
               Checked {formatDateTime(latest.checked_at, client.timezone)} ({triggerWords(latest.trigger, latest.checked_by)}). Each requirement cites where the funder states it.
             </p>
             {findings.length > 0 ? (
-              <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements`, grant: `${grants}/${r.id}` }} />
+              <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} reviewState={r.review_state}
+                links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements`, grant: `${grants}/${r.id}`, review: `${grants}/review`, check: `${grants}/programs/grant/${r.id}` }} />
             ) : (
               <p className="text-sm text-muted-foreground">This check found nothing to list.</p>
             )}

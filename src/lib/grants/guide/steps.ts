@@ -31,8 +31,9 @@ export type GuideSnapshot = {
    *  that a person settles, under the guide step it belongs to. */
   check?: { queued: boolean; outdated: boolean; needs: Partial<Record<"profile" | "documents" | "eligibility", CheckNeed>> };
 };
-/** One thing the latest check lists: the finding's words, who settles it, and the place the finding links. */
-export type CheckNeed = { words: string; who: NonNullable<GuideStep["who"]>; action: { label: string; href: string } };
+/** One thing the latest check lists: the finding's words, who settles it, and the place the finding links. Fix round 3 (I-A): none of either for a
+ *  record being read again by itself, with the step's own `title`; `only`, nothing else is left (a grant its source no longer lists: Withdraw). */
+export type CheckNeed = { words: string; who: GuideStep["who"]; action: { label: string; href: string } | null; title?: string; only?: true };
 
 type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
 // Task 51 fix rounds 1 and 2 (rulings T51-b, the T33 carry, and T51-d M-8): an approved brief is the one in force only from strategy_approval to
@@ -98,6 +99,9 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   const recheck = unsettled && !checking && check?.outdated === true;
   const settle = unsettled && !checking && !recheck;
   const listed = !checking && !recheck; // an outdated check's list is no one's step
+  // fix round 3 (I-A): a grant its source no longer lists has nothing left but Withdraw, as a closed one
+  const last = settle ? check?.needs.eligibility : undefined;
+  if (last?.only) return only({ key: "eligibility", title: last.title ?? SETTLE_TITLE, why: last.words, who: last.who, action: last.action });
   const done: Record<GuideStepKey, boolean> = {
     profile: !listed || s.missingFactKeys.length === 0,
     documents: !listed || s.unconfirmedRuleFacts === 0,
@@ -139,7 +143,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     if (key === "decide" && s.closed) label = DECLINE_LABEL;
     if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }
     const action = own ? own.action : key === "eligibility" && checking ? null : key !== "writing" ? { label, href: HREF[key] } : declined ? withdraw : null;
-    return { key, title: words(key).title, why, state, who: own ? own.who : key === "eligibility" && checking ? null : WHO[key], action, blockedBy };
+    return { key, title: own?.title ?? words(key).title, why, state, who: own ? own.who : key === "eligibility" && checking ? null : WHO[key], action, blockedBy };
   });
 }
 
