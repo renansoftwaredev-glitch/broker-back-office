@@ -372,7 +372,7 @@ it("another admin's use of the package never carries the releaser's note, and as
   expect(await registerReleasedPackage({ applicationId: liveApp, exportId })).toEqual({ ok: true, data: { version: "registered",
     words: `The released package is version 1, but it is not approved inside the agency yet. ${CODE_MESSAGES.GR516} Then press Approve for the client on the application.` } });
   expect(versionRow()).toMatchObject([{ status: "registered", internal_approved_by: null, internal_note: null }]);
-  expect(versionRow()).toMatchObject([{ file_name: expect.stringMatching(/^Live-release-test-\d+-client-package-v1\.zip$/) }]); // S M-4
+  expect(versionRow()).toMatchObject([{ file_name: expect.stringMatching(/^Release-test-company-Live-release-test-\d+-client-package-v1\.zip$/) }]); // S M-4, M-d: the customer and the grant
   const { id: versionId } = sql1<{ id: number }>(`select id from public.grant_application_versions where application_id = ${liveApp}`);
   expect(await approveVersionInside({ versionId, note: "The bank sends the letter with the form." })).toMatchObject({ ok: true });
   expect(versionRow()).toMatchObject([{ status: "internal_approved", internal_approved_by: second.id, internal_note: "The bank sends the letter with the form." }]);

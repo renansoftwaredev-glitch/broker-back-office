@@ -157,8 +157,8 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$insert into ids select 'v1', grant_version_from_release(pg_temp.id('app1'), pg_temp.id('pk'))$$, 'the owner uses the released package');
 reset role;
 select is((select row(status, version_no, source, export_ref, grant_document_id, file_name, test_data, created_by)::text from pg_temp.v('v1')),
-  row('fingerprinting', 1, 'platform_export', pg_temp.id('pk'), pg_temp.id('doc_pk'), 'Rural-grant-g1-client-package-v1.zip', false,
-      '11111111-1111-1111-1111-111111111111'::uuid)::text, 'version 1 is the stored package, by the owner, live data, named by its grant and number (S M-4)');
+  row('fingerprinting', 1, 'platform_export', pg_temp.id('pk'), pg_temp.id('doc_pk'), 'Xylo-Farms-Rural-grant-g1-client-package-v1.zip', false,
+      '11111111-1111-1111-1111-111111111111'::uuid)::text, 'version 1 is the stored package, by the owner, live data, named by its customer, its grant and number (S M-4, M-d)');
 select is(array[private.grant_package_name('Café & Co: Rural “Press” Grant', 2), private.grant_package_name('地方創生', 3), private.grant_package_name(repeat('Long title ', 20), 1),
                 private.grant_package_name(null, 1)],
   array['Cafe-Co-Rural-Press-Grant-client-package-v2.zip', 'application-client-package-v3.zip',

@@ -656,6 +656,8 @@ describe("file names, marks and the shared character set", () => {
     expect(asciiName("Œuvre: Æsir & Ørsted")).toBe("OEuvre-AEsir-Orsted");
     expect(asciiName("中文")).toBe("application");
     expect(asciiName(`  ${"a".repeat(200)}  `)).toHaveLength(80);
+    // fix round 2 (M-d): the database's private.grant_package_name writes the same (grants_ops_bridge_fixes_2.test.sql holds this string)
+    expect(asciiName("Straße Æble Œuvre Øst Łódź Ðorđe Þing ı")).toBe("Strasse-AEble-OEuvre-Ost-Lodz-Dorde-THing-i");
   });
 
   it("a title like Fundación makes an ASCII package with ASCII names inside", async () => {
