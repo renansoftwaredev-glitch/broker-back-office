@@ -67,7 +67,8 @@ whole flow (where results land, who is told, what comes next); client-facing wor
   their names. Built in SQL, not passed in from TypeScript: one function changes, no public function takes a new parameter, and the release and its retry cannot name
   it differently. Fix round 3, m7 (ruling): `<Customer>` is the applicant's legal name from the research the package was made from (its manifest's input, the
   package's own "Applicant:"), the company's name only when none is on file, so no CRM note in a company's name reaches the client; m6: a released package that
-  is no version downloads as `<Customer>-<Grant>-client-package.zip` by the same rule, `packageName`); the fingerprint is the first 12 characters of
+  is no version downloads as `<Customer>-<Grant>-client-package.zip` by the same rule, `packageName`; fix round 4: `<Grant>` is the record's title in both, as
+  the research's frozen title could differ once the record is renamed between the release and its version); the fingerprint is the first 12 characters of
   `grant_exports.content_hash`, the bytes the client downloads. The statement, the Versions section, the e-signature document, the Documents tab, the retention list and
   the download use the same name and the same fingerprint. The vault keeps its own label (`grant-package-N.zip`, its check constraint). The statement version stays
   `p5-approval-1`, since the words around the two values did not change. Fix round 2 (M-c): `fingerprint_approved` stays the sealed file's hash
@@ -156,13 +157,21 @@ brief again" and the Writing page "Take the new research", and both were refused
       success>" (or "yet"), for an owner or admin, linking the source's card on the Sources page (`#source-<key>-heading`), where its state, key and terms are.
       Grants.gov's waiting read goes by its daily sync's state too, as `fetch_detail` leaves the source's state to the sync. Cost if wrong: one failed daily
       run sends an owner or admin to the Sources page while a retry may still succeed; the next successful run puts the waiting step back;
+    - these steps say what happens to the record in its own words, never opening with the finding's "is current and verified" (review-fix3.md m-7), and end
+      "Then check eligibility again on this page." (m-1: a record read again unchanged queues no check), as "Refresh the record from its source" does;
     - a Grants.gov record with no read waiting: "Refresh the record from its source", for anyone who reaches it, linking the grant's page, which asks for a read when
       it opens (`detailDue`, `queueDetailFetch`, the worker's `fetch_detail`) at most once a day; asked for within the day, the step says from when;
     - its source no longer lists it (Grants.gov answered a detail read that it has no such record after it last gave it, `grant_opportunities.source_missing_at`,
-      which only the worker records; or SAM.gov or the portal finished a whole run more than a day after the record was last read): "The grant is no longer listed",
-      the one step left, Withdraw, for an owner or admin. Phase 3 has no way to verify a public record by hand (`grant_opportunity_review` takes staff records only).
+      which only the worker records; or SAM.gov or the portal finished a whole run more than a day after the record was last read, and that run saved every listing
+      it read, `grant_sources.last_run_skipped` 0, which the two syncs record with each success: review-fix3.md I-1): "The grant is no longer listed", the one step
+      left, Withdraw, for an owner or admin; SAM.gov's words say "no longer lists this grant as active", as its sync asks for active listings only. Phase 3 has no
+      way to verify a public record by hand (`grant_opportunity_review` takes staff records only). A whole run that did not give it but did not save every listing,
+      or did not count them, is not known (`missed`): "The grant's source was not read in full", how many it could not read or save then, for an owner or admin,
+      the source's card on the Sources page, which shows "Not saved at the last sync". Cost if wrong: a grant a source dropped while it skips some listing waits
+      for an owner or admin instead of Withdraw;
     - a staff record (I2): "Review this grant record", an owner or admin, in the Review page's queue (`#rechecks`; `#programs` once staff checked it again); a
-      rejected one is "Check its official page", for staff, on its verification screen;
+      rejected one is "Check its official page", for staff, on its verification screen. The Review and Sources pages are owners' and admins' only, so staff see
+      "An owner or admin reviews it" and the source steps with no link (review-fix3.md m-4: `grant_record_reads.caller_admin`; the findings table the same);
     - no close date, or the closing time unknown on the close date (m1): recorded as the funder's stated deadline in the requirement review, which an owner or admin
       approves (the requirements page, `#deadline-heading`);
     - test data is never asked about (below).
@@ -174,7 +183,7 @@ brief again" and the Writing page "Take the new research", and both were refused
     for it (`recordStep`: no longer listed with Withdraw, being read again with no link, not being read with the Sources page) while the guide lists that check
     (fix round 4, ruling 4). Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`; pgTAP `grants_ops_bridge_fixes_3.test.sql`,
     `grants_ops_bridge_fixes_4.test.sql`; integration `writing-check.test.ts` (a read Grants.gov answers without the record; a read that waits while Grants.gov's
-    sync fails). Carried (C618): a Grants.gov record the database refuses on every read keeps saying "Open the grant's page after <time>" each day.
+    sync fails). Carried (C618): a Grants.gov record the database refuses on every read keeps saying "Open the grant's page after <time>" each day. Carried (C619): an application already Eligible on a grant its source drops is not told (a record going out of date with time starts no re-check).
   An ineligible decision has one step, Withdraw, and says how to correct a wrong fact; a closed grant has one step, Withdraw (its check and its brief are refused, GR006). The
   application and Strategy pages show the same list, and the Writing page says the list's current step in its words and with its link. The Plan, Budget, Section and
   Review pages show the Writing page's note, and offer "Take the new research" only when nothing holds it back (I6). Test data is never decided Eligible (GR047), so it is
@@ -191,7 +200,8 @@ brief again" and the Writing page "Take the new research", and both were refused
   Cost if wrong: words. Fix round 2 (M-j): the writing pages' note at internal review, with nothing held back, says the same first ("Send the writing back to drafting
   first, then take the new research there."), with its link "Send back to drafting". Fix round 3 (ruling 2): Phase 4's notice of a review round the research stopped
   says the same at internal review ("Review round N stopped. The research changed. Send the writing back to drafting first, then take the new research there.",
-  `private.grant_review_ended`).
+  `private.grant_review_ended`). Fix round 4 (review-fix3.md m-3): the section page's note on text left on the earlier research and the Release page's integrity
+  list say the same at internal review (`researchChangedWords`, from the export rows' stage).
 - **B6-j (fix round 2, M-h, M-i). The check compared is the check made, once a page**: "could answer differently" reads the requirement reviews as `runCheck` does
   (`loadCheckReviews`, the newest 20), and the engine runs once per application and check in a page render, whoever asks (the page's guide, the research's currency,
   Phase 3's packet): React's `cache`, the render's runs by the caller's client; outside a render every call runs. Cost if wrong: one engine run more per reader.
