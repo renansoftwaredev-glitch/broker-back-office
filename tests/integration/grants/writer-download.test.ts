@@ -238,7 +238,8 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
   const served = new Uint8Array(await answer.arrayBuffer());
   expect([sha(served), Buffer.from(served).equals(Buffer.from(bytes))]).toEqual([stored.content_hash, true]);
   expect(Object.fromEntries(answer.headers)).toMatchObject({
-    "content-type": "application/zip", "content-disposition": `attachment; filename="${asciiName(liveTitle)}-client-package.zip"`, "cache-control": "no-store",
+    // fix round 3 (m6, m7): named as its version would be, by the applicant's legal name its research holds and the grant, without a version number
+    "content-type": "application/zip", "content-disposition": `attachment; filename="${asciiName(`Quillfeather Robotics LLC ${liveTitle}`)}-client-package.zip"`, "cache-control": "no-store",
   });
   // Phase 5 bridge B4 (fix round 1, S M-4): once it is a version, it is served under the version's name, the one the approval says
   superuserExec(`insert into public.grant_application_versions (client_id, workspace_id, application_id, version_no, source, export_ref, grant_document_id, file_name, test_data)

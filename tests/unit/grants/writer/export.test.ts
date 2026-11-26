@@ -18,7 +18,7 @@ import { type DocBlock, docx } from "@/lib/grants/writer/export/docx";
 import { evidenceIndexBlocks, sourcesOf } from "@/lib/grants/writer/export/evidence-index";
 import { bodyHashOf, integrityReport } from "@/lib/grants/writer/export/integrity";
 import { type ExportRows, type Manifest, manifestHash } from "@/lib/grants/writer/export/manifest";
-import { asciiName, buildExport, DRAFT_MARK, INTERNAL_MARK, TEST_MARK } from "@/lib/grants/writer/export/package";
+import { asciiName, buildExport, DRAFT_MARK, INTERNAL_MARK, packageName, TEST_MARK } from "@/lib/grants/writer/export/package";
 import { pdf, unprintable } from "@/lib/grants/writer/export/pdf";
 import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
 
@@ -658,6 +658,11 @@ describe("file names, marks and the shared character set", () => {
     expect(asciiName(`  ${"a".repeat(200)}  `)).toHaveLength(80);
     // fix round 2 (M-d): the database's private.grant_package_name writes the same (grants_ops_bridge_fixes_2.test.sql holds this string)
     expect(asciiName("Straße Æble Œuvre Øst Łódź Ðorđe Þing ı")).toBe("Strasse-AEble-OEuvre-Ost-Lodz-Dorde-THing-i");
+  });
+  it("packageName names a released package as its version is named: the applicant's legal name, else the company's, and the grant (fix round 3, m6, m7)", () => {
+    expect(packageName("Quillfeather Robotics LLC", "Quill Co (do not call)", "Sensing Phase I")).toBe("Quillfeather-Robotics-LLC-Sensing-Phase-I-client-package.zip");
+    expect(packageName(null, "Xylo Farms", "Rural grant")).toBe("Xylo-Farms-Rural-grant-client-package.zip");
+    expect(packageName(null, null, "")).toBe("application-client-package.zip");
   });
 
   it("a title like Fundación makes an ASCII package with ASCII names inside", async () => {

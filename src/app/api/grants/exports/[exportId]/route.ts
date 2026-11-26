@@ -2,8 +2,8 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import { DbError } from "@/lib/automation/errors";
 import { fromAnotherSite } from "@/lib/fetch-site";
 import { loadExportRows, loadPacket } from "@/lib/grants/writer/data";
-import type { Manifest } from "@/lib/grants/writer/export/manifest";
-import { asciiName, buildExport } from "@/lib/grants/writer/export/package";
+import { legalNameOf, type Manifest } from "@/lib/grants/writer/export/manifest";
+import { buildExport, packageName } from "@/lib/grants/writer/export/package";
 import { PACKAGE_CLASS } from "@/lib/grants/writer/export/store";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { openSealed, sha256Hex } from "@/lib/signing/store";
@@ -49,7 +49,7 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
   const exportId = Number(raw);
   try {
     const supabase = await createServerSupabase();
-    const { data: row, error } = await supabase.from("grant_exports").select("id, client_id, purpose, format, manifest, content_hash, grant_document_id")
+    const { data: row, error } = await supabase.from("grant_exports").select("id, client_id, workspace_id, purpose, format, manifest, content_hash, grant_document_id")
       .eq("id", exportId).maybeSingle();
     if (error?.code === "42501") return notFound(); // signed out: anon has no SELECT on exports
     if (error) throw new DbError("read the export", error.code);
@@ -86,7 +86,10 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
       const { data: version, error: versionError } = await supabase.from("grant_application_versions").select("file_name").eq("export_ref", row.id).maybeSingle();
       if (versionError) throw new DbError("read the released version", versionError.code);
       const packet = version ? null : await loadPacket(supabase, m.inputId);
-      fileName = version?.file_name ?? `${packet ? asciiName(packet.opportunity.title) : "application"}-client-package.zip`; // package.ts's name: never test data
+      // fix round 3 (m6): one that is no version is named as its version would be (packageName), never test data
+      const legal = packet && legalNameOf(packet);
+      const company = version || legal ? null : await workspaceCompany(supabase, row.workspace_id);
+      fileName = version?.file_name ?? packageName(legal, company, packet?.opportunity.title ?? "");
     } else {
       const { data: client, error: clientError } = await supabase.from("clients").select("timezone").eq("id", row.client_id).single();
       if (clientError) throw new DbError("read the client", clientError.code);
@@ -112,4 +115,12 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
     console.error("export not sent", { code: failureCode(failure), exportId });
     return words(502, "The file could not be made. Try again in a minute.");
   }
+}
+
+// fix round 3 (m6): the company of the export's workspace, read through the member's own row-level security, which reached the export already
+async function workspaceCompany(supabase: Awaited<ReturnType<typeof createServerSupabase>>, workspaceId: number): Promise<string | null> {
+  const { data, error } = await supabase.from("grant_workspaces").select("companies(name)").eq("id", workspaceId).maybeSingle();
+  if (error) throw new DbError("read the customer", error.code);
+  const company = data?.companies;
+  return (Array.isArray(company) ? company[0]?.name : company?.name) ?? null;
 }

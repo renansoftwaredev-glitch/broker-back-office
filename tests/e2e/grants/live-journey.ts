@@ -761,8 +761,9 @@ end $$`);
 
   // the application page after the release (bridge B4): version 1 is the package, approved inside the agency by the owner with the release's note, and
   // the guide asks for the client's written approval; there is nothing left to upload or to use
-  // the customer and the grant as private.grant_package_name writes them (fix round 2, M-d); both are ASCII here
-  const packageName = (versionNo: number) => `${`${COMPANY} ${GRANT}`.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}-client-package-v${versionNo}.zip`;
+  // the customer and the grant as private.grant_package_name writes them (fix round 2, M-d): fix round 3 (m7) the applicant's legal name the package
+  // uses, not the CRM company's; both are ASCII here
+  const packageName = (versionNo: number) => `${`${LEGAL} ${GRANT}`.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}-client-package-v${versionNo}.zip`;
   async function versionOfRelease(page: Page, stored: { content_hash: string }, name?: string, versionNo = 1) {
     await applicationGuide(page, "Get the client's written approval", "Go to Versions and client approval", name);
     const versions = region(page, "Versions and client approval");

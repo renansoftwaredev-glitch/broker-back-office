@@ -41,6 +41,11 @@ export function asciiName(title: string): string {
   return ascii.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+/, "").slice(0, NAME_MAX).replace(/-+$/, "") || "application";
 }
 
+/** A released package's name before it is a version (fix round 3, m6, m7): as private.grant_version_add names its version, by the applicant's legal name
+ *  (legalNameOf), else the company's, and the grant's title, without the version's number. */
+export const packageName = (legalName: string | null, company: string | null, title: string): string =>
+  `${asciiName([legalName ?? company, title].filter(Boolean).join(" "))}-client-package.zip`;
+
 const paragraph = (text: string, highlight = false): DocBlock => ({ kind: "paragraph", text, ...(highlight ? { highlight } : {}) });
 const closed = (doc: Doc): Doc => (doc.blocks.at(-1)?.kind === "paragraph" ? doc : { ...doc, blocks: [...doc.blocks, paragraph("")] });
 /** A section's heading and paragraphs, each sentence followed by `mark(sentence)`; with `highlight`, a paragraph holding a gap is highlighted. */
