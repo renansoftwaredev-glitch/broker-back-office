@@ -90,10 +90,10 @@ function need(f: CheckedFinding, waits: boolean, factKey: string | null, links: 
   const stale = f.kind === "source" && f.action === SOURCE_ACTION.stale && read ? fromSource(text, read, f.action, links) : null;
   if (stale) return stale;
   const what = f.missing ? `${f.missing} is missing` : f.outcome === "met" ? "the rule is not approved yet" : "not settled yet";
-  const admin = rulePending(f) || (f.kind === "other" && waits) || (f.kind === "source" && ((f.action === REVIEW_RECORD && reviewState !== "rejected") || DEADLINE.includes(f.action)));
+  const byAdmin = rulePending(f) || (f.kind === "other" && waits) || (f.kind === "source" && ((f.action === REVIEW_RECORD && reviewState !== "rejected") || DEADLINE.includes(f.action)));
   return {
     words: `${text}: ${what}.${f.action ? ` Next: ${(way?.whole ? way.label : f.action).replace(/\.$/, "")}.` : ""}`, // as unsettledWords (status.ts)
-    who: admin ? "owner_or_admin" : "you",
+    who: byAdmin ? "owner_or_admin" : "you",
     action: way ? { label: way.label, href: href! } : { label: SEE_FINDINGS, href: `${links.application}#findings-heading` },
   };
 }

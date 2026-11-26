@@ -708,6 +708,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-detail.ts: from grant_opportunities", // the job's one record: its source and source id
   "src/lib/grants/jobs/fetch-detail.ts: handed to saveRecord",
   "src/lib/grants/jobs/fetch-detail.ts: handed to sourceCloseDefault",
+  "src/lib/grants/jobs/fetch-detail.ts: rpc grant_opportunity_source_missing", // fix round 3 (I-A): Grants.gov's answer that it has no such record, the service role's only
   // Phase 3 Task 7: official documents. Public data and shared or agency-owned knowledge rows only, written through the service role's
   // definers (grant_knowledge_item_auto, grant_knowledge_version_save, grant_knowledge_item_checked); the reads are the job's one grant or
   // item and the approved sources' allowed hosts; the queue through enqueueGrantJob. FR-2 (security review L-1, L-2): the fetch options carry the
