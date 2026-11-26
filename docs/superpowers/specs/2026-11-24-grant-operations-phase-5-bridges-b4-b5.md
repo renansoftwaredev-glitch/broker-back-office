@@ -47,7 +47,9 @@ whole flow (where results land, who is told, what comes next); client-facing wor
 - **B4-f. The outside upload on the platform track stays possible** (staff may still upload a final file by hand at `client_review`), as today. Fix round 2 (M-f): a
   file uploaded by hand after a release is then the client's file, so that release can no longer become a version (`private.grant_release_export`, 22023 hint
   `package`, the rule `private.grant_package_waiting` reads) and no page offers "Use the released package" (`releasedPackageOf` gives none; the Release page names
-  no button) until that file is withdrawn. Cost if wrong: an owner withdraws the upload to use the release.
+  no button) until that file is withdrawn. Cost if wrong: an owner withdraws the upload to use the release. Fix round 3: "Use the released package" says that
+  refusal in the database's own words (m4), and `grant_version_begin` returns a release's own version first, whatever came after it, as
+  `grant_version_from_release` does (m5).
 - **B4-g. Uploading or releasing never submits anything** (Q1). The words on the page say the client approves and submits.
 
 - **B4-h (added while building). A released package's registration tells no one it waits for approval**: the release approves it, so `grant_version_fingerprint_set` skips that notice
@@ -63,7 +65,9 @@ whole flow (where results land, who is told, what comes next); client-facing wor
   `<Customer>-<Grant>-client-package-v<N>.zip` (`private.grant_package_name`, from the customer's company name, the grant's title and the version's number; fix round 2,
   M-d: with the customer, so two customers' packages for one grant differ, and the letters NFKD does not take apart written as `asciiName` writes them; older rows keep
   their names. Built in SQL, not passed in from TypeScript: one function changes, no public function takes a new parameter, and the release and its retry cannot name
-  it differently); the fingerprint is the first 12 characters of
+  it differently. Fix round 3, m7 (ruling): `<Customer>` is the applicant's legal name from the research the package was made from (its manifest's input, the
+  package's own "Applicant:"), the company's name only when none is on file, so no CRM note in a company's name reaches the client; m6: a released package that
+  is no version downloads as `<Customer>-<Grant>-client-package.zip` by the same rule, `packageName`); the fingerprint is the first 12 characters of
   `grant_exports.content_hash`, the bytes the client downloads. The statement, the Versions section, the e-signature document, the Documents tab, the retention list and
   the download use the same name and the same fingerprint. The vault keeps its own label (`grant-package-N.zip`, its check constraint). The statement version stays
   `p5-approval-1`, since the words around the two values did not change. Fix round 2 (M-c): `fingerprint_approved` stays the sealed file's hash
@@ -140,12 +144,25 @@ brief again" and the Writing page "Take the new research", and both were refused
   - a check that is queued: "Eligibility is being checked again", with nothing to press (a build would be refused, GR058);
   - a check that could answer differently now: "Check eligibility again";
   - else the first thing the latest check lists for a person, under its own step ("Complete the customer profile", "Add documents and confirm facts" or "Settle what the
-    eligibility check lists"), with who does it and the link to where it is done. Fix round 2: the grant's record not current (I-A: "Refresh the record from its
-    source", "Find the close date on the official page") links to the grant's page under the finding's own words, for anyone who reaches it, and "Review this grant
-    record" (a staff record) for an owner or admin (GR004); a rule waiting for approval is known by its cause too, so the size standard's rule names an owner or admin
-    (M-a); a judgement the facts changed under links "Record a new judgement", the control its panel has (M-j). Opening the grant's page reads a live Grants.gov record
-    again (`detailDue`, `queueDetailFetch`, the worker's `fetch_detail`) at most once a day; a record Grants.gov no longer gives, or one of another source, waits for
-    its source's daily sync (integration `writing-check.test.ts`).
+    eligibility check lists"), with who does it and the link to where it is done. A rule waiting for approval is known by its cause too, so the size standard's rule
+    names an owner or admin (fix round 2, M-a); a judgement the facts changed under links "Record a new judgement", the control its panel has (M-j), and the findings
+    table says "out of date: record a new judgement" (fix round 3, m3). The grant's record not current (fix round 3, ruling 1, from `public.grant_record_reads`):
+    - a detail read that waits or runs: "The grant's record is being read again", nothing to press, no one named, "It takes about a minute" (or when it is asked for
+      again after a try the source did not answer);
+    - a SAM.gov or California Grants Portal record: read again by its daily sync, which reads every listing whole, so the same step, "within a day";
+    - a Grants.gov record with no read waiting: "Refresh the record from its source", for anyone who reaches it, linking the grant's page, which asks for a read when
+      it opens (`detailDue`, `queueDetailFetch`, the worker's `fetch_detail`) at most once a day; asked for within the day, the step says from when;
+    - its source no longer lists it (Grants.gov answered a detail read that it has no such record after it last gave it, `grant_opportunities.source_missing_at`,
+      which only the worker records; or SAM.gov or the portal finished a whole run more than a day after the record was last read): "The grant is no longer listed",
+      the one step left, Withdraw, for an owner or admin. Phase 3 has no way to verify a public record by hand (`grant_opportunity_review` takes staff records only).
+    - a staff record (I2): "Review this grant record", an owner or admin, in the Review page's queue (`#rechecks`; `#programs` once staff checked it again); a
+      rejected one is "Check its official page", for staff, on its verification screen;
+    - no close date, or the closing time unknown on the close date (m1): recorded as the funder's stated deadline in the requirement review, which an owner or admin
+      approves (the requirements page, `#deadline-heading`);
+    - test data is never asked about (below).
+    Record codes with no rule built from them (m2) say "Add a rule saying who may apply, quoted from the official documents", on the requirements page, and hold
+    the decision as rules not fully recorded, since reading the record again builds no rule. Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`;
+    pgTAP `grants_ops_bridge_fixes_3.test.sql`; integration `writing-check.test.ts` (a read Grants.gov answers without the record).
   An ineligible decision has one step, Withdraw, and says how to correct a wrong fact; a closed grant has one step, Withdraw (its check and its brief are refused, GR006). The
   application and Strategy pages show the same list, and the Writing page says the list's current step in its words and with its link. The Plan, Budget, Section and
   Review pages show the Writing page's note, and offer "Take the new research" only when nothing holds it back (I6). Test data is never decided Eligible (GR047), so it is
@@ -160,7 +177,9 @@ brief again" and the Writing page "Take the new research", and both were refused
   and admins are told once. Cost if wrong: one condition.
 - **B6-i (fix round 1, M9). The approval's notice fits the stage**: at internal review it says to send the writing back to drafting first, since the research is taken at drafting only.
   Cost if wrong: words. Fix round 2 (M-j): the writing pages' note at internal review, with nothing held back, says the same first ("Send the writing back to drafting
-  first, then take the new research there."), with its link "Send back to drafting".
+  first, then take the new research there."), with its link "Send back to drafting". Fix round 3 (ruling 2): Phase 4's notice of a review round the research stopped
+  says the same at internal review ("Review round N stopped. The research changed. Send the writing back to drafting first, then take the new research there.",
+  `private.grant_review_ended`).
 - **B6-j (fix round 2, M-h, M-i). The check compared is the check made, once a page**: "could answer differently" reads the requirement reviews as `runCheck` does
   (`loadCheckReviews`, the newest 20), and the engine runs once per application and check in a page render, whoever asks (the page's guide, the research's currency,
   Phase 3's packet): React's `cache`, the render's runs by the caller's client; outside a render every call runs. Cost if wrong: one engine run more per reader.
@@ -170,13 +189,14 @@ live journey and the full journey use the real buttons. Cost if wrong: staff may
 Fix round 1: migration `20261125004300_grants_ops_bridge_fixes.sql`, pgTAP `grants_ops_bridge_fixes.test.sql`, integration `writing-check.test.ts`, and the e2e spec
 `tests/e2e/grants/release-loops.spec.ts` (a change at internal review, a failed registration, changes asked for, a package not checked, a withdrawn version, a closed grant).
 Fix round 2: migration `20261125004400_grants_ops_bridge_fixes_2.sql`, pgTAP `grants_ops_bridge_fixes_2.test.sql`; the spec's test-only function is no API role's (M-k).
+Fix round 3: migration `20261125004500_grants_ops_bridge_fixes_3.sql`, pgTAP `grants_ops_bridge_fixes_3.test.sql`; the integration test runs only its own record's read (m8).
 
 ## Small flow fixes (taken with B4)
 
 - `DOC_KIND_LABELS` names `platform_export` ("Client package", fix round 1, M11).
 - The Writing page's last step, and the Release page once released, link to the application's Versions and client approval.
 - The Strategy page links the application page's Withdraw and Check eligibility again to `#application-actions`, in its list and in its status line alike
-  (`fromAnotherPage`, fix round 2, M-g).
+  (`fromAnotherPage`, fix round 2, M-g); fix round 3 (I1): both read one anchor map (`APPLICATION_ANCHORS`), so the disclosure step goes to `#disclosure`.
 - The Writing page's steps are shown without numbers: the application page's one list is numbered and counts the whole application, so the two never number a step
   differently. The titles of the shared steps stay equal (they are one constant). Cost if wrong: one line to put the numbers back.
 - Without Phase 4's guide (the customers' list, the contact's Grants card) an application names where it stands from the writing on by the application page's own titles: "Write the
