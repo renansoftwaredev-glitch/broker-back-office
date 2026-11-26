@@ -8808,7 +8808,7 @@ isOneToOne: false
                            },
 "grant_record_reads":
 { Args: { "p_application_ids": (number)[] }; Returns: {
-              "application_id": number,"asked_at": string,"gone": boolean,"read_after": string
+              "application_id": number,"asked_at": string,"gone": boolean,"read_after": string,"source_read_at": string,"source_reading": boolean
             }[]
                            },
 "grant_requirement_add":
