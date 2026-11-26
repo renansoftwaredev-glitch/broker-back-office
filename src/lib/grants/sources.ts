@@ -74,20 +74,21 @@ export async function runSucceeded(admin: Admin, key: SourceKey, origin: Origin,
   // fix round 6 (review-fix5.md m-2): nor is one that listed listings but none of the records stored before it (their ids changed form, say), or every one
   // of them would read as no longer listed. Fix round 7 (review-fix6.md I-1, m-1): stored before the last successful run started (this run's start when none
   // is recorded), so the records a failed run stored in the new form never count and every later run fails the same way, with its own code (not retried),
-  // until the platform team fixes the reader
+  // until the platform team fixes the reader. Controller (fix round 7 report): up to the last success's end, not its start, so the run after a source's
+  // first success (whose records were all made by that success) is compared too
   const since = new Date(run.started).toISOString();
-  const { data: last, error: lastError } = await admin.from("grant_sources").select("last_run_started_at").eq("key", key).single();
+  const { data: last, error: lastError } = await admin.from("grant_sources").select("last_success_at").eq("key", key).single();
   if (lastError) throw dbError("read a grant source", lastError);
   const stored = async (seen: boolean) => {
     const query = admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", key).eq("data_origin", origin.data_origin)
-      .lt("created_at", last.last_run_started_at ?? since);
+      .lt("created_at", last.last_success_at ?? since);
     const { count, error } = await (seen ? query.gte("source_seen_at", since) : query);
     if (error) throw dbError("count a grant source's records", error);
     return count ?? 0;
   };
   const before = run.listed > 0 ? await stored(false) : 0;
   if (before > 0 && (await stored(true)) === 0) {
-    const reason = `The last run listed ${plural(run.listed, "listing")} but none of the ${plural(before, "record")} from this source stored before ${last.last_run_started_at ? "its last successful run" : "it"}, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`;
+    const reason = `The last run listed ${plural(run.listed, "listing")} but none of the ${plural(before, "record")} from this source stored before ${last.last_success_at ? "its last successful run" : "it"}, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`;
     throw await sourceFailed(admin, key, new JobError("ids_changed", false), reason);
   }
   await setSourceState(admin, key, { status: "available", success: true, skipped: run.unnamed, started: run.started, records });

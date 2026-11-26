@@ -541,7 +541,7 @@ it("SAM.gov: a run that lists none of the records stored before its last success
     vi.spyOn(console, "error").mockImplementation(() => {});
     const before = await source("sam_listings");
     const kept = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "sam_listings").eq("data_origin", "simulated")
-      .lt("created_at", before.last_run_started_at!)).count!;
+      .lt("created_at", before.last_success_at!)).count!;
     expect(kept).toBeGreaterThan(0);
     const old = ok(await admin.from("grant_opportunities").select("id").eq("source_key", "sam_listings").eq("source_id", "10.080").single(), "read the stored listing").id;
     for (const day of ["first", "next"]) {
@@ -839,7 +839,7 @@ it("California: a run that lists none of the records stored before its last succ
   caApprove(true);
   const before = await source("ca_grants_portal");
   const kept = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "ca_grants_portal").eq("data_origin", "simulated")
-    .lt("created_at", before.last_run_started_at!)).count!;
+    .lt("created_at", before.last_success_at!)).count!;
   expect(kept).toBeGreaterThan(0);
   const old = (await caRows()).find((r) => r.source_id === "194916")!.id; // listed by the last successful run
   ca.rows = recordedCa().map((r) => ({ ...r, PortalID: 600_000 + Number(r.PortalID) }));
@@ -855,4 +855,20 @@ it("California: a run that lists none of the records stored before its last succ
   const renumbered = new Set(ca.rows.map((r) => String(r.PortalID)));
   expect((await caRows()).filter((r) => renumbered.has(r.source_id))).toHaveLength(97); // stored as new by the first day's run
   expect(await readsGone(old)).toBe(false);
+});
+
+// controller (fix round 7 report, concern 1): the run after a source's first success, when every stored record was made by that success (created after its
+// start), is compared too: records count up to the last success's end
+it("California: an id change on the run after a source's first success fails too", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  caApprove(true);
+  // the first success's shape: no stored record was created before its start (local database only; afterAll puts the sources back)
+  superuserExec(`update public.grant_sources set last_run_started_at = (select min(created_at) from public.grant_opportunities
+    where source_key = 'ca_grants_portal' and data_origin = 'simulated') where key = 'ca_grants_portal'`);
+  ca.rows = recordedCa().map((r) => ({ ...r, PortalID: 700_000 + Number(r.PortalID) }));
+  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("id", job).single(), "read the job"))
+    .toEqual({ status: "failed", last_error_code: "ids_changed" });
 });
