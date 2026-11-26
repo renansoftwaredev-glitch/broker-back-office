@@ -225,16 +225,18 @@ it("a record gone stale: the grant's page asks Grants.gov to read it again; whil
     const seen = ok(await staff.client.from("grant_opportunities").select("source_key, data_origin, detail_retrieved_at").eq("id", recordId).single(), "read the record as staff");
     expect(detailDue(seen, new Date())).toBe(true);
     await queueDetailFetch(recordId);
-    // fix round 4 (ruling 1): while Grants.gov's daily sync fails, nothing reads it by itself: an owner or admin sees to the source on the Sources page
+    // fix round 4 (ruling 1): while Grants.gov's daily sync fails, nothing reads it by itself: an owner or admin sees to the source on the Sources page,
+    // which staff cannot open, so only the owner's step links it (review-fix3.md m-4)
     const lastRun = new Date(Date.now() - 2 * 86_400_000).toISOString();
     await govSource({ status: "failing", last_error_code: "http_503", last_attempt_at: new Date().toISOString(), last_success_at: lastRun });
-    expect((await now()).step).toMatchObject({ key: "eligibility", title: "The grant's source is not being read", who: "owner_or_admin",
-      action: { label: "Open the Sources page", href: `/clients/${clientId}/grants/sources#source-grants_gov-heading` },
-      why: expect.stringContaining(`Grants.gov has not been read since ${formatDateTime(lastRun, "UTC")}, so this record is not read again by itself.`) });
+    expect((await now()).step).toMatchObject({ key: "eligibility", title: "The grant's source is not being read", who: "owner_or_admin", action: null,
+      why: `Grants.gov has not been read since ${formatDateTime(lastRun, "UTC")}, so the grant's record is not read again by itself. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are. Then check eligibility again on this page.` });
+    expect(nextStep(await loadGuideSnapshot(owner.client as never, clientId, applicationId))).toMatchObject({ who: "owner_or_admin",
+      action: { label: "Open the Sources page", href: `/clients/${clientId}/grants/sources#source-grants_gov-heading` } });
     // the read waits while the daily sync ran whole within the day: it comes by itself, so nothing is pressed and no one is named
     await govSource({ status: "available", last_error_code: null, last_attempt_at: new Date().toISOString(), last_success_at: new Date().toISOString() });
     expect((await now()).step).toMatchObject({ key: "eligibility", title: "The grant's record is being read again", who: null, action: null,
-      why: expect.stringContaining("it is being read again from Grants.gov by itself. It takes about a minute: open this page again then.") });
+      why: "The grant's record is being read again from Grants.gov by itself. It takes about a minute: open this page again then. Then check eligibility again on this page." });
     // Grants.gov no longer has the record: it stays as it was, the database records the answer, and the one step left is Withdraw, for an owner or admin
     const before = await verified();
     gov.answer = null;

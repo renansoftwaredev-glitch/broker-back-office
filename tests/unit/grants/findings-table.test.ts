@@ -11,8 +11,9 @@ const links = { workspace: "/clients/7/grants/customers/3", requirements: "/clie
   check: "/clients/7/grants/programs/grant/9", sources: "/clients/7/grants/sources" };
 const row = (o: Partial<FindingRow>): FindingRow => ({ id: 1, requirement_id: null, kind: "source", outcome: "unknown", severity: "hard", requirement_text: "The grant's record is current and verified",
   citation_url: "https://grants.gov/x", citation_section: "Record status", fact_id: null, explanation: "This record is not verified", missing: null, action: null, ...o });
-const html = (findings: FindingRow[], o: { facts?: Map<number, CitedFact>; reviewState?: string | null; read?: RecordRead | null } = {}) =>
-  renderToStaticMarkup(createElement(FindingsTable, { findings, facts: o.facts ?? new Map(), checkedStates: new Map(), links, reviewState: o.reviewState ?? null, read: o.read ?? null }));
+const html = (findings: FindingRow[], o: { facts?: Map<number, CitedFact>; reviewState?: string | null; read?: RecordRead | null; admin?: boolean } = {}) =>
+  renderToStaticMarkup(createElement(FindingsTable, { findings, facts: o.facts ?? new Map(), checkedStates: new Map(), links, reviewState: o.reviewState ?? null, read: o.read ?? null,
+    admin: o.admin ?? true }));
 
 describe("FindingsTable", () => {
   it("says what the judgement panel does for a judgement the facts changed under (m3)", () => {
@@ -31,20 +32,30 @@ describe("FindingsTable", () => {
   // fix round 4 (ruling 4): the guide's own step for the grant's record, from the one function both read (recordStep)
   it("says what the guide says of a grant record that is not current, with its link or none", () => {
     const stale = row({ action: "Refresh the record from its source" });
-    const gone = html([stale], { read: { source: "Grants.gov", kind: "gone" } });
+    const gone = html([stale], { read: { source: "Grants.gov", kind: "gone", key: "grants_gov" } });
     expect(textOf(gone)).toContain("Grants.gov no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client.");
     expect(gone).toContain('href="#application-actions"');
     expect(gone).not.toContain(`href="${links.grant}"`);
     expect(textOf(gone)).not.toContain("Refresh the record from its source");
     const reading = html([stale], { read: { source: "Grants.gov", kind: "reading", at: null } });
-    expect(textOf(reading)).toContain("it is being read again from Grants.gov by itself");
+    expect(textOf(reading)).toContain("The grant's record is being read again from Grants.gov by itself");
     expect(reading).not.toContain(`href="${links.grant}"`);
     const stopped = html([stale], { read: { source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: null } });
     expect(stopped).toContain(`href="${links.sources}#source-sam_listings-heading"`);
     expect(textOf(stopped)).toContain("SAM.gov Assistance Listings has not been read yet");
     expect(textOf(stopped)).toContain("An owner or admin");
+    // review-fix3.md m-4: staff, who cannot open the Sources page, get no link to it
+    const staffSees = html([stale], { read: { source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: null }, admin: false });
+    expect(staffSees).not.toContain(links.sources);
+    expect(textOf(staffSees)).toContain("Next: An owner or admin sees to the source on the Sources page");
     // none on hand (not being written, or a check waits or would answer differently): the finding's own link, to the grant's page
     expect(html([stale])).toContain(`href="${links.grant}"`);
+  });
+  it("gives staff a staff record's review with no link, as the guide does (review-fix3.md m-4)", () => {
+    const record = row({ action: "Review this grant record" });
+    expect(html([record], { admin: false })).not.toContain(links.review);
+    expect(textOf(html([record], { admin: false }))).toContain("An owner or admin reviews it");
+    expect(html([record], { admin: false, reviewState: "rejected" })).toContain(`href="${links.check}"`);
   });
   it("names an owner or admin where only they end the finding, as the guide does (fix round 4, rulings 2 and 3)", () => {
     expect(textOf(html([row({ kind: "review", action: "Review the official requirements" })]))).toContain("An owner or admin");

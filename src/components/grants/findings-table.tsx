@@ -35,7 +35,7 @@ const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
 // fix round 4 (rulings 2 to 4): who settles it, as the guide names them; only an owner or admin is named
 const Who = ({ who }: { who: string | null }) => (who === "owner_or_admin" ? <span className="text-sm text-muted-foreground">{WHO.owner_or_admin}</span> : null);
 const Go = ({ href, children }: { href: string; children: ReactNode }) => (href.startsWith("#") ? <a href={href} className={APP_LINK}>{children}</a> : <AppLink href={href}>{children}</AppLink>);
-export function FindingsTable({ findings, facts, checkedStates, links, reviewState, read = null }: {
+export function FindingsTable({ findings, facts, checkedStates, links, reviewState, read = null, admin }: {
   findings: FindingRow[];
   facts: ReadonlyMap<number, CitedFact>;
   checkedStates: ReadonlyMap<number, string>;
@@ -44,6 +44,8 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
   reviewState: string | null;
   /** what reads the grant's record again while the guide reads it (fix round 4, ruling 4): the record's row then says the guide's step (recordStep) */
   read?: RecordRead | null;
+  /** the viewer is an owner or admin, who alone open the Review and Sources pages (review-fix3.md m-4) */
+  admin: boolean;
 }) {
   return (
     <DataList
@@ -93,7 +95,7 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
           className: "md:min-w-44",
           cell: (f) => {
             if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
-            const step = recordStep(f, read, { grant: links.grant, application: APPLICATION_ANCHORS["*"]!, sources: links.sources });
+            const step = recordStep(f, read, { grant: links.grant, application: APPLICATION_ANCHORS["*"]!, sources: links.sources }, admin);
             if (step) {
               return (
                 <span className="flex min-w-0 flex-col gap-0.5">
@@ -103,15 +105,16 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
                 </span>
               );
             }
-            const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null), reviewState);
+            const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null), reviewState, admin);
             const who = findingWho(f, reviewState);
-            // T23-e: an `other` rule is judged under "Judged by hand" on this page
-            if (way?.whole && who === "you") return <Go href={way.href}>{way.label}</Go>;
-            if (way?.whole) return <span className="flex min-w-0 flex-col gap-0.5"><Go href={way.href}>{way.label}</Go><Who who={who} /></span>;
+            // T23-e: an `other` rule is judged under "Judged by hand" on this page; m-4: a step with no page the viewer may open is its words alone
+            const whole = way?.whole && (way.href === null ? <span className="[overflow-wrap:anywhere]">{way.label}</span> : <Go href={way.href}>{way.label}</Go>);
+            if (whole && who === "you") return whole;
+            if (whole) return <span className="flex min-w-0 flex-col gap-0.5">{whole}<Who who={who} /></span>;
             return (
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="[overflow-wrap:anywhere]"><span className="font-medium md:hidden">Next step: </span>{f.action}</span>
-                {way && <AppLink href={way.href} className="w-fit">{way.label}</AppLink>}
+                {way?.href && <AppLink href={way.href} className="w-fit">{way.label}</AppLink>}
                 <Who who={who} />
               </span>
             );

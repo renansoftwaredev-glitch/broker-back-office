@@ -23,7 +23,7 @@ import { EXPENSE_TYPES } from "@/lib/grants/discovery/services";
 import { STATES } from "@/lib/grants/facts";
 import { EXPENSE_WORDS, WATCH_OFF, watchCheckWords } from "@/lib/grants/program-words";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
-import { errorWords, failureWords, groupFailures, needsAttention, type SourceKey, sourceStateView } from "@/lib/grants/sources";
+import { errorWords, failureWords, groupFailures, needsAttention, skippedWords, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -108,6 +108,8 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
             <Row term="Last attempt">{when(s.lastAttemptAt)}</Row>
             <Row term="Last success">{when(s.lastSuccessAt)}</Row>
             <Row term="Records at the last sync">{formatCount(s.records)}</Row>
+            {/* fix round 4 (review-fix3.md I-1): the guide's "not read in full" step links here */}
+            {skippedWords(s.lastRunSkipped) && <Row term="Not saved at the last sync">{skippedWords(s.lastRunSkipped)}</Row>}
             <Row term="Last error">{s.errorCode ? `${upper(errorWords(s.errorCode))} (${s.errorCode})` : "None"}</Row>
           </>
         )}

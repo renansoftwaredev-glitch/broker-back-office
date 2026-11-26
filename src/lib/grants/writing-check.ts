@@ -76,7 +76,7 @@ async function latestCheck(supabase: Supabase, client: { agency_id: number; time
   return {
     outdated: result.decision !== check.decision || findingsSignature(result.findings) !== findingsSignature(findings),
     needs: checkNeeds(findings, { unconfirmed: new Set(unconfirmed.map((f) => f.id)), judgementsWaiting: new Set(unconfirmed.flatMap((f) => f.requirement_id ?? [])),
-      keys: new Map(known.map((f) => [f.id, f.field_key])), read, reviewState: record.review_state }, links),
+      keys: new Map(known.map((f) => [f.id, f.field_key])), read, reviewState: record.review_state, admin: reads[0]?.caller_admin === true }, links),
     read, // fix round 4 (ruling 4): the findings table says what the guide says of the record
   };
 }

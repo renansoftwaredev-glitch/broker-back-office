@@ -221,11 +221,12 @@ describe("guideFor while the application is being written (B6)", () => {
   });
   // fix round 3 (I-A): the grant's record that is not current, while it is written
   it("a record being read again by itself is the step, with nothing to press and no one named", () => {
-    const reading = { title: "The grant's record is being read again", who: null, action: null,
-      words: "The grant's record is current and verified: it is being read again from Grants.gov by itself. It takes about a minute: open this page again then." };
+    // fix round 4 (review-fix3.md m-1): a record read again unchanged queues no check, so the step says to press it, never that it runs by itself
+    const reading = { title: "The grant's record is being read again", who: null, action: null, then: "Then check eligibility again on this page.",
+      words: "The grant's record is being read again from Grants.gov by itself. It takes about a minute: open this page again then." };
     for (const stage of WRITING) {
       expect(nextStep(snap({ stage, decision: "needs_verification", brief: stale, check: { queued: false, outdated: false, needs: { eligibility: reading } } })), stage).toMatchObject({
-        key: "eligibility", title: reading.title, who: null, action: null, why: `${reading.words} Eligibility is checked again by itself after that. ${NEXT}` });
+        key: "eligibility", title: reading.title, who: null, action: null, why: `${reading.words} Then check eligibility again on this page.` });
     }
   });
   it("a grant its source no longer lists: the one step is Withdraw, for an owner or admin, whatever else is missing", () => {

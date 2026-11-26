@@ -3,9 +3,19 @@
 // (formatMoney of microcents, a cost under a cent never shown as $0.00).
 import { describe, expect, it } from "vitest";
 import { costByWorkspace, costWords, monthStart } from "@/lib/grants/costs";
-import { errorWords, failureWords, groupFailures, needsAttention, type SourceRow, sourceStateView } from "@/lib/grants/sources";
+import { errorWords, failureWords, groupFailures, needsAttention, skippedWords, type SourceRow, sourceStateView } from "@/lib/grants/sources";
 
 const synced = { status: "available", reason: null, errorCode: null, lastAttemptAt: "2026-11-14T07:30:00Z", retrieval: "official_api" } as const;
+
+// fix round 4 (review-fix3.md I-1): what the guide's "not read in full" step links to: the listings the last successful sync did not save
+describe("skippedWords", () => {
+  it("says how many listings the last successful run read but did not save, and nothing where no sync counts them", () => {
+    expect(skippedWords(0)).toBe("None: every listing it read was saved");
+    expect(skippedWords(1)).toBe("1 listing it could not read or save, so a grant missing from it may still be listed");
+    expect(skippedWords(1234)).toBe("1,234 listings it could not read or save, so a grant missing from it may still be listed");
+    expect(skippedWords(null)).toBeNull();
+  });
+});
 
 describe("sourceStateView", () => {
   it("a needed key that is not set: Unavailable: key not set, whatever the last sync left", () => {

@@ -6,6 +6,7 @@
 //  * jobErrorOf and sourceFailed: a connector's failure as the job's code, and the source shown failing with it.
 // Codes only, never a URL, a key or a body.
 import { PERMANENT_CODES, ProviderError } from "@/lib/automation/errors";
+import { plural } from "@/lib/format";
 import { isVendor, TEST_OVERRIDES, testBase } from "@/lib/connectors/test-override";
 import { failureCode } from "@/lib/sync/worker";
 import type { CloseDefault } from "./connectors/normalized";
@@ -98,6 +99,11 @@ const ERROR_WORDS: Readonly<Record<string, string>> = {
 export const errorWords = (code: string): string => (/^http_5\d\d$/.test(code) ? "the source had a server error" : (ERROR_WORDS[code] ?? "an error"));
 
 export type SourceRow = { status: string; reason: string | null; errorCode: string | null; lastAttemptAt: string | null; retrieval: string };
+
+/** Fix round 4 (review-fix3.md I-1): the listings a source's last successful run read but did not save (grant_sources.last_run_skipped), which the guide's
+ *  "not read in full" step sends an owner or admin here to see; null for a source whose sync does not count them. */
+export const skippedWords = (n: number | null): string | null =>
+  n === null ? null : n === 0 ? "None: every listing it read was saved" : `${plural(n, "listing")} it could not read or save, so a grant missing from it may still be listed`;
 export type StateView = { tone: "success" | "warning" | "danger" | "neutral"; words: string };
 
 /**

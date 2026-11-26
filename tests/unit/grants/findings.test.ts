@@ -117,42 +117,64 @@ describe("checkNeeds", () => {
   });
   it("gives anyone who reaches it the grant's record to read again, on the grant's page (I-A)", () => {
     expect(checkNeeds([SOURCE], NO_FACTS, links).eligibility).toEqual({ words: "The grant's record is current and verified: not settled yet. Next: Refresh the record from its source.",
-      who: "you", action: { label: "Refresh the record from its source", href: links.grant } });
+      who: "you", action: { label: "Refresh the record from its source", href: links.grant }, then: "Then check eligibility again on this page." }); // review-fix3.md m-1
     // fix round 3: Grants.gov, no read waiting: the grant's page asks for one when it opens
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "page", after: null } }, links).eligibility)
       .toEqual(checkNeeds([SOURCE], NO_FACTS, links).eligibility);
   });
-  // fix round 3 (I-A): what ends a record that is not current, as writing-check.ts reads it (grant_record_reads)
+  // fix round 3 (I-A): what ends a record that is not current, as writing-check.ts reads it (grant_record_reads). Fix round 4 (review-fix3.md m-7, m-1): in
+  // plain words of the record, never opening with the finding's "is current and verified"; then the check is pressed again on the page
+  const THEN = "Then check eligibility again on this page.";
   it("a read that comes on its own says so and names no one, with when", () => {
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "reading", at: null } }, links).eligibility).toEqual({
-      title: "The grant's record is being read again", who: null, action: null,
-      words: "The grant's record is current and verified: it is being read again from Grants.gov by itself. It takes about a minute: open this page again then." });
+      title: "The grant's record is being read again", who: null, action: null, then: THEN,
+      words: "The grant's record is being read again from Grants.gov by itself. It takes about a minute: open this page again then." });
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "reading", at: "Nov 25, 2026, 3:10 PM" } }, links).eligibility?.words)
-      .toBe("The grant's record is current and verified: it is being read again from Grants.gov by itself. It is asked for again at Nov 25, 2026, 3:10 PM: open this page again then.");
+      .toBe("The grant's record is being read again from Grants.gov by itself. It is asked for again at Nov 25, 2026, 3:10 PM: open this page again then.");
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "SAM.gov Assistance Listings", kind: "daily" } }, links).eligibility).toEqual({
-      title: "The grant's record is being read again", who: null, action: null,
-      words: "The grant's record is current and verified: it is read again from SAM.gov Assistance Listings by its daily sync, within a day." });
+      title: "The grant's record is being read again", who: null, action: null, then: THEN,
+      words: "The grant's record is read again from SAM.gov Assistance Listings by its daily sync, within a day." });
   });
   it("a source whose reads stopped names an owner or admin, says since when, and links its card on the Sources page (fix round 4, ruling 1)", () => {
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: "Nov 22, 2026, 7:31 AM" } }, links)
-      .eligibility).toEqual({
-      title: "The grant's source is not being read", who: "owner_or_admin", action: { label: "Open the Sources page", href: `${links.sources}#source-sam_listings-heading` },
-      words: "The grant's record is current and verified: SAM.gov Assistance Listings has not been read since Nov 22, 2026, 7:31 AM, so this record is not read again by itself. Next: See to the source on the Sources page, where its state, key and terms are." });
+    const stopped = { source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: "Nov 22, 2026, 7:31 AM" } as const;
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: stopped }, links).eligibility).toEqual({
+      title: "The grant's source is not being read", who: "owner_or_admin", action: { label: "Open the Sources page", href: `${links.sources}#source-sam_listings-heading` }, then: THEN,
+      words: "SAM.gov Assistance Listings has not been read since Nov 22, 2026, 7:31 AM, so the grant's record is not read again by itself. Next: See to the source on the Sources page, where its state, key and terms are." });
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "stopped", key: "grants_gov", since: null } }, links).eligibility?.words)
-      .toBe("The grant's record is current and verified: Grants.gov has not been read yet, so this record is not read again by itself. Next: See to the source on the Sources page, where its state, key and terms are.");
+      .toBe("Grants.gov has not been read yet, so the grant's record is not read again by itself. Next: See to the source on the Sources page, where its state, key and terms are.");
+    // review-fix3.md m-4: the Sources page is owners' and admins' only, so staff get no link to it
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: stopped, admin: false }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: null,
+      words: "SAM.gov Assistance Listings has not been read since Nov 22, 2026, 7:31 AM, so the grant's record is not read again by itself. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are." });
+  });
+  it("a whole run that did not give the record but could not save every listing leaves it not known, for an owner or admin (review-fix3.md I-1)", () => {
+    const missed = { source: "California Grants Portal", kind: "missed", key: "ca_grants_portal", skipped: 3, at: "Nov 25, 2026, 9:31 AM UTC" } as const;
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: missed }, links).eligibility).toEqual({
+      title: "The grant's source was not read in full", who: "owner_or_admin", action: { label: "Open the Sources page", href: `${links.sources}#source-ca_grants_portal-heading` }, then: THEN,
+      words: "California Grants Portal did not give the grant's record at its last run, Nov 25, 2026, 9:31 AM UTC, but could not read or save 3 of its listings then, so whether it still lists this grant is not known. Next: See to the source on the Sources page, where its state, key and terms are." });
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { ...missed, skipped: null }, admin: false }, links).eligibility).toMatchObject({ action: null,
+      words: "California Grants Portal did not give the grant's record at its last run, Nov 25, 2026, 9:31 AM UTC, but did not count the listings it could not read or save then, so whether it still lists this grant is not known. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are." });
   });
   it("a read the grant's page asks for only after a day says from when", () => {
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "page", after: "Nov 26, 2026, 9:00 AM" } }, links).eligibility).toEqual({
-      words: "The grant's record is current and verified: Grants.gov could not give it when it was last asked. Next: Open the grant's page after Nov 26, 2026, 9:00 AM: it is read again then.",
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "page", after: "Nov 26, 2026, 9:00 AM" } }, links).eligibility).toEqual({ then: THEN,
+      words: "Grants.gov could not give the grant's record when it was last asked. Next: Open the grant's page after Nov 26, 2026, 9:00 AM: it is read again then.",
       who: "you", action: { label: "Refresh the record from its source", href: links.grant } });
   });
   it("a source that no longer lists the grant leaves Withdraw alone, for an owner or admin, before anything else the check lists", () => {
     const gone = { words: "Grants.gov no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client.", title: "The grant is no longer listed",
       who: "owner_or_admin", action: { label: "Withdraw", href: links.application }, only: true };
     expect(checkNeeds([MISSING, finding({ requirement_id: null, kind: "review", action: "Review the official requirements" }), SOURCE],
-      { ...NO_FACTS, read: { source: "Grants.gov", kind: "gone" } }, links)).toEqual({ eligibility: gone });
+      { ...NO_FACTS, read: { source: "Grants.gov", kind: "gone", key: "grants_gov" } }, links)).toEqual({ eligibility: gone });
+    // review-fix3.md I-1: SAM.gov's sync asks for active listings only
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "SAM.gov Assistance Listings", kind: "gone", key: "sam_listings" } }, links).eligibility?.words)
+      .toBe("SAM.gov Assistance Listings no longer lists this grant as active, so its record cannot be verified. Withdraw the application and tell the client.");
     // a staff record's review is never a source's answer
-    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, read: { source: "Grants.gov", kind: "gone" } }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: { label: "Review this grant record" } });
+    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, read: { source: "Grants.gov", kind: "gone", key: "grants_gov" } }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: { label: "Review this grant record" } });
+  });
+  it("gives staff a staff record's review with no link, as only owners and admins open the Review page (review-fix3.md m-4)", () => {
+    expect(findingWay(STAFF_RECORD, links, null, null, false)).toEqual({ label: "An owner or admin reviews it", href: null, whole: true });
+    expect(findingWay(STAFF_RECORD, links, null, "rejected", false)).toEqual({ label: "Check its official page", href: links.check, whole: true });
+    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, admin: false }, links).eligibility).toEqual({
+      words: "The grant's record is current and verified: not settled yet. Next: An owner or admin reviews it.", who: "owner_or_admin", action: null });
   });
   it("links an answer that does not say enough to where it was asked", () => {
     expect(checkNeeds([SHORT], { ...NO_FACTS, keys: new Map([[6, "naics"]]) }, links).eligibility).toEqual({ who: "you",
@@ -169,14 +191,15 @@ describe("checkNeeds", () => {
   });
 });
 
-// fix round 3 (I-A), round 4 (ruling 1): what reads the record again, from grant_record_reads (writing-check.ts)
+// fix round 3 (I-A), round 4 (ruling 1, review-fix3.md I-1, m-6): what reads the record again, from grant_record_reads (writing-check.ts)
 describe("recordRead", () => {
   const NOW = new Date("2026-11-25T15:00:00Z");
   type Reads = NonNullable<Parameters<typeof recordRead>[1]>;
-  const at = (key: string, o: Partial<Reads> = {}) =>
-    recordRead({ source_key: key }, { read_after: null, asked_at: null, gone: false, source_reading: true, source_read_at: "2026-11-25T07:31:00Z", ...o }, NOW, "UTC");
+  const at = (key: string, o: Partial<Reads> = {}) => recordRead({ source_key: key },
+    { read_after: null, asked_at: null, gone: false, missed: false, source_skipped: null, source_reading: true, source_read_at: "2026-11-25T07:31:00Z", ...o }, NOW, "UTC");
   it("a read that comes by itself while the source is read: the detail read that waits, and SAM.gov's or the portal's daily sync", () => {
     expect(at("grants_gov", { read_after: "2026-11-25T14:59:00Z" })).toEqual({ source: "Grants.gov", kind: "reading", at: null });
+    expect(at("grants_gov", { read_after: "2026-11-25T15:10:00Z" })).toEqual({ source: "Grants.gov", kind: "reading", at: "Nov 25, 2026, 3:10 PM UTC" });
     expect(at("sam_listings")).toEqual({ source: "SAM.gov Assistance Listings", kind: "daily" });
     expect(at("ca_grants_portal")).toEqual({ source: "California Grants Portal", kind: "daily" });
   });
@@ -184,13 +207,21 @@ describe("recordRead", () => {
     expect(at("grants_gov", { read_after: "2026-11-25T14:59:00Z", source_reading: false }))
       .toEqual({ source: "Grants.gov", kind: "stopped", key: "grants_gov", since: "Nov 25, 2026, 7:31 AM UTC" });
     expect(at("sam_listings", { source_reading: false, source_read_at: null })).toEqual({ source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: null });
-    expect(at("ca_grants_portal", { source_reading: false })).toMatchObject({ kind: "stopped", key: "ca_grants_portal" });
+    expect(at("ca_grants_portal", { source_reading: false, missed: true })).toMatchObject({ kind: "stopped", key: "ca_grants_portal" });
+  });
+  it("a run that did not give it but could not save every listing: not known, with how many and when", () => {
+    expect(at("ca_grants_portal", { missed: true, source_skipped: 3 }))
+      .toEqual({ source: "California Grants Portal", kind: "missed", key: "ca_grants_portal", skipped: 3, at: "Nov 25, 2026, 7:31 AM UTC" });
+    expect(at("sam_listings", { missed: true })).toMatchObject({ kind: "missed", skipped: null });
   });
   it("a source that no longer lists the grant, and the grant's page for Grants.gov with no read waiting, whatever the sync does", () => {
     for (const reading of [true, false]) {
-      expect(at("sam_listings", { gone: true, source_reading: reading })).toEqual({ source: "SAM.gov Assistance Listings", kind: "gone" });
+      expect(at("sam_listings", { gone: true, source_reading: reading })).toEqual({ source: "SAM.gov Assistance Listings", kind: "gone", key: "sam_listings" });
       expect(at("grants_gov", { source_reading: reading })).toEqual({ source: "Grants.gov", kind: "page", after: null });
     }
+    // a read asked for within the day: the page asks again only a day after it
+    expect(at("grants_gov", { asked_at: "2026-11-25T09:00:00Z" })).toEqual({ source: "Grants.gov", kind: "page", after: "Nov 26, 2026, 9:00 AM UTC" });
+    expect(at("grants_gov", { asked_at: "2026-11-24T09:00:00Z" })).toEqual({ source: "Grants.gov", kind: "page", after: null });
     expect(at("staff")).toBeNull();
   });
 });

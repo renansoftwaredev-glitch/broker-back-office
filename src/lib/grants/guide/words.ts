@@ -45,6 +45,10 @@ export const RECORD_GONE = "The grant is no longer listed";
 // fix round 4 (ruling 1): its source is off, failing, or has not run whole within about a day, so nothing reads it by itself
 export const RECORD_STOPPED = "The grant's source is not being read";
 export const SOURCES_LABEL = "Open the Sources page";
+// review-fix3.md I-1: its last whole run did not give the record but did not save every listing, so whether it is still listed is not known
+export const RECORD_UNSURE = "The grant's source was not read in full";
+// review-fix3.md m-1: after the record is read again, as a record read unchanged queues no check (saveRecord queues one only on a change)
+export const RECORD_THEN = "Then check eligibility again on this page.";
 export const WRITING_WHY = {
   eligibility: "Something the decision rests on changed after the latest check, so check eligibility again. Next: the strategy brief, then the new research.",
   ineligible: "A hard rule of this grant is not met, so the writing cannot go on. If a fact is wrong, correct it on the customer's profile: eligibility is checked again by itself. If it is right, withdraw the application and tell the client.",

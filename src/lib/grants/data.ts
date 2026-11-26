@@ -892,6 +892,7 @@ export type SourceView = {
   errorCode: string | null;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
+  lastRunSkipped: number | null; // fix round 4 (review-fix3.md I-1)
   records: number;
   keyPresent: boolean; // Grants.gov: the optional Simpler.Grants.gov key; SAM.gov: its key; staff entry: none
   rows: { live: number; simulated: number; fixture: number };
@@ -922,7 +923,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
   const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator, lists, pages] = await Promise.all([
     supabase
       .from("grant_sources")
-      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note, automation")
+      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, last_run_skipped, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note, automation")
       .order("key")
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
@@ -953,7 +954,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
   return {
     sources: sources.map((s): SourceView => ({
       key: s.key, name: s.name, needsKey: s.needs_key, retrieval: s.retrieval, status: s.status, reason: s.status_reason, errorCode: s.last_error_code,
-      lastAttemptAt: s.last_attempt_at, lastSuccessAt: s.last_success_at, records: s.records, keyPresent: keys[s.key] ?? false,
+      lastAttemptAt: s.last_attempt_at, lastSuccessAt: s.last_success_at, lastRunSkipped: s.last_run_skipped, records: s.records, keyPresent: keys[s.key] ?? false,
       rows: { live: count(s.key, "live"), simulated: count(s.key, "simulated"), fixture: count(s.key, "fixture") },
       closeDefault: s.default_close_time && s.default_close_tz && s.default_close_citation_url
         ? { time: s.default_close_time, tz: s.default_close_tz, citation: s.default_close_citation_url } : null,

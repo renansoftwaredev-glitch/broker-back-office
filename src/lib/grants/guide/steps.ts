@@ -33,8 +33,9 @@ export type GuideSnapshot = {
   check?: { queued: boolean; outdated: boolean; needs: Partial<Record<"profile" | "documents" | "eligibility", CheckNeed>>; read?: RecordRead | null };
 };
 /** One thing the latest check lists: the finding's words, who settles it, and the place the finding links. Fix round 3 (I-A): none of either for a
- *  record being read again by itself, with the step's own `title`; `only`, nothing else is left (a grant its source no longer lists: Withdraw). */
-export type CheckNeed = { words: string; who: GuideStep["who"]; action: { label: string; href: string } | null; title?: string; only?: true };
+ *  record being read again by itself, with the step's own `title`; `only`, nothing else is left (a grant its source no longer lists: Withdraw). Fix round
+ *  4 (review-fix3.md m-1): `then`, what follows it in place of SETTLE_THEN. */
+export type CheckNeed = { words: string; who: GuideStep["who"]; action: { label: string; href: string } | null; title?: string; only?: true; then?: string };
 
 type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
 // Task 51 fix rounds 1 and 2 (rulings T51-b, the T33 carry, and T51-d M-8): an approved brief is the one in force only from strategy_approval to
@@ -136,7 +137,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     let state: GuideStep["state"] = i < currentAt || currentAt === -1 ? "done" : i === currentAt ? "current" : "upcoming";
     let blockedBy: string | null = null;
     const own = state === "current" ? need(key) : undefined;
-    if (own) why = `${own.words} ${SETTLE_THEN}`;
+    if (own) why = `${own.words} ${own.then ?? SETTLE_THEN}`;
     if (key === "eligibility" && recheck) label = CHECK_AGAIN;
     if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
     if (key === "brief") label = s.brief.state === "stale" || movedBack(s) || again ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;

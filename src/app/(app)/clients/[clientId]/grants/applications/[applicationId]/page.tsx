@@ -231,7 +231,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
               Checked {formatDateTime(latest.checked_at, client.timezone)} ({triggerWords(latest.trigger, latest.checked_by)}). Each requirement cites where the funder states it.
             </p>
             {findings.length > 0 ? (
-              <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} reviewState={r.review_state}
+              <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} reviewState={r.review_state} admin={canManageBilling(roles, client.agency_id)}
                 // fix round 4 (ruling 4): the record's step as the guide says it, while the guide lists this check's findings (none queued, none outdated)
                 read={snapshot.check && !snapshot.check.queued && !snapshot.check.outdated ? (snapshot.check.read ?? null) : null}
                 links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements`, grant: `${grants}/${r.id}`, review: `${grants}/review`, check: `${grants}/programs/grant/${r.id}`,
