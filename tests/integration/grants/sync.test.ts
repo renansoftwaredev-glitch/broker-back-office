@@ -38,6 +38,17 @@ const jobsSince = async (kind: string, since: string) =>
 // the agency's notices under a key, from both of its grant clients
 const told = async (key: string) =>
   ok(await admin.from("notifications").select("client_id, user_id, text, link, repeats, read_at").in("client_id", [clientId, secondClientId]).like("engine_key", `${key}:%`).order("id"), "read the notifications");
+// fix round 7 (review-fix6.md I-1): whether grant_record_reads says the record's source no longer lists it (`gone`), through an application on it the owner
+// starts, removed after (local database only), so the records stay deletable
+async function readsGone(opportunityId: number) {
+  const id = ok(await owner.client.rpc("grant_application_start", { p_workspace_id: workspaceId, p_opportunity_id: opportunityId }), "start an application");
+  try {
+    return ok(await owner.client.rpc("grant_record_reads", { p_application_ids: [id] }), "read what reads the record")[0]!.gone;
+  } finally {
+    superuserExec(`delete from public.grant_retention_assignments where application_id = ${id}`);
+    superuserExec(`delete from public.grant_applications where id = ${id}`);
+  }
+}
 // Only what these tests make: every funder they create is simulated (the mock's origin; the seeded ones are live), so other files' and later
 // tasks' rows that point at live funders stay. One statement per call (superuserExec): the codes first, as they point at the funders.
 const dropFunders = () => {
@@ -481,12 +492,14 @@ it("SAM.gov: a total that changes after page 1 fails the run, which is read agai
     expect(due).toBeGreaterThan(55 * 60_000);
     expect(due).toBeLessThanOrEqual(60 * 60_000);
 
-    superuserExec(`update public.grant_jobs set run_after = now() where id = ${retry[0]!.id}`);
+    // fix round 7 (review-fix6.md m-5): its key cleared, so a second retry it queued would not be deduped against it while it runs; the once-only check
+    // below is then the `retried` flag's
+    superuserExec(`update public.grant_jobs set run_after = now(), dedupe_key = null where id = ${retry[0]!.id}`);
     await drain();
     expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", retry[0]!.id).single(), "read the retry"))
       .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
-    expect((await source("sam_listings")).status_reason).toBe("SAM.gov changed while it was read (1,001 programs, then 1,002), so the run is not counted. The next daily sync reads it again.");
     expect((await jobsSince("sync_sam", since)).filter((j) => j.status === "queued")).toEqual([]); // once only
+    expect((await source("sam_listings")).status_reason).toBe("SAM.gov changed while it was read (1,001 programs, then 1,002), so the run is not counted. The next daily sync reads it again.");
   } finally {
     await sam.close();
   }
@@ -516,25 +529,32 @@ it("SAM.gov: a page count that does not fit the total fails the run, not tried a
   }
 });
 
-// fix round 6 (review-fix5.md m-2): a run that lists listings but none of the records stored before it (their ids changed form: here "010.080", which the
-// strict parse refuses, for a stored "10.080") is no success, so no stored record reads as no longer listed
-it("SAM.gov: a run that lists none of the records stored before it fails, records no success", async () => {
+// fix round 6 (review-fix5.md m-2): a run that lists listings but none of the records stored before it (their ids changed form) is no success, so no stored
+// record reads as no longer listed. Fix round 7 (review-fix6.md I-1, m-1): before the last successful run, so a form the strict parse accepts (here "10.0800"
+// for a stored "10.080"), which the first such run stores as new records, fails the next day's run too, with its own code, until the reader is fixed
+it("SAM.gov: a run that lists none of the records stored before its last success fails, and so does the next day's, recording no success", async () => {
   const sam = await samMock((n) => ({ status: 200, body: { totalRecords: 1, pageSize: 1000, pageNumber: n, totalPages: 1,
-    assistanceListingsData: [{ ...LISTING, assistanceListingId: "010.080" }] } }));
+    assistanceListingsData: [{ ...LISTING, assistanceListingId: "10.0800" }] } }));
   try {
     vi.stubEnv("SAM_BASE_URL", sam.url);
     vi.stubEnv("SAM_API_KEY", "test-sam-key-not-real-0123");
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const stored = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "sam_listings").eq("data_origin", "simulated")).count!;
-    expect(stored).toBeGreaterThan(0);
     const before = await source("sam_listings");
-    const job = await enqueueGrantJob(admin, { kind: "sync_sam", payload: {} });
-    await drain();
-    expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"))
-      .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
-    const state = await source("sam_listings");
-    expect(state).toMatchObject({ status: "failing", last_error_code: "shape", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
-    expect(state.status_reason).toBe(`The last run listed 1 listing but none of the ${stored} records from this source stored before it, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
+    const kept = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "sam_listings").eq("data_origin", "simulated")
+      .lt("created_at", before.last_run_started_at!)).count!;
+    expect(kept).toBeGreaterThan(0);
+    const old = ok(await admin.from("grant_opportunities").select("id").eq("source_key", "sam_listings").eq("source_id", "10.080").single(), "read the stored listing").id;
+    for (const day of ["first", "next"]) {
+      const job = await enqueueGrantJob(admin, { kind: "sync_sam", payload: {} });
+      await drain();
+      expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"), day)
+        .toEqual({ status: "failed", attempts: 1, last_error_code: "ids_changed" });
+      const state = await source("sam_listings");
+      expect(state, day).toMatchObject({ status: "failing", last_error_code: "ids_changed", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
+      expect(state.status_reason, day).toBe(`The last run listed 1 listing but none of the ${kept} records from this source stored before its last successful run, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
+    }
+    expect(ok(await admin.from("grant_opportunities").select("id").eq("source_key", "sam_listings").eq("source_id", "10.0800"), "read the new form")).toHaveLength(1); // stored as new
+    expect(await readsGone(old)).toBe(false);
   } finally {
     await sam.close();
   }
@@ -710,12 +730,14 @@ it("California: a dataset over the daily page cap keeps the pages read and stops
 });
 
 // fix round 5 (review-fix4.md m-A, m-F): a run that is not whole is no success: one that lists nothing while the portal's records are stored, and one whose
-// total changed after page 0; a later page's job carries page 0's start and total, so one queued without them is refused
-it("California: an empty dataset while its records are stored, or a total that changes mid-run, fails the run and records no success", async () => {
+// total changed after page 0; a later page's job carries page 0's start and total, so one queued without them is refused. Fix round 7 (review-fix6.md m-3):
+// the empty answer is read again once, about an hour later, as a changed total is (a daily reload seen at page 0 costs an hour); a 404 still is not
+it("California: an empty dataset while its records are stored, or a total that changes mid-run, fails the run and records no success, read again once", async () => {
   vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
   vi.spyOn(console, "error").mockImplementation(() => {});
   caApprove(true);
   ca.requests.length = 0;
+  const start = new Date().toISOString();
   const old = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 100 } });
   await drain();
   expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("id", old).single(), "read the job")).toEqual({ status: "failed", last_error_code: "bad_payload" });
@@ -729,6 +751,29 @@ it("California: an empty dataset while its records are stored, or a total that c
   expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", empty).single(), "read the job"))
     .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
   expect(await source("ca_grants_portal")).toMatchObject({ status: "failing", last_error_code: "shape", last_success_at: before.last_success_at });
+  // fix round 7 (review-fix6.md m-3): read again once, about an hour later, as a changed total is; that run's own empty answer stays failed
+  const stored = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "ca_grants_portal").eq("data_origin", "simulated")).count!;
+  const words = `The last run listed nothing while ${stored} records from this source are stored, so the run is not counted.`;
+  expect((await source("ca_grants_portal")).status_reason).toBe(`${words} It is read again in about an hour.`);
+  const emptyRetry = (await jobsSince("sync_ca_portal", start)).filter((j) => j.status === "queued");
+  expect(emptyRetry).toMatchObject([{ payload: { offset: 0, retried: true }, dedupe_key: `sync_ca_portal:${today()}:retry` }]);
+  const emptyDue = Date.parse(ok(await admin.from("grant_jobs").select("run_after").eq("id", emptyRetry[0]!.id).single(), "read the retry").run_after) - Date.now();
+  expect(emptyDue).toBeGreaterThan(55 * 60_000);
+  expect(emptyDue).toBeLessThanOrEqual(60 * 60_000);
+  superuserExec(`update public.grant_jobs set run_after = now() where id = ${emptyRetry[0]!.id}`);
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", emptyRetry[0]!.id).single(), "read the retry"))
+    .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
+  expect((await jobsSince("sync_ca_portal", start)).filter((j) => j.status === "queued")).toEqual([]); // once only
+  expect((await source("ca_grants_portal")).status_reason).toBe(`${words} The next daily sync reads it again.`);
+  // a 404 (the dataset moved) is refused, as before: not read again
+  vi.stubEnv("CA_GRANTS_BASE_URL", `${ca.url}/moved`);
+  const moved = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", moved).single(), "read the job"))
+    .toEqual({ status: "failed", attempts: 1, last_error_code: "http_404" });
+  expect((await jobsSince("sync_ca_portal", start)).filter((j) => j.status === "queued")).toEqual([]);
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
 
   ca.rows = [...recordedCa().slice(0, 20).map((r, i) => ({ ...r, _id: 101 + i, PortalID: 900_000 + Number(r.PortalID) })), ...recordedCa()];
   const since = new Date().toISOString();
@@ -786,20 +831,28 @@ it("California: a reload that renumbers _id between two pages of a run passes no
 });
 
 // fix round 6 (review-fix5.md m-2): a run that lists rows but none of the records stored before it (here every PortalID renumbered: the rows are stored as
-// new records) is no success, so no stored record reads as no longer listed
-it("California: a run that lists none of the records stored before it fails, records no success", async () => {
+// new records) is no success, so no stored record reads as no longer listed. Fix round 7 (review-fix6.md I-1, m-1): before the last successful run, so the
+// next day's run, which lists the records the first one stored, fails too, with its own code, until the reader is fixed
+it("California: a run that lists none of the records stored before its last success fails, and so does the next day's, recording no success", async () => {
   vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
   vi.spyOn(console, "error").mockImplementation(() => {});
   caApprove(true);
-  const stored = (await caRows()).length;
-  expect(stored).toBeGreaterThan(0);
   const before = await source("ca_grants_portal");
+  const kept = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "ca_grants_portal").eq("data_origin", "simulated")
+    .lt("created_at", before.last_run_started_at!)).count!;
+  expect(kept).toBeGreaterThan(0);
+  const old = (await caRows()).find((r) => r.source_id === "194916")!.id; // listed by the last successful run
   ca.rows = recordedCa().map((r) => ({ ...r, PortalID: 600_000 + Number(r.PortalID) }));
-  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
-  await drain();
-  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"))
-    .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
-  const state = await source("ca_grants_portal");
-  expect(state).toMatchObject({ status: "failing", last_error_code: "shape", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
-  expect(state.status_reason).toBe(`The last run listed 100 listings but none of the ${stored} records from this source stored before it, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
+  for (const day of ["first", "next"]) {
+    const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+    await drain();
+    expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"), day)
+      .toEqual({ status: "failed", attempts: 1, last_error_code: "ids_changed" });
+    const state = await source("ca_grants_portal");
+    expect(state, day).toMatchObject({ status: "failing", last_error_code: "ids_changed", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
+    expect(state.status_reason, day).toBe(`The last run listed 100 listings but none of the ${kept} records from this source stored before its last successful run, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
+  }
+  const renumbered = new Set(ca.rows.map((r) => String(r.PortalID)));
+  expect((await caRows()).filter((r) => renumbered.has(r.source_id))).toHaveLength(97); // stored as new by the first day's run
+  expect(await readsGone(old)).toBe(false);
 });

@@ -22,6 +22,7 @@ import "server-only";
 //    stored (runSucceeded); neither records a success. A later page's job without them (queued before this round) is a bad payload.
 //  * Fix round 6 (review-fix5.md m-1, m-2; brief ruling 5): pages sorted by PortalID (ca-portal.ts); a total that changed is read again once, about an
 //    hour later, from page 0 (payload `retried`, carried to every page); a run that lists none of the stored records is no success (runSucceeded).
+//  * Fix round 7 (review-fix6.md m-3): so is an empty first page while the portal's records are stored (runSucceeded), read again once the same way.
 // Safe to run twice: an upsert of the same record and the same details change nothing, and a queued page is deduped.
 import type { Json } from "@/lib/database.types";
 import { formatCount, plural } from "@/lib/format";
@@ -56,9 +57,10 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
     throw await sourceFailed(admin, "ca_grants_portal", failure); // a test override in production fails here, as the client refuses it
   }
   const retried = job.payload.retried === true; // fix round 6 (brief ruling 5): the run read again after a total that changed, which every page carries
+  // fix round 7 (review-fix6.md m-3): also after an empty first page while records are stored (runSucceeded), from page 0, once
+  const again = retried ? null : { kind: "sync_ca_portal" as const, payload: { offset: 0, retried: true } };
   if (total !== null && page.total !== total) {
-    throw await totalChanged(admin, "ca_grants_portal", `The California Grants Portal changed while it was read (${plural(total, "grant")}, then ${formatCount(page.total)})`,
-      retried ? null : { kind: "sync_ca_portal", payload: { offset: 0, retried: true } });
+    throw await totalChanged(admin, "ca_grants_portal", `The California Grants Portal changed while it was read (${plural(total, "grant")}, then ${formatCount(page.total)})`, again);
   }
   const origin = originFor("CA_GRANTS_BASE_URL");
   if (page.skipped > 0) console.error("grants sync: records skipped", { source: "ca_grants_portal", offset, skipped: page.skipped });
@@ -85,5 +87,5 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
     });
     return;
   }
-  await runSucceeded(admin, "ca_grants_portal", origin, { listed: page.total, unnamed: skipped, started });
+  await runSucceeded(admin, "ca_grants_portal", origin, { listed: page.total, unnamed: skipped, started }, again);
 };

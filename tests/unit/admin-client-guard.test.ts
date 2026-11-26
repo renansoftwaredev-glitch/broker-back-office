@@ -919,6 +919,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/sources.ts: from grant_opportunities", // fix round 6 (review-fix5.md m-2): runSucceeded, the records stored before the run, and those it listed
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
   "src/lib/grants/sources.ts: from grant_sources", // its cited default closing time (sourceCloseDefault)
+  "src/lib/grants/sources.ts: from grant_sources", // fix round 7 (review-fix6.md I-1): runSucceeded, the last successful run's start
   "src/lib/grants/sources.ts: handed to enqueueGrantJob", // fix round 6 (ruling 5): totalChanged, the run read again an hour later
   "src/lib/grants/sources.ts: handed to setSourceState", // runSucceeded (fix round 5): available
   "src/lib/grants/sources.ts: handed to setSourceState", // sourceFailed
@@ -926,6 +927,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/sources.ts: handed to sourceFailed", // runSucceeded (fix round 6, m-2): a run that listed none of the stored records
   "src/lib/grants/sources.ts: handed to sourceFailed", // totalChanged (fix round 6, ruling 5)
   "src/lib/grants/sources.ts: handed to sourceRecords", // runSucceeded: the count, and whether any are stored
+  "src/lib/grants/sources.ts: handed to totalChanged", // fix round 7 (review-fix6.md m-3): runSucceeded, the portal's empty first page read again once
   "src/lib/grants/sources.ts: rpc grant_opportunities_seen", // fix round 5 (review-fix4.md I-A): markSeen, the service role's only
   // Phase 4 Task 22 (contract §12 C-2): the client package stored once, by its export's own id: the sealed file into the vault bucket at the
   // path the begin gave (putSealed, after checkPath), and the two definers (service role only), which take the client, workspace and company
