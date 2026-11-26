@@ -18,9 +18,10 @@ export const SOURCE_ACTION: Record<Exclude<Verification, "verified">, string> = 
 
 /** Who may apply, recorded as a rule on the requirements page (findings.ts links it). */
 export const WHO_MAY_APPLY = "Add a rule saying who may apply, quoted from the official documents";
-/** Fix round 4 (rulings 2, 3): the review's approval and a rule on who may apply that only can be adjusted, which owners and admins end (findings.ts). */
+/** Fix round 4 (rulings 2, 3): the review's approval, which owners and admins end, and a rule on who may apply that only can be adjusted (findings.ts).
+ *  Fix round 5 (Known 2): that one ends when a rule that must be met is added (an approved rule can no longer be rejected), which any member adds. */
 export const REVIEW_REQUIREMENTS = "Review the official requirements";
-export const WHO_ADJUSTABLE = "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents";
+export const WHO_ADJUSTABLE = "Add a rule that must be met saying who may apply, quoted from the official documents";
 
 export function checkEligibility(input: EligibilityInput): EligibilityResult {
   const { profile, status, review, record } = input;

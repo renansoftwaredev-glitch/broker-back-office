@@ -32,7 +32,7 @@ const statusOf = (o: Partial<StatusInput>) => grantStatus({
 }, NOW);
 
 describe("checkEligibility: §7.1 decision rules", () => {
-  it("has a version", () => expect(ENGINE_VERSION).toBe("grants-eligibility-1"));
+  it("has a version", () => expect(ENGINE_VERSION).toBe("grants-eligibility-2")); // fix round 5 (Known 2): the adjustable who-may-apply rule's words
 
   // R2: never eligible by absence
   it("no disqualifier but no approved complete review is NEEDS VERIFICATION", () => expect(check({ review: null }).decision).toBe("needs_verification"));
@@ -170,7 +170,8 @@ describe("checkEligibility: §7.1 decision rules", () => {
     expect(r.findings.find((f) => f.requirement_id === null && f.kind === "applicant_type")).toMatchObject({
       outcome: "unknown", severity: "hard",
       explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
-      missing: "Who may apply is not recorded as a rule that must be met", action: "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents",
+      // fix round 5 (Known 2): adding a rule that must be met ends it (an approved rule can no longer be rejected)
+      missing: "Who may apply is not recorded as a rule that must be met", action: "Add a rule that must be met saying who may apply, quoted from the official documents",
     });
   });
 
