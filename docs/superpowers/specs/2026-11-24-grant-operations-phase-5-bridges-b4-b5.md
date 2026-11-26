@@ -153,8 +153,8 @@ brief again" and the Writing page "Take the new research", and both were refused
     `grant_opportunities_seen`; the run records with its success when it started, `grant_sources.last_run_started_at`, and only the listings whose id it could
     not read, `last_run_skipped`, which keeps its round 4 name). Each step but the last says what happens to the record in its own words, never opening with the
     finding's "is current and verified" (review-fix3.md m-7), and ends "Then check eligibility again on this page." (m-1: a record read again unchanged queues
-    no check). The steps that wait (cases 1 and 7) and case 6 hold only while the source is read (fix round 4, ruling 1: `source_reading`, usable, its last run a
-    success, within 26 hours); otherwise case 8. Cost if wrong: one failed daily run sends an owner or admin to the Sources page while a retry may still succeed.
+    no check). The steps that wait (cases 1 and 7) and cases 5 and 6 hold only while the source is read (fix round 4, ruling 1: `source_reading`, usable, its last
+    run a success, within 26 hours); otherwise case 8. Grants.gov's own answer (4) holds whatever its sync does. Cost if wrong: one failed daily run sends an owner or admin to the Sources page while a retry may still succeed.
 
     | Case | What ends it | Words | Who | Link |
     |---|---|---|---|---|
@@ -165,7 +165,7 @@ brief again" and the Writing page "Take the new research", and both were refused
     | 5. SAM.gov or the portal: the last successful run started after the record was last read, did not list it (`source_seen_at` before that start, or never) and read every listing's id (`last_run_skipped` 0) | as 4 | as 4; SAM.gov's "no longer lists this grant as active", as its sync asks for active listings only | owner or admin | as 4 |
     | 6. SAM.gov or the portal: that run listed it but it was not saved (our reader could not read it, or the database refused it), or did not list it but had listings with no id (any of them might be it) | the platform team fixes the reader; the next run saves the record, or finds it not listed (5) | "The grant's listing could not be read": "We could not read this grant's listing on <source>. Next: Ask the platform team to fix the <source> reader." | owner or admin | none (no page here fixes a reader) |
     | 7. SAM.gov or the portal: the last run's start is not recorded (a run before fix round 5), or it started before the record's last read | the next daily run, within a day (5, 6, or the record saved) | "The grant's record is being read again": "Whether <source> still lists this grant is known after its next daily sync, within a day." | no one | none |
-    | 8. Cases 1, 6 and 7 while the source is not read (off, terms not approved, no key, its last run failed, or no success within 26 hours) | the source read again: its key, its terms, a run that succeeds | "The grant's source is not being read": "<source> has not been read since <its last success>" (or "yet") "...Next: See to the source on the Sources page, where its state, key and terms are." | owner or admin | the source's card, `#source-<key>-heading` |
+    | 8. Cases 1, 5, 6 and 7 while the source is not read (off, terms not approved, no key, its last run failed, or no success within 26 hours) | the source read again: its key, its terms, a run that succeeds | "The grant's source is not being read": "<source> has not been read since <its last success>" (or "yet") "...Next: See to the source on the Sources page, where its state, key and terms are." | owner or admin | the source's card, `#source-<key>-heading` |
 
     Phase 3 has no way to verify a public record by hand (`grant_opportunity_review` takes staff records only). Fix round 5 removed the per-source rule of fix
     round 4 (a whole run with `last_run_skipped` 0 or not, "The grant's source was not read in full", `missed`), which on the portal's real data, always with some

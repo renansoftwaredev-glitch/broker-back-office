@@ -217,11 +217,14 @@ describe("recordRead", () => {
     expect(at("ca_grants_portal", { unread: true })).toEqual({ source: "California Grants Portal", kind: "unread" });
     expect(at("sam_listings", { unread: true })).toEqual({ source: "SAM.gov Assistance Listings", kind: "unread" });
   });
-  it("a source that no longer lists the grant, and the grant's page for Grants.gov with no read waiting, whatever the sync does", () => {
+  it("Grants.gov's own answer that it no longer lists the grant, and the grant's page with no read waiting, whatever the sync does", () => {
     for (const reading of [true, false]) {
-      expect(at("sam_listings", { gone: true, source_reading: reading })).toEqual({ source: "SAM.gov Assistance Listings", kind: "gone", key: "sam_listings" });
+      expect(at("grants_gov", { gone: true, source_reading: reading })).toEqual({ source: "Grants.gov", kind: "gone", key: "grants_gov" });
       expect(at("grants_gov", { source_reading: reading })).toEqual({ source: "Grants.gov", kind: "page", after: null });
     }
+    // fix round 5 (ruling 1): SAM.gov's or the portal's last run says so only while the source is read; else the source is seen to first
+    expect(at("sam_listings", { gone: true })).toEqual({ source: "SAM.gov Assistance Listings", kind: "gone", key: "sam_listings" });
+    expect(at("sam_listings", { gone: true, source_reading: false })).toMatchObject({ kind: "stopped", key: "sam_listings" });
     // a read asked for within the day: the page asks again only a day after it
     expect(at("grants_gov", { asked_at: "2026-11-25T09:00:00Z" })).toEqual({ source: "Grants.gov", kind: "page", after: "Nov 26, 2026, 9:00 AM UTC" });
     expect(at("grants_gov", { asked_at: "2026-11-24T09:00:00Z" })).toEqual({ source: "Grants.gov", kind: "page", after: null });

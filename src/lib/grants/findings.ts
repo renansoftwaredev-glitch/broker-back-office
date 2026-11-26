@@ -38,8 +38,9 @@ export type RecordRead = { source: string } & ({ kind: "reading"; at: string | n
 /**
  * What reads the grant's record again (RecordRead), from grant_record_reads: a detail read that waits or runs (with when it is asked for again after a try
  * the source did not answer); a source that no longer gives it; a Grants.gov record, read again when the grant's page opens (queueDetailFetch: once in
- * DETAIL_MAX_AGE_HOURS, so after then when one was asked for since); a record of another source, unread or by its next run (fix round 5). What comes
- * by itself does so only while the source is read (fix round 4, ruling 1). None for a staff record, which no source reads.
+ * DETAIL_MAX_AGE_HOURS, so after then when one was asked for since); a record of another source, gone, unread or by its next run, each only while the
+ * source is read (fix round 5). What comes by itself does so only while the source is read (fix round 4, ruling 1); Grants.gov's own answer that it has
+ * no such record counts whatever its sync does. None for a staff record, which no source reads.
  */
 export function recordRead(r: { source_key: string },
   read: { read_after: string | null; asked_at: string | null; gone: boolean; unread: boolean; source_reading: boolean | null; source_read_at: string | null } | null,
@@ -51,10 +52,11 @@ export function recordRead(r: { source_key: string },
   if (read.read_after !== null) {
     return read.source_reading === false ? stopped : { source, kind: "reading", at: Date.parse(read.read_after) > now.getTime() ? formatDateTime(read.read_after, timeZone) : null };
   }
-  if (read.gone) return { source, kind: "gone", key: r.source_key };
-  if (r.source_key !== "grants_gov") {
-    return read.source_reading === false ? stopped : read.unread ? { source, kind: "unread" } : { source, kind: "next" };
+  const gone: RecordRead = { source, kind: "gone", key: r.source_key };
+  if (r.source_key !== "grants_gov") { // fix round 5: what its last run listed counts only while the source is read
+    return read.source_reading === false ? stopped : read.gone ? gone : read.unread ? { source, kind: "unread" } : { source, kind: "next" };
   }
+  if (read.gone) return gone;
   const again = read.asked_at === null ? Number.NaN : Date.parse(read.asked_at) + DETAIL_MAX_AGE_HOURS * 3_600_000;
   return { source, kind: "page", after: again > now.getTime() ? formatDateTime(new Date(again).toISOString(), timeZone) : null };
 }
