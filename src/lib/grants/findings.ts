@@ -1,6 +1,6 @@
 // A check's findings (spec §9.4, §10): where each one's next step is done, as the findings table links it, and (Phase 5 bridge B6, fix round 1, I2) what
 // the latest check of an application being written lists for a person, under the guide step it belongs to. Pure.
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, plural } from "@/lib/format";
 import { REVIEW_REQUIREMENTS, SOURCE_ACTION, WHO_ADJUSTABLE, WHO_MAY_APPLY } from "./eligibility/decide";
 import { FACT_CATALOGUE, type FactKey } from "./facts";
 import type { CheckNeed, GuideSnapshot } from "./guide/steps";
@@ -30,10 +30,11 @@ type Links = { workspace: string; requirements: string; grant: string; review: s
  * (`after`: only from then, as a read was asked for within the day). Fix round 4 (ruling 1): or nothing, as the source (`key`) is off, failing, or has
  * not run whole within about a day (`since`: its last success, null: none). Fix round 5 (review-fix4.md I-A): a SAM.gov or portal record its last run
  * listed but did not save, or that a run with listings without an id did not list, is `unread` (only our reader, once fixed, ends it); else its next
- * run says whether it is listed (`next`: that run's start was not recorded, so what it listed is not known).
+ * run says whether it is listed (`next`: that run's start was not recorded, so what it listed is not known). Fix round 6 (brief ruling 6): `nameless`, how many
+ * listings without an id the run that did not list it had (null: it listed it).
  */
 export type RecordRead = { source: string } & ({ kind: "reading"; at: string | null } | { kind: "gone"; key: string } | { kind: "page"; after: string | null }
-  | { kind: "next" } | { kind: "stopped"; key: string; since: string | null } | { kind: "unread" });
+  | { kind: "next" } | { kind: "stopped"; key: string; since: string | null } | { kind: "unread"; nameless: number | null });
 
 /**
  * What reads the grant's record again (RecordRead), from grant_record_reads: a detail read that waits or runs (with when it is asked for again after a try
@@ -43,7 +44,7 @@ export type RecordRead = { source: string } & ({ kind: "reading"; at: string | n
  * no such record counts whatever its sync does. None for a staff record, which no source reads.
  */
 export function recordRead(r: { source_key: string },
-  read: { read_after: string | null; asked_at: string | null; gone: boolean; unread: boolean; source_reading: boolean | null; source_read_at: string | null } | null,
+  read: { read_after: string | null; asked_at: string | null; gone: boolean; unread: boolean; nameless: number | null; source_reading: boolean | null; source_read_at: string | null } | null,
   now: Date, timeZone: string): RecordRead | null {
   if (!read || r.source_key === "staff") return null;
   const source = sourceName(r.source_key);
@@ -54,7 +55,7 @@ export function recordRead(r: { source_key: string },
   }
   const gone: RecordRead = { source, kind: "gone", key: r.source_key };
   if (r.source_key !== "grants_gov") { // fix round 5: what its last run listed counts only while the source is read
-    return read.source_reading === false ? stopped : read.gone ? gone : read.unread ? { source, kind: "unread" } : { source, kind: "next" };
+    return read.source_reading === false ? stopped : read.gone ? gone : read.unread ? { source, kind: "unread", nameless: read.nameless } : { source, kind: "next" };
   }
   if (read.gone) return gone;
   const again = read.asked_at === null ? Number.NaN : Date.parse(read.asked_at) + DETAIL_MAX_AGE_HOURS * 3_600_000;
@@ -129,9 +130,10 @@ export function recordStep(f: Next, read: RecordRead | null, links: { grant: str
     case "stopped":
       return { title: RECORD_STOPPED, who: "owner_or_admin", action: sources(read.key), then: RECORD_THEN,
         words: `${read.source} has not been read ${read.since === null ? "yet" : `since ${read.since}`}, so the grant's record is not read again by itself. ${seeTo}` };
-    case "unread":
+    case "unread": // fix round 6 (brief ruling 6): a run that did not list it says how many listings it had without an id, so the platform team sees the gap
       return { title: RECORD_UNREAD, who: "owner_or_admin", action: null, then: RECORD_THEN,
-        words: `We could not read this grant's listing on ${read.source}. Next: ${byAdmin ? "Ask" : "An owner or admin asks"} the platform team to fix the ${read.source} reader.` };
+        words: `${read.nameless === null ? `We could not read this grant's listing on ${read.source}`
+          : `The last ${read.source} sync did not list this grant but had ${plural(read.nameless, "listing")} without an id, so whether it still lists the grant is not known`}. Next: ${byAdmin ? "Ask" : "An owner or admin asks"} the platform team to fix the ${read.source} reader.` };
     case "reading":
       return { title: RECORD_READING, who: null, action: null, then: RECORD_THEN,
         words: `The grant's record is being read again from ${read.source} by itself. ${read.at ? `It is asked for again at ${read.at}` : "It takes about a minute"}: open this page again then.` };

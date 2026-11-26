@@ -66,7 +66,7 @@ describe("FindingsTable", () => {
     // none on hand (not being written, or a check waits or would answer differently): the finding's own link, to the grant's page
     expect(html([stale])).toContain(`href="${links.grant}"`);
     // fix round 5 (review-fix4.md I-A): a listing our reader could not read: the platform team, no link
-    const unread = html([stale], { read: { source: "California Grants Portal", kind: "unread" } });
+    const unread = html([stale], { read: { source: "California Grants Portal", kind: "unread", nameless: null } });
     expect(textOf(unread)).toContain("We could not read this grant's listing on California Grants Portal. Next: Ask the platform team to fix the California Grants Portal reader.");
     expect(unread).not.toContain(links.sources);
     expect(unread).not.toContain(`href="${links.grant}"`);

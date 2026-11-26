@@ -117,7 +117,8 @@ select is(array[has_column_privilege('service_role', 'public.grant_opportunities
 -- what grant_record_reads gives now
 select is(array(select p.parameter_name::text from information_schema.parameters p join information_schema.routines r on r.specific_name = p.specific_name
                 where r.routine_schema = 'public' and r.routine_name = 'grant_record_reads' and p.parameter_mode = 'OUT' order by p.ordinal_position),
-  array['application_id', 'read_after', 'asked_at', 'gone', 'unread', 'source_reading', 'source_read_at', 'caller_admin'], 'its columns: unread in place of the per-source count');
+  array['application_id', 'read_after', 'asked_at', 'gone', 'unread', 'nameless', 'source_reading', 'source_read_at', 'caller_admin'],
+  'its columns: unread in place of the per-source count (fix round 6, 20261125005000: nameless beside it)');
 select is(array(select r || ' ' || has_function_privilege(r, 'public.grant_record_reads(bigint[])', 'execute') from unnest(array['anon', 'authenticated', 'service_role']) r order by r),
   array['anon false', 'authenticated true', 'service_role false'], 'members read it, as before');
 select is((select count(*)::int from pg_proc where proname = 'grant_record_reads' and pronamespace = 'public'::regnamespace), 1, 'one function of that name');
