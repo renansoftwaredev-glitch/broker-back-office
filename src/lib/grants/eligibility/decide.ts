@@ -18,6 +18,9 @@ export const SOURCE_ACTION: Record<Exclude<Verification, "verified">, string> = 
 
 /** Who may apply, recorded as a rule on the requirements page (findings.ts links it). */
 export const WHO_MAY_APPLY = "Add a rule saying who may apply, quoted from the official documents";
+/** Fix round 4 (rulings 2, 3): the review's approval and a rule on who may apply that only can be adjusted, which owners and admins end (findings.ts). */
+export const REVIEW_REQUIREMENTS = "Review the official requirements";
+export const WHO_ADJUSTABLE = "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents";
 
 export function checkEligibility(input: EligibilityInput): EligibilityResult {
   const { profile, status, review, record } = input;
@@ -36,7 +39,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
     reasons.add("not_reviewed");
     note("review", "A person reviews the complete eligibility requirements of this version of the grant", "Requirement review",
       review !== null && !review.hashMatches ? "This grant changed after its requirements were reviewed, so that review no longer applies" : "The full eligibility rules of this grant have not been reviewed yet",
-      null, "Review the official requirements");
+      null, REVIEW_REQUIREMENTS);
   }
   if (current && review.missingSources !== 0) { // a count that is not a plain zero (NaN, negative) is never read as none (M-1)
     reasons.add("missing_documents");
@@ -67,7 +70,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
       citation_url: record.official_url, citation_section: "Eligible applicants", fact_id: null,
       ...(adjustable
         ? { explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
-            missing: "Who may apply is not recorded as a rule that must be met", action: "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents" }
+            missing: "Who may apply is not recorded as a rule that must be met", action: WHO_ADJUSTABLE }
         : { explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: "Who may apply is not recorded as a rule", action: WHO_MAY_APPLY }),
     });
   } else if (!requirements.some((q) => q.kind === "applicant_type" && q.approved && q.severity === "hard")) {

@@ -42,6 +42,7 @@ import { startApplication } from "@/lib/actions/grant-applications";
 import { evaluate } from "@/lib/grants/check-service";
 import { decideJudgement, recordJudgement } from "@/lib/actions/grant-judgements";
 import type { Json } from "@/lib/database.types";
+import { formatDateTime } from "@/lib/format";
 import { loadGuideSnapshot, loadNextSteps } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { getWriterPacket, packetIsCurrent } from "@/lib/grants/handoff/packet";
@@ -85,9 +86,14 @@ async function now() {
   return { step, check: snapshot.check };
 }
 const record = (fields: string) => superuserExec(`update public.grant_opportunities set ${fields} where id = ${recordId}`);
+// fix round 4 (ruling 1): Grants.gov's state as its daily sync leaves it (sources.ts setSourceState), put back at the end as sync.test.ts does
+type SourceState = { status: string; last_error_code: string | null; last_attempt_at: string | null; last_success_at: string | null };
+let govState: SourceState;
+const govSource = async (state: SourceState) => ok(await admin.from("grant_sources").update(state).eq("key", "grants_gov").select("key"), "set Grants.gov's state");
 const brief = (status: string) => superuserExec(`update public.grant_strategy_briefs set status = '${status}', stale_reason = ${status === "stale" ? "'A fact was edited.'" : "null"} where application_id = ${applicationId}`);
 
 beforeAll(async () => {
+  govState = ok(await admin.from("grant_sources").select("status, last_error_code, last_attempt_at, last_success_at").eq("key", "grants_gov").single(), "keep Grants.gov's state");
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Grant writing check ${Date.now()}`, { connect: false })).id;
   ok(await admin.from("clients").update({ pack_key: "funding", timezone: "UTC" }).eq("id", clientId).select("id"), "put the client on the funding pack");
@@ -142,6 +148,7 @@ beforeAll(async () => {
   end $$`);
 }, 120_000);
 afterAll(async () => {
+  if (govState) await govSource(govState);
   superuserExec(`delete from public.grant_applications where opportunity_id in (select id from public.grant_opportunities where source_id like '${STAMP}-%')`); // T20-d
   await fx?.cleanup();
   superuserExec(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id like '${STAMP}-%'`);
@@ -218,7 +225,14 @@ it("a record gone stale: the grant's page asks Grants.gov to read it again; whil
     const seen = ok(await staff.client.from("grant_opportunities").select("source_key, data_origin, detail_retrieved_at").eq("id", recordId).single(), "read the record as staff");
     expect(detailDue(seen, new Date())).toBe(true);
     await queueDetailFetch(recordId);
-    // the read waits: it comes by itself, so nothing is pressed and no one is named
+    // fix round 4 (ruling 1): while Grants.gov's daily sync fails, nothing reads it by itself: an owner or admin sees to the source on the Sources page
+    const lastRun = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    await govSource({ status: "failing", last_error_code: "http_503", last_attempt_at: new Date().toISOString(), last_success_at: lastRun });
+    expect((await now()).step).toMatchObject({ key: "eligibility", title: "The grant's source is not being read", who: "owner_or_admin",
+      action: { label: "Open the Sources page", href: `/clients/${clientId}/grants/sources#source-grants_gov-heading` },
+      why: expect.stringContaining(`Grants.gov has not been read since ${formatDateTime(lastRun, "UTC")}, so this record is not read again by itself.`) });
+    // the read waits while the daily sync ran whole within the day: it comes by itself, so nothing is pressed and no one is named
+    await govSource({ status: "available", last_error_code: null, last_attempt_at: new Date().toISOString(), last_success_at: new Date().toISOString() });
     expect((await now()).step).toMatchObject({ key: "eligibility", title: "The grant's record is being read again", who: null, action: null,
       why: expect.stringContaining("it is being read again from Grants.gov by itself. It takes about a minute: open this page again then.") });
     // Grants.gov no longer has the record: it stays as it was, the database records the answer, and the one step left is Withdraw, for an owner or admin

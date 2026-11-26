@@ -2,13 +2,11 @@ import "server-only";
 import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { allRows, row, rows } from "@/lib/data/load";
-import { formatDateTime } from "@/lib/format";
 import { localDate } from "@/lib/time";
 import { ENGINE_FACT_COLUMNS, ENGINE_RECORD_COLUMNS, type EngineRecord, evaluate, loadCheckReviews, type RequirementRow, RULE_COLUMNS } from "./check-service";
-import { checkNeeds, findingsSignature, type RecordRead } from "./findings";
+import { checkNeeds, findingsSignature, recordRead } from "./findings";
 import { beingWritten, type GuideSnapshot } from "./guide/steps";
 import { buildJudgements, buildProfile, type JudgementRow } from "./profile";
-import { DETAIL_MAX_AGE_HOURS, sourceName } from "./search";
 
 // Phase 5 bridge B6 (fix round 1, I2): the eligibility check of an application being written, as the guide reads it (GuideSnapshot.check), through the
 // caller's row-level security.
@@ -52,7 +50,7 @@ function sharedLatest(supabase: Supabase, client: { agency_id: number; timezone:
 }
 
 async function latestCheck(supabase: Supabase, client: { agency_id: number; timezone: string }, s: GuideSnapshot, checkId: number, now: Date)
-  : Promise<Pick<NonNullable<GuideSnapshot["check"]>, "outdated" | "needs">> {
+  : Promise<Pick<NonNullable<GuideSnapshot["check"]>, "outdated" | "needs" | "read">> {
   const [check, findings, record, rules, reviews, facts, reads] = await Promise.all([
     supabase.from("grant_eligibility_checks").select("decision").eq("id", checkId).maybeSingle().then((r) => row(r, "load the latest check")),
     allRows((from, to) => supabase.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, severity, requirement_text, fact_id, missing, action, cause")
@@ -73,26 +71,12 @@ async function latestCheck(supabase: Supabase, client: { agency_id: number; time
   const unconfirmed = known.filter((f) => f.state === "unconfirmed" && !superseded.has(f.id));
   const grant = `/clients/${s.clientId}/grants/${s.opportunityId}`;
   const links = { workspace: `/clients/${s.clientId}/grants/customers/${s.workspaceId}`, requirements: `${grant}/requirements`, grant, application: s.base,
-    review: `/clients/${s.clientId}/grants/review`, check: `/clients/${s.clientId}/grants/programs/grant/${s.opportunityId}` };
+    review: `/clients/${s.clientId}/grants/review`, check: `/clients/${s.clientId}/grants/programs/grant/${s.opportunityId}`, sources: `/clients/${s.clientId}/grants/sources` };
+  const read = recordRead(record, reads[0] ?? null, now, client.timezone);
   return {
     outdated: result.decision !== check.decision || findingsSignature(result.findings) !== findingsSignature(findings),
     needs: checkNeeds(findings, { unconfirmed: new Set(unconfirmed.map((f) => f.id)), judgementsWaiting: new Set(unconfirmed.flatMap((f) => f.requirement_id ?? [])),
-      keys: new Map(known.map((f) => [f.id, f.field_key])), read: recordRead(record, reads[0] ?? null, now, client.timezone), reviewState: record.review_state }, links),
+      keys: new Map(known.map((f) => [f.id, f.field_key])), read, reviewState: record.review_state }, links),
+    read, // fix round 4 (ruling 4): the findings table says what the guide says of the record
   };
-}
-
-/**
- * Fix round 3 (I-A): what reads the grant's record again (findings.ts RecordRead), from grant_record_reads: a detail read that waits or runs (with when it
- * is asked for again after a try the source did not answer); a source that no longer gives it; a Grants.gov record, read again when the grant's page opens
- * (queueDetailFetch: once in DETAIL_MAX_AGE_HOURS, so after then when one was asked for since); a record of another source, by its daily sync. None for a
- * staff record, which no source reads.
- */
-function recordRead(r: { source_key: string }, read: { read_after: string | null; asked_at: string | null; gone: boolean } | null, now: Date, timeZone: string): RecordRead | null {
-  if (!read || r.source_key === "staff") return null;
-  const source = sourceName(r.source_key);
-  if (read.read_after !== null) return { source, kind: "reading", at: Date.parse(read.read_after) > now.getTime() ? formatDateTime(read.read_after, timeZone) : null };
-  if (read.gone) return { source, kind: "gone" };
-  if (r.source_key !== "grants_gov") return { source, kind: "daily" };
-  const again = read.asked_at === null ? Number.NaN : Date.parse(read.asked_at) + DETAIL_MAX_AGE_HOURS * 3_600_000;
-  return { source, kind: "page", after: again > now.getTime() ? formatDateTime(new Date(again).toISOString(), timeZone) : null };
 }

@@ -1,10 +1,11 @@
 // A check's findings (spec §9.4, §10): where each one's next step is done, as the findings table links it, and (Phase 5 bridge B6, fix round 1, I2) what
 // the latest check of an application being written lists for a person, under the guide step it belongs to. Pure.
-import { SOURCE_ACTION, WHO_MAY_APPLY } from "./eligibility/decide";
+import { formatDateTime } from "@/lib/format";
+import { REVIEW_REQUIREMENTS, SOURCE_ACTION, WHO_ADJUSTABLE, WHO_MAY_APPLY } from "./eligibility/decide";
 import { FACT_CATALOGUE, type FactKey } from "./facts";
 import type { CheckNeed, GuideSnapshot } from "./guide/steps";
-import { RECORD_GONE, RECORD_READING, SEE_FINDINGS, WITHDRAW_LABEL } from "./guide/words";
-import { plainText } from "./search";
+import { RECORD_GONE, RECORD_READING, RECORD_STOPPED, SEE_FINDINGS, SOURCES_LABEL, WITHDRAW_LABEL } from "./guide/words";
+import { DETAIL_MAX_AGE_HOURS, plainText, sourceName } from "./search";
 import { wizardSteps } from "./wizard";
 
 type Next = { kind: string; requirement_id: number | null; missing: string | null; action: string | null; cause?: string | null };
@@ -19,14 +20,37 @@ const REVIEW_RECORD = SOURCE_ACTION.unreviewed; // a staff record's, which owner
 const CHECK_PAGE = "Check its official page"; // where staff record a staff record's check (the grant page's link to its verification screen)
 // fix round 3 (m1): a deadline the record does not give is the agency's requirement review's, which an owner or admin approves (status.ts effectiveDeadline)
 const DEADLINE: readonly (string | null)[] = [SOURCE_ACTION.no_close_date, SOURCE_ACTION.closes_today_time_unknown];
-type Links = { workspace: string; requirements: string; grant: string; review: string; check: string };
+type Links = { workspace: string; requirements: string; grant: string; review: string; check: string; sources: string };
 
 /**
  * Fix round 3 (I-A): what reads the grant's record again when it is not current (writing-check.ts, from grant_record_reads): a detail read that waits or
  * runs (`at`: when it is asked for again, null: now); the source no longer lists it; Grants.gov's record is read again when the grant's page opens
- * (`after`: only from then, as a read was asked for within the day); or the source's daily sync reads every listing again.
+ * (`after`: only from then, as a read was asked for within the day); or the source's daily sync reads every listing again. Fix round 4 (ruling 1): or
+ * nothing, as the source (`key`) is off, failing, or has not run whole within about a day (`since`: its last success, null: none).
  */
-export type RecordRead = { source: string } & ({ kind: "reading"; at: string | null } | { kind: "gone" } | { kind: "page"; after: string | null } | { kind: "daily" });
+export type RecordRead = { source: string } & ({ kind: "reading"; at: string | null } | { kind: "gone" } | { kind: "page"; after: string | null } | { kind: "daily" }
+  | { kind: "stopped"; key: string; since: string | null });
+
+/**
+ * What reads the grant's record again (RecordRead), from grant_record_reads: a detail read that waits or runs (with when it is asked for again after a try
+ * the source did not answer); a source that no longer gives it; a Grants.gov record, read again when the grant's page opens (queueDetailFetch: once in
+ * DETAIL_MAX_AGE_HOURS, so after then when one was asked for since); a record of another source, by its daily sync. What comes by itself does so only
+ * while the source is read (fix round 4, ruling 1). None for a staff record, which no source reads.
+ */
+export function recordRead(r: { source_key: string },
+  read: { read_after: string | null; asked_at: string | null; gone: boolean; source_reading: boolean | null; source_read_at: string | null } | null,
+  now: Date, timeZone: string): RecordRead | null {
+  if (!read || r.source_key === "staff") return null;
+  const source = sourceName(r.source_key);
+  const stopped: RecordRead = { source, kind: "stopped", key: r.source_key, since: read.source_read_at === null ? null : formatDateTime(read.source_read_at, timeZone) };
+  if (read.read_after !== null) {
+    return read.source_reading === false ? stopped : { source, kind: "reading", at: Date.parse(read.read_after) > now.getTime() ? formatDateTime(read.read_after, timeZone) : null };
+  }
+  if (read.gone) return { source, kind: "gone" };
+  if (r.source_key !== "grants_gov") return read.source_reading === false ? stopped : { source, kind: "daily" };
+  const again = read.asked_at === null ? Number.NaN : Date.parse(read.asked_at) + DETAIL_MAX_AGE_HOURS * 3_600_000;
+  return { source, kind: "page", after: again > now.getTime() ? formatDateTime(new Date(again).toISOString(), timeZone) : null };
+}
 
 /**
  * The page a finding's next step is done on: an unreviewed rule set or a rule waiting for approval on the requirement review, an `other` rule under
@@ -35,7 +59,7 @@ export type RecordRead = { source: string } & ({ kind: "reading"; at: string | n
  * again when it opens; null when the finding only says it. `whole`: the label is the next step itself; else a link beside it. A judgement the facts
  * changed under is recorded again there (M-j: the panel's Record a new judgement). Fix round 3: a staff record (`reviewState`, its review now) in the
  * Review page's queue, under Re-checks due or, checked again, Programs, and a rejected one on its verification screen (I2); a deadline in the requirement
- * review (m1); who may apply as a rule on the requirements page (m2).
+ * review (m1); who may apply as a rule on the requirements page (m2), also when the rule there only can be adjusted (fix round 4, ruling 3).
  */
 export function findingWay(f: Next, links: Links, factKey: string | null = null, reviewState: string | null = null): { label: string; href: string; whole: boolean } | null {
   if (!f.action) return null;
@@ -46,7 +70,7 @@ export function findingWay(f: Next, links: Links, factKey: string | null = null,
       : { label: f.action, href: `${links.review}#${reviewState === "pending" ? "programs" : "rechecks"}`, whole: true };
   }
   if (f.kind === "source") return { label: f.action, href: DEADLINE.includes(f.action) ? `${links.requirements}#deadline-heading` : links.grant, whole: true };
-  if (f.kind === "applicant_type" && f.action === WHO_MAY_APPLY) return { label: f.action, href: links.requirements, whole: true };
+  if (f.kind === "applicant_type" && (f.action === WHO_MAY_APPLY || f.action === WHO_ADJUSTABLE)) return { label: f.action, href: links.requirements, whole: true };
   const at = (verb: string, key: string | null) => {
     const step = key !== null && Object.hasOwn(FACT_CATALOGUE, key) ? STEPS.find((s) => s.key === FACT_CATALOGUE[key as FactKey].step) : undefined;
     return step ? { label: `${verb} in ${step.words}`, href: `${links.workspace}/onboarding/${step.key}`, whole: false } : null;
@@ -63,9 +87,29 @@ const clip = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX).trimE
  *  any rule not approved. */
 const holds = (f: CheckedFinding) => rulePending(f) || (f.severity === "hard" && (f.outcome === "unknown" || (f.outcome === "not_met" && (f.action ?? "").includes("Confirm this fact"))));
 
-// Fix round 3 (I-A): a stale record's step by what reads it again; null: the grant's page reads it when it opens (fix round 2's step)
-function fromSource(text: string, read: RecordRead, label: string, links: { grant: string; application: string }): CheckNeed | null {
+/**
+ * Who settles a finding, in the guide and the findings table alike: an owner or admin where only they can do what ends it (a rule waiting for approval,
+ * a judgement that waits (`waits`), a staff record's review, a deadline in the requirement review, and, fix round 4, the review's approval
+ * (grant_requirement_review_approve, GR004) and a rule on who may apply that only can be adjusted, which they reject (grant_requirement_decide)); else you.
+ */
+export function findingWho(f: Next, reviewState: string | null = null, waits = false): "owner_or_admin" | "you" {
+  return rulePending(f) || (f.kind === "other" && waits) || (f.kind === "review" && f.action === REVIEW_REQUIREMENTS)
+    || (f.kind === "applicant_type" && f.action === WHO_ADJUSTABLE)
+    || (f.kind === "source" && ((f.action === REVIEW_RECORD && reviewState !== "rejected") || DEADLINE.includes(f.action))) ? "owner_or_admin" : "you";
+}
+
+/**
+ * Fix round 3 (I-A): a stale record's step by what reads it again; null when it is not one, or the grant's page reads it when it opens (fix round 2's
+ * step, the finding's own way). Fix round 4: the guide and the findings table both say this one (ruling 4), and a source that is not read names an owner
+ * or admin and its card on the Sources page, where its state, key and terms are (ruling 1).
+ */
+export function recordStep(f: Next & { requirement_text: string }, read: RecordRead | null, links: { grant: string; application: string; sources: string }): CheckNeed | null {
+  if (f.kind !== "source" || f.action !== SOURCE_ACTION.stale || !read) return null;
+  const text = clip(plainText(f.requirement_text));
   switch (read.kind) {
+    case "stopped":
+      return { title: RECORD_STOPPED, who: "owner_or_admin", action: { label: SOURCES_LABEL, href: `${links.sources}#source-${read.key}-heading` },
+        words: `${text}: ${read.source} has not been read ${read.since === null ? "yet" : `since ${read.since}`}, so this record is not read again by itself. Next: See to the source on the Sources page, where its state, key and terms are.` };
     case "reading":
       return { title: RECORD_READING, who: null, action: null,
         words: `${text}: it is being read again from ${read.source} by itself. ${read.at ? `It is asked for again at ${read.at}` : "It takes about a minute"}: open this page again then.` };
@@ -75,7 +119,7 @@ function fromSource(text: string, read: RecordRead, label: string, links: { gran
       return { title: RECORD_GONE, only: true, who: "owner_or_admin", action: { label: WITHDRAW_LABEL, href: links.application },
         words: `${read.source} no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client.` };
     case "page":
-      return read.after === null ? null : { who: "you", action: { label, href: links.grant },
+      return read.after === null ? null : { who: "you", action: { label: f.action, href: links.grant },
         words: `${text}: ${read.source} could not give it when it was last asked. Next: Open the grant's page after ${read.after}: it is read again then.` };
   }
 }
@@ -87,13 +131,12 @@ function need(f: CheckedFinding, waits: boolean, factKey: string | null, links: 
   if (waits && f.action === AGAIN) { // a new one was recorded over it (a confirmed one still stands until it is decided)
     return { words: `${text}: a new judgement waits. Next: An owner or admin confirms or rejects it.`, who: "owner_or_admin", action: { label: "Confirm or reject the new judgement", href: href! } };
   }
-  const stale = f.kind === "source" && f.action === SOURCE_ACTION.stale && read ? fromSource(text, read, f.action, links) : null;
+  const stale = recordStep(f, read, links);
   if (stale) return stale;
   const what = f.missing ? `${f.missing} is missing` : f.outcome === "met" ? "the rule is not approved yet" : "not settled yet";
-  const byAdmin = rulePending(f) || (f.kind === "other" && waits) || (f.kind === "source" && ((f.action === REVIEW_RECORD && reviewState !== "rejected") || DEADLINE.includes(f.action)));
   return {
     words: `${text}: ${what}.${f.action ? ` Next: ${(way?.whole ? way.label : f.action).replace(/\.$/, "")}.` : ""}`, // as unsettledWords (status.ts)
-    who: byAdmin ? "owner_or_admin" : "you",
+    who: findingWho(f, reviewState, waits),
     action: way ? { label: way.label, href: href! } : { label: SEE_FINDINGS, href: `${links.application}#findings-heading` },
   };
 }

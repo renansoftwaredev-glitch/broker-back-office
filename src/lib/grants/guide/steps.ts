@@ -1,4 +1,5 @@
 // Phase 3 Task 36 (spec §13): the guided mode over one application's stored state. Pure; nothing here is stored but the sign-offs.
+import type { RecordRead } from "@/lib/grants/findings";
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import {
   ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CHECK_AGAIN, CHECK_RUNNING, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS,
@@ -28,8 +29,8 @@ export type GuideSnapshot = {
   staleReason?: string | null;
   /** Bridge B6 (fix round 1, I2): the eligibility check of an application being written, read only where it decides the next step (none for an Eligible
    *  one whose brief is in force): `queued`, a check waits or runs; `outdated`, a check now would answer differently; `needs`, what the latest one lists
-   *  that a person settles, under the guide step it belongs to. */
-  check?: { queued: boolean; outdated: boolean; needs: Partial<Record<"profile" | "documents" | "eligibility", CheckNeed>> };
+   *  that a person settles, under the guide step it belongs to; `read`, what reads the grant's record again (fix round 4: the findings table's too). */
+  check?: { queued: boolean; outdated: boolean; needs: Partial<Record<"profile" | "documents" | "eligibility", CheckNeed>>; read?: RecordRead | null };
 };
 /** One thing the latest check lists: the finding's words, who settles it, and the place the finding links. Fix round 3 (I-A): none of either for a
  *  record being read again by itself, with the step's own `title`; `only`, nothing else is left (a grant its source no longer lists: Withdraw). */
