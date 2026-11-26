@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { isoToWallClock } from "@/lib/time";
 import { type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "../helpers";
 import { deleteUserByEmail, signedUp } from "../users";
-import { bothWidths, CHANGED, HELD, liveJourney, one, open, region, RELEASE_NOTE, sentence, sql } from "./live-journey";
+import { bothWidths, CHANGED_AT_REVIEW, HELD, liveJourney, one, open, region, RELEASE_NOTE, sentence, sql } from "./live-journey";
 
 // The ways back of a released application (Phase 5 bridges B4 and B6, fix round 1): the states the full journey does not pass, on the rows and steps of
 // live-journey.ts, every step pressed in the app by the person who takes it. A fact changes at internal review (B6): the check that runs, the brief
@@ -34,15 +34,21 @@ const version = (page: Page, n: number) => versions(page).getByRole("list", { na
 const now = (page: Page) => region(page, "What to do next").locator("li[aria-current='step']");
 const openUpload = (page: Page) => versions(page).locator("details[open] > summary", { hasText: /^Upload/ });
 
-// test only: the database refuses this application's version rows, as they are made (the registration fails, B4-c) or as their checked file is recorded
+// test only: the database refuses this application's version rows, as they are made (the registration fails, B4-c) or as their checked file is recorded.
+// Fix round 2 (M-k): no API role may call it, even while a killed run leaves it until the next run's repair.
 const repair = () => sql(`do $$ begin drop trigger if exists e2e_release_loops_refuse on public.grant_application_versions;
   drop function if exists private.e2e_release_loops_refuse(); end $$`);
-const refuse = (at: "insert" | "update") => sql(`do $$ begin
+const refuse = (at: "insert" | "update") => {
+  sql(`do $$ begin
   create function private.e2e_release_loops_refuse() returns trigger language plpgsql set search_path = '' as $f$ begin
     if new.application_id = ${live.j.appId} and (tg_op = 'INSERT' or new.status = 'registered') then raise exception 'refused for the test'; end if;
     return new;
   end $f$;
+  revoke execute on function private.e2e_release_loops_refuse() from public, anon, authenticated, service_role;
   create trigger e2e_release_loops_refuse before ${at} on public.grant_application_versions for each row execute function private.e2e_release_loops_refuse(); end $$`);
+  expect(one<{ api: boolean }>(`select bool_or(has_function_privilege(r, 'private.e2e_release_loops_refuse()', 'execute')) as api
+    from unnest(array['anon', 'authenticated', 'service_role']) r`)).toEqual({ api: false });
+};
 
 test.describe.serial("grant release loops", () => {
   let admin: Credentials;
@@ -83,15 +89,15 @@ test.describe.serial("grant release loops", () => {
       .toContain("Proceed. Next: send the writing back to drafting on the Writing page, then take the new research there."); // M9
     // the research is taken at drafting only: every page says the same, with the way back as its link
     await live.applicationGuide(page, "Release to the client", "Send back to drafting", "loops-review-application"); // the review and the checks were done
-    await expect(now(page)).toContainText(CHANGED);
+    await expect(now(page)).toContainText(CHANGED_AT_REVIEW);
     await expect(now(page)).not.toContainText("An owner or admin"); // anyone sends it back
     await open(page, live.writing());
-    await expect(live.current(page).getByRole("note")).toHaveText(CHANGED);
+    await expect(live.current(page).getByRole("note")).toHaveText(CHANGED_AT_REVIEW);
     await expect(page.getByRole("button", { name: "Take the new research" })).toHaveCount(0);
     await bothWidths(page, "loops-review-writing-changed");
     for (const path of live.writingPages()) {
       await open(page, `${live.writing()}/${path}`);
-      await expect(page.getByRole("note").filter({ hasText: CHANGED }).getByRole("link", { name: "Send back to drafting" })).toHaveAttribute("href", `${live.writing()}#send-back`);
+      await expect(page.getByRole("note").filter({ hasText: CHANGED_AT_REVIEW }).getByRole("link", { name: "Send back to drafting" })).toHaveAttribute("href", `${live.writing()}#send-back`);
       await expect(page.getByRole("button", { name: "Take the new research" })).toHaveCount(0);
       await bothWidths(page, `loops-review-${path.split("/")[0]}`);
     }
