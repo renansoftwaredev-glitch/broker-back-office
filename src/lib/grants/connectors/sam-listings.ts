@@ -14,7 +14,7 @@ import { capRaw, type Instrument, type NormalizedOpportunity } from "./normalize
 const ORIGIN = "https://api.sam.gov";
 // The docs' parameter table allows up to 1000; their error list says "PageSize must less than or equal to 100" (UNVERIFIED until the smoke run).
 // 1000 keeps the daily sync inside the 10 calls a day a key without a SAM.gov role gets (spec §5): about 3 calls instead of about 23.
-const PAGE_SIZE = 1000;
+export const SAM_PAGE_SIZE = 1000;
 const TIMEOUT_MS = 30_000; // a 1000-listing page is large (each listing carries its whole record)
 const HEADERS = { Accept: "application/json", "User-Agent": "TrifectaCRM-grants/1.0" };
 
@@ -134,11 +134,12 @@ export function mapListing(data: unknown): NormalizedOpportunity | null {
 /**
  * The SAM.gov Assistance Listings source. Without a key (null, empty or blank) it is unavailable and no request is ever made. `page(n)` is
  * 1-based like the Grants.gov backends, and `deadline` (epoch ms) stops any call or retry past it. `ids`: every listing's number (listingId), one a
- * listing in its order, also of those skipped (fix round 5).
+ * listing in its order, also of those skipped (fix round 5). `total`: the answer's totalRecords, which the sync holds the run's pages to (fix round 6). The
+ * docs and the recorded answer name no sort parameter, so none is sent (UNVERIFIED until the smoke run whether SAM.gov keeps its order between pages).
  */
 export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fetch } = {}):
   { available: false; reason: "key_not_set" } |
-  { available: true; page(n: number, deadline?: number): Promise<{ records: NormalizedOpportunity[]; totalPages: number; skipped: number; ids: (string | null)[] }> } {
+  { available: true; page(n: number, deadline?: number): Promise<{ records: NormalizedOpportunity[]; total: number; totalPages: number; skipped: number; ids: (string | null)[] }> } {
   const key = apiKey?.trim() ?? "";
   if (key === "") return { available: false, reason: "key_not_set" };
   // visible ASCII only, so the runtime never refuses it and a bad value never reads as a retryable network failure; the message never quotes it
@@ -148,7 +149,7 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
   async function call(n: number, deadline: number | undefined): Promise<unknown> {
     // URLSearchParams percent-encodes the key; the URL lives only in this frame and is never passed to anything that logs or throws it
     // api_key last: a log that truncates the URL would then cut the key off, not print its start
-    const query = new URLSearchParams({ pageSize: String(PAGE_SIZE), pageNumber: String(n), status: "Active", api_key: key });
+    const query = new URLSearchParams({ pageSize: String(SAM_PAGE_SIZE), pageNumber: String(n), status: "Active", api_key: key });
     const url = `${testBase("SAM_BASE_URL") ?? ORIGIN}/assistance-listings/v1/search?${query}`; // refused in production when set (Task 89)
     for (let attempt = 0; ; attempt++) {
       try {
@@ -184,9 +185,9 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
       // number it was sent. So the answer must echo the page asked for, state the size asked for (no silent cap), and hold exactly the records
       // that page holds in a 1-based list (a full page before the last, the rest on the last): a 0-based API serves a short page 2 and fails here.
       const expected = Math.min(pageSize, Math.max(0, totalRecords - (n - 1) * pageSize));
-      if (envelope.data.pageNumber !== n || pageSize !== PAGE_SIZE || (n <= totalPages && data.length !== expected)) throw new ProviderError("SAM_SHAPE", 200, true, null);
+      if (envelope.data.pageNumber !== n || pageSize !== SAM_PAGE_SIZE || (n <= totalPages && data.length !== expected)) throw new ProviderError("SAM_SHAPE", 200, true, null);
       const records = data.map(mapListing).filter((r) => r !== null);
-      return { records, totalPages, skipped: data.length - records.length, ids: data.map(listingId) };
+      return { records, total: totalRecords, totalPages, skipped: data.length - records.length, ids: data.map(listingId) };
     },
   };
 }

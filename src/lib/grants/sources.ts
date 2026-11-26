@@ -10,7 +10,7 @@ import { plural } from "@/lib/format";
 import { isVendor, TEST_OVERRIDES, testBase } from "@/lib/connectors/test-override";
 import { failureCode } from "@/lib/sync/worker";
 import type { CloseDefault } from "./connectors/normalized";
-import { type Admin, JobError } from "./jobs/queue";
+import { type Admin, enqueueGrantJob, type GrantJobKind, JobError } from "./jobs/queue";
 
 export type SourceKey = "grants_gov" | "sam_listings" | "ca_grants_portal" | "usaspending" | "nih_reporter" | "nsf_awards" | "official_documents";
 type OriginVar = "GRANTS_GOV_BASE_URL" | "SIMPLER_GRANTS_BASE_URL" | "SAM_BASE_URL" | "USASPENDING_BASE_URL" | "NIH_REPORTER_BASE_URL" | "NSF_AWARDS_BASE_URL" | "CA_GRANTS_BASE_URL";
@@ -67,7 +67,30 @@ export async function runSucceeded(admin: Admin, key: SourceKey, origin: Origin,
     const reason = `The last run listed nothing while ${plural(records, "record")} from this source ${records === 1 ? "is" : "are"} stored, so it is not counted. The next daily sync reads it again.`;
     throw await sourceFailed(admin, key, new JobError("shape", false), reason);
   }
+  // fix round 6 (review-fix5.md m-2): nor is one that listed listings but none of the records stored before it (their ids changed form, say), or every one
+  // of them would read as no longer listed
+  const since = new Date(run.started).toISOString();
+  const stored = async (seen: boolean) => {
+    const query = admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", key).eq("data_origin", origin.data_origin).lt("created_at", since);
+    const { count, error } = await (seen ? query.gte("source_seen_at", since) : query);
+    if (error) throw dbError("count a grant source's records", error);
+    return count ?? 0;
+  };
+  const before = run.listed > 0 ? await stored(false) : 0;
+  if (before > 0 && (await stored(true)) === 0) {
+    const reason = `The last run listed ${plural(run.listed, "listing")} but none of the ${plural(before, "record")} from this source stored before it, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`;
+    throw await sourceFailed(admin, key, new JobError("shape", false), reason);
+  }
   await setSourceState(admin, key, { status: "available", success: true, skipped: run.unnamed, started: run.started, records });
+}
+
+/** Fix round 6 (task-b456-fix-6-brief.md ruling 5): a run whose source changed while it was read (`words`: how), a daily reload mid-run, say, is no success
+ *  either; it is read again once, about an hour later (`retry`: the run to queue; null when this run is that one), so the reload is not a day lost. */
+export async function totalChanged(admin: Admin, key: SourceKey, words: string, retry: { kind: GrantJobKind; payload: Record<string, unknown> } | null): Promise<JobError> {
+  if (retry) {
+    await enqueueGrantJob(admin, { ...retry, dedupeKey: `${retry.kind}:${new Date().toISOString().slice(0, 10)}:retry`, runAfter: new Date(Date.now() + 3_600_000) });
+  }
+  return sourceFailed(admin, key, new JobError("shape", false), `${words}, so the run is not counted. ${retry ? "It is read again in about an hour." : "The next daily sync reads it again."}`);
 }
 
 /** The source's cited default closing time (grant_sources.default_close_*), null while it states none (F2, ruling T15-f). */

@@ -20,11 +20,13 @@ import "server-only";
 //    and `skipped` counts the rows with no PortalID it could read, any of which might be any record. A later page whose total differs from page
 //    0's fails the run (the offsets moved, so rows may have been passed over), as does a run that lists nothing while the portal's records are
 //    stored (runSucceeded); neither records a success. A later page's job without them (queued before this round) is a bad payload.
+//  * Fix round 6 (review-fix5.md m-1, m-2; brief ruling 5): pages sorted by PortalID (ca-portal.ts); a total that changed is read again once, about an
+//    hour later, from page 0 (payload `retried`, carried to every page); a run that lists none of the stored records is no success (runSucceeded).
 // Safe to run twice: an upsert of the same record and the same details change nothing, and a queued page is deduped.
 import type { Json } from "@/lib/database.types";
 import { formatCount, plural } from "@/lib/format";
 import { CA_PAGE_SIZE, caPortal } from "../discovery/ca-portal";
-import { markSeen, originFor, runSucceeded, sourceFailed } from "../sources";
+import { markSeen, originFor, runSucceeded, sourceFailed, totalChanged } from "../sources";
 import { enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 import { saveRecord } from "./sync-grants-gov";
 
@@ -53,9 +55,10 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
   } catch (failure) {
     throw await sourceFailed(admin, "ca_grants_portal", failure); // a test override in production fails here, as the client refuses it
   }
+  const retried = job.payload.retried === true; // fix round 6 (brief ruling 5): the run read again after a total that changed, which every page carries
   if (total !== null && page.total !== total) {
-    const reason = `The California Grants Portal changed while it was read (${plural(total, "grant")}, then ${formatCount(page.total)}), so the run is not counted. The next daily sync reads it again.`;
-    throw await sourceFailed(admin, "ca_grants_portal", new JobError("shape", false), reason);
+    throw await totalChanged(admin, "ca_grants_portal", `The California Grants Portal changed while it was read (${plural(total, "grant")}, then ${formatCount(page.total)})`,
+      retried ? null : { kind: "sync_ca_portal", payload: { offset: 0, retried: true } });
   }
   const origin = originFor("CA_GRANTS_BASE_URL");
   if (page.skipped > 0) console.error("grants sync: records skipped", { source: "ca_grants_portal", offset, skipped: page.skipped });
@@ -78,7 +81,7 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
   }
   if (next < page.total) {
     await enqueueGrantJob(admin, {
-      kind: "sync_ca_portal", payload: { offset: next, skipped, started, total: page.total }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),
+      kind: "sync_ca_portal", payload: { offset: next, skipped, started, total: page.total, retried }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),
     });
     return;
   }

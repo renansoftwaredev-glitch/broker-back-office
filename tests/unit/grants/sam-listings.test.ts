@@ -289,7 +289,7 @@ describe("page()", () => {
     });
     it("a page past the last one, which holds nothing, is not an error", async () => {
       const past = { totalRecords: 2300, pageSize: 1000, pageNumber: 4, totalPages: 3, assistanceListingsData: [] };
-      expect(await available(KEY, stub(past).fetchImpl).page(4)).toEqual({ records: [], totalPages: 3, skipped: 0, ids: [] });
+      expect(await available(KEY, stub(past).fetchImpl).page(4)).toEqual({ records: [], total: 2300, totalPages: 3, skipped: 0, ids: [] });
     });
   });
 
