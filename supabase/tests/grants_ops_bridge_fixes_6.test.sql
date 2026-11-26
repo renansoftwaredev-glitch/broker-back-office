@@ -5,6 +5,13 @@ create function pg_temp.live_session() returns trigger language plpgsql as $$ be
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 select plan(9);
 
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
 -- Phase 5 bridges B4 and B6, fix round 6 (task-b456-fix-6-brief.md, ruling 4; review-fix5.md m-3; 20261125004900): public.grant_opportunities_seen marks
 -- only the two sources that list (SAM.gov and the California portal), at most a page of ids (SAM.gov's 1,000; the portal's 100). Fixtures (superuser;
 -- rolled back): one SAM.gov record, f6-s1, and those of grant_record_reads below.
