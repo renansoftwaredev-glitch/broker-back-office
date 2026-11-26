@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(6);
+select plan(12);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -22,7 +22,8 @@ end $$;
 
 -- Phase 5 bridges B4 and B6, fix round 4 (task-b456-fix-4-brief.md, ruling 1; docs/superpowers/specs/2026-11-24-grant-operations-phase-5-bridges-b4-b5.md):
 -- public.grant_record_reads also says whether the record's source is read now (`source_reading`: on, and its last run succeeded within about a day) and
--- when it last was (`source_read_at`), from what the sources table already stores, which staff cannot read themselves. Fixtures (superuser; rolled back):
+-- when it last was (`source_read_at`), from what the sources table already stores, which staff cannot read themselves; review-fix3.md I-1, m-2, m-4
+-- (20261125004700): no longer listed only after a run that saved every listing, whether the caller is an owner or admin, one index. Fixtures (superuser; rolled back):
 -- agency 1: O owner, S1 staff on Wx (Xylo Farms) of client F; one written application on a live grant of each synced source: gg (Grants.gov), sam
 -- (SAM.gov), ca (the California portal).
 
@@ -96,6 +97,39 @@ reset role;
 
 select is(array(select r || ' ' || has_function_privilege(r, 'public.grant_record_reads(bigint[])', 'execute') from unnest(array['anon', 'authenticated', 'service_role']) r order by r),
   array['anon false', 'authenticated true', 'service_role false'], 'members read it, as before');
+
+-- review-fix3.md I-1: SAM.gov and the portal say a grant is no longer listed only after a whole run that saved every listing it read; a run that could not
+-- read or save some (grant_sources.last_run_skipped, which the sync records with its success), or did not count them, leaves it not known (`missed`)
+create function pg_temp.gone() returns text language sql as $$
+  select coalesce(string_agg(i.name || ' ' || r.gone || ' ' || r.missed || ' ' || coalesce(r.source_skipped::text, 'null'), ', ' order by i.name), '')
+  from public.grant_record_reads(array(select id from ids)) r join ids i on i.id = r.application_id $$;
+update grant_sources set last_success_at = now() - interval '1 day', last_run_skipped = 0 where key = 'sam_listings';
+update grant_sources set last_success_at = now() - interval '1 day', last_run_skipped = 3 where key = 'ca_grants_portal';
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.gone(), 'ca false true 3, gg false false null, sam true false 0',
+  'a whole run after the last read that saved every listing says no longer listed; one that skipped some says not known, with how many');
+reset role;
+update grant_sources set last_run_skipped = null where key = 'sam_listings';
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.gone(), 'ca false true 3, gg false false null, sam false true null', 'nor a run that did not count them');
+reset role;
+select ok(has_column_privilege('service_role', 'public.grant_sources', 'last_run_skipped', 'UPDATE'), 'the sync records the count');
+
+-- review-fix3.md m-4: the Review and Sources pages are owners' and admins' only, so the guide links them only for them
+create function pg_temp.admins() returns text language sql as $$
+  select string_agg(distinct r.caller_admin::text, ',') from public.grant_record_reads(array(select id from ids)) r $$;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(pg_temp.admins(), 'false', 'staff on the workspace are not an owner or admin of the application''s client');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.admins(), 'true', 'its owner is');
+reset role;
+
+-- review-fix3.md m-2: one index on a job's key and when it was made
+select is(array(select indexname::text from pg_indexes where schemaname = 'public' and tablename = 'grant_jobs' and indexdef like '%(dedupe_key, created_at)%'),
+  array['grant_jobs_dedupe_created_idx'], 'the duplicate index is gone');
 
 select * from finish();
 rollback;
