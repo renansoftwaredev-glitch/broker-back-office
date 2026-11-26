@@ -32,6 +32,14 @@ const WITH_CLIENT: GuideStep = { ...CLIENT, title: "With the client" };
  *  `base`: the application page's address. */
 export type GuideOf = { track: "platform" | "outside" | null; stage: Stage; base?: string; writer?: readonly GuideStepView[] | null };
 
+/** A step of the application page (`base`) as another page links it (fix round 2, M-g): a section's anchor on that page, and the page itself (Withdraw,
+ *  Check eligibility again) at its buttons, as the page's own list anchors them. */
+export function fromAnotherPage<S extends { action: { label: string; href: string } | null }>(s: S, base: string): S {
+  if (!s.action) return s;
+  const href = s.action.href === base ? `${base}#application-actions` : s.action.href.startsWith("#") ? `${base}${s.action.href}` : s.action.href;
+  return { ...s, action: { ...s.action, href } };
+}
+
 export function withOpsSteps(guide: readonly GuideStep[], app: GuideOf, ops: OpsStep | null): GuideStep[] {
   // an ineligible application's guide is Phase 3's one Withdraw step (guideFor's ineligible branch): nothing of Phases 4 and 5 applies to it
   const ineligible = guide.length === 1 && guide[0]!.key === "eligibility";

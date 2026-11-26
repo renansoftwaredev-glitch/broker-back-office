@@ -25,6 +25,7 @@ import { getWorkspace, loadAssessment, loadGuideSnapshot, loadStrategyPage, prof
 import { beingWritten, guideFor } from "@/lib/grants/guide/steps";
 import { changedAfterRelease, clientQuestions, noteStage, TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { applicationGuide } from "@/lib/grants/ops/application-guide";
+import { fromAnotherPage } from "@/lib/grants/ops/guide";
 import { loadResearchProgress } from "@/lib/grants/progress";
 import { RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { plainText, sourceName } from "@/lib/grants/search";
@@ -109,9 +110,8 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   // fix round 1 (I1, I2): what the guide puts before the brief while it is written, said here in its own words
   const guideNow = writing && !snapshot.testData ? (guideFor(snapshot).find((s) => s.state === "current") ?? null) : null;
   const held = guideNow !== null && !HERE.has(guideNow.key) ? guideNow : null;
-  // the application page's own list, its sections' steps linked from here
-  const steps = (await applicationGuide(supabase, client, snapshot, appHref))
-    .map((s) => (s.action?.href.startsWith("#") ? { ...s, action: { ...s.action, href: `${appHref}${s.action.href}` } } : s));
+  // the application page's own list, its steps linked from here where they are done there (fix round 2, M-g: the same as the status line)
+  const steps = (await applicationGuide(supabase, client, snapshot, appHref)).map((s) => fromAnotherPage(s, appHref));
   const ended = ENDED.has(app.stage) ? `This application has ended: ${humanize(app.stage)}.` : null;
   const building = pending?.status === "building";
   const failed = pending?.status === "failed" ? pending : null;
@@ -178,7 +178,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
         {held && (
           <p className="text-sm font-medium text-warning">
             {held.title}. {held.why}{" "}
-            {held.action && <AppLink href={held.action.href === appHref ? withdraw : held.action.href}>{held.action.label}</AppLink>}
+            {held.action && <AppLink href={fromAnotherPage(held, appHref).action!.href}>{held.action.label}</AppLink>}
           </p>
         )}
         {open && !brief && !pending && (app.stage === "eligibility_review" || app.stage === "client_information_needed") && (

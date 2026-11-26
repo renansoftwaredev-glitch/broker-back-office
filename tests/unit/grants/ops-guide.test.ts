@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { guideFor, type GuideSnapshot } from "@/lib/grants/guide/steps";
 import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 import type { OpsStep } from "@/lib/grants/ops/contract";
-import { type GuideOf, withOpsSteps } from "@/lib/grants/ops/guide";
+import { fromAnotherPage, type GuideOf, withOpsSteps } from "@/lib/grants/ops/guide";
 import { writerGuide, type WriterSnapshot } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 
@@ -95,7 +95,7 @@ describe("withOpsSteps on the platform track", () => {
   });
   // bridge B6-c: a fact changed while the application is written: eligibility, then the brief, then the research, one current step at a time
   it("a fact changed while the application is written: eligibility again, then the brief, then the new research", () => {
-    for (const [w, way] of [[DRAFT, "Take the new research"], [REVIEW, "Send back to drafting"]] as const) {
+    for (const [w, way, words] of [[DRAFT, "Take the new research", WRITER_WORDS.researchChanged], [REVIEW, "Send back to drafting", WRITER_WORDS.researchChangedAtReview]] as const) {
       const held = (block: NonNullable<WriterSnapshot["blocked"]>["block"]) => on({ ...w, input: { current: false }, blocked: { block, way: null, words: null } });
       const stale = { state: "stale", recommendation: null } as const;
       const first = withOpsSteps(snap({ stage: w.stage, decision: "needs_verification", brief: stale, check: { queued: false, outdated: true, needs: {} } }), held("not_eligible"), null);
@@ -103,7 +103,7 @@ describe("withOpsSteps on the platform track", () => {
       const second = withOpsSteps(snap({ stage: w.stage, brief: stale }), held("brief_stale"), null);
       expect(current(second).map((s) => [s.key, s.action?.label])).toEqual([["brief", "Build the brief again"]]);
       const third = withOpsSteps(snap({ stage: w.stage }), on({ ...w, input: { current: false } }), null);
-      expect(current(third).map((s) => [s.blockedBy, s.action?.label])).toEqual([[WRITER_WORDS.researchChanged, way]]);
+      expect(current(third).map((s) => [s.blockedBy, s.action?.label])).toEqual([[words, way]]);
     }
   });
   it("an ineligible application being written keeps its one step, Withdraw", () => {
@@ -182,5 +182,15 @@ describe("withOpsSteps on the platform track", () => {
     const only = snap({ decision: "ineligible" });
     expect(only).toHaveLength(1);
     for (const app of [on(START, "platform"), on(START), outside]) expect(withOpsSteps(only, app, lead)).toEqual(only);
+  });
+});
+
+describe("fromAnotherPage", () => {
+  it("links the application page's steps from another page to the places they are done there (fix round 2, M-g)", () => {
+    const step = (href: string) => ({ action: { label: "x", href } });
+    // Withdraw and Check eligibility again are its buttons under #application-actions; a section's step goes to the section; other pages stay
+    expect([base, "#ops-versions", `${base}/strategy`, "/clients/7/grants/9"].map((h) => fromAnotherPage(step(h), base).action.href))
+      .toEqual([`${base}#application-actions`, `${base}#ops-versions`, `${base}/strategy`, "/clients/7/grants/9"]);
+    expect(fromAnotherPage({ action: null }, base)).toEqual({ action: null });
   });
 });
