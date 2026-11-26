@@ -1,4 +1,4 @@
-# Grant platform integration contracts, version 1.3
+# Grant platform integration contracts, version 1.4
 
 Date: 2026-11-16. Written by the Phase 5 session (branch `claude/grant-operations-p5`). Status: **proposed**. A contract becomes **agreed** when the owning sessions have acknowledged it; the acknowledgement is recorded in §10.
 
@@ -31,7 +31,7 @@ Guarantees:
 
 Test before merge: Phase 5's pgTAP drives every Phase 5 move and every refusal. A pgTAP case moves `strategy_approval → drafting` with a plain `update` as the database owner to prove the guard lets other phases' moves through.
 
-## C-2 Version handoff, Phase 4 → Phase 5 (v1.3)
+## C-2 Version handoff, Phase 4 → Phase 5 (v1.4)
 
 Owner: Phase 5 (provides). Consumer: Phase 4.
 
@@ -73,15 +73,23 @@ the evidence of a client's written approval (GR506) nor of a disclosure (22023).
 decision on a platform export is compared with its release (`grant_exports.consumed_at`) to the minute. The release's note approves the version only for the person who recorded
 the release. These tighten what only Phase 5's bridge calls; Phase 4's release is unchanged.
 
+v1.4 (2026-11-25, bridge fix round 2). The name is `<Customer>-<Grant>-client-package-v<N>.zip`: `private.grant_package_name` of the customer's company name and the grant's
+title, its letters written as Phase 4's `asciiName` writes them, so two customers' packages for one grant differ (older rows keep their names). A release becomes a version
+only while no version other than its own, neither superseded nor withdrawn, was registered at or after it (`private.grant_release_export`, 22023 hint `package`): a file
+uploaded by hand since is the client's file. A package made here is the evidence of no decision of the client (GR506 for changes asked for too). The mapping of the two
+hashes: `grant_client_approvals.fingerprint_approved` and the version's `fingerprint` are the hash of the sealed file in the vault; the approval wording, the pages and the
+file the client holds carry `grant_exports.content_hash` (its first 12 characters shown). The `grant_client_approval.record` audit row of a platform export holds both,
+`fingerprint_approved` and `content_hash`, so the row matches what the client signed. These tighten what only Phase 5's bridge calls; Phase 4's release is unchanged.
+
 Test: the released package itself is tested on live rows (`grants_ops_bridge_releases.test.sql`, `writer-release.test.ts`, the writer live journey and the full journey e2e). The seed-only stand-in `tests/fixtures/grants/phase4/export.json` is gone (v1.2, B4-e): a client package is live data only, so a fixture application at client review keeps a file uploaded by hand.
 
-## C-3 Phase 5 read model for other phases (v1.3)
+## C-3 Phase 5 read model for other phases (v1.4)
 
 Owner: Phase 5. Consumers: Phase 3's guide (after merge), any dashboard.
 
 ```ts
 // src/lib/grants/ops/contract.ts
-export const OPS_CONTRACT_VERSION = "1.3";
+export const OPS_CONTRACT_VERSION = "1.4";
 
 export type OpsSnapshot = {
   applicationId: number;
@@ -99,11 +107,13 @@ export type OpsSnapshot = {
   // in its zone; tz: the zone, America/New_York when the record names none. null when the grant states no date (rolling or none).
   deadline: { at: string | null; date: string; tz: string } | null;
   // v1.2 (bridge B4): at client review on the platform track, the newest released client package while no version holds it; next: it comes before
-  // the version the application has
+  // the version the application has. v1.4: null once a version was registered after the release (a file uploaded by hand), so next is always true
   releasedPackage: { exportId: number; next: boolean } | null;
   // v1.3 (bridge fix round 1): at client review on the platform track after a release, whether or not its package is a version: the text can be changed
   // and released again
   releasedHere: boolean;
+  // v1.4 (bridge fix round 2): with no current version, the source of the newest one, which was withdrawn; null while a version is current or none was made
+  withdrawnSource: "outside_upload" | "platform_export" | null;
 };
 
 export type OpsStep = {
@@ -222,3 +232,4 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 - Document 1.1, C-3 1.1, Phase 4 merge note (2026-11-24): on the platform track `opsNextStep` gives no step between the preparation (lead, dates, checklist) and Phase 4's release; the writing steps are Phase 4's. No field changed, so the version stays 1.1. C-7's migration stamps name the re-stamped files.
 - Document 1.2, C-2 1.2, C-3 1.2 (2026-11-25, bridge B4): the release registers its own package as the version the client approves; `export_ref` and `exportRef` are the export's id, with a foreign key; a platform export is taken only as the application's own package released last; `OpsSnapshot.releasedPackage` and `currentVersion.source` added (additive); the C-2 fixture is gone.
 - Document 1.3, C-2 1.3, C-3 1.3 (2026-11-25, bridge fix round 1): a platform export is registered by owners and admins only, is nobody's evidence, and is named and fingerprinted as the client gets it (C-2 v1.3); `OpsSnapshot.releasedHere` added (additive), so a withdrawn version of a release leads back to the writing.
+- Document 1.4, C-2 1.4, C-3 1.4 (2026-11-25, bridge fix round 2): a released package's name holds the customer; a release a newer upload came after is no version; a package made here is the evidence of no decision; C-2 states which hash is whose and the approval's audit row holds both (C-2 v1.4, tightenings only Phase 5's bridge calls); `OpsSnapshot.withdrawnSource` added (additive), and `releasedPackage` is null once a newer version came after the release.
