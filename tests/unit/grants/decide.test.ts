@@ -183,6 +183,18 @@ describe("checkEligibility: §7.1 decision rules", () => {
       missing: "Who may apply is not recorded as a rule", action: "Add a rule saying who may apply, quoted from the official documents" });
   });
 
+  // fix round 7 (review-fix6.md m-2): a grant with no codes whose only rule on who may apply can be adjusted says so, and asks for one that must be met (not
+  // "no approved rule"), so a second adjustable rule is never the answer to it
+  it("with no codes and only an adjustable rule on who may apply, the step is a rule that must be met", () => {
+    const r = check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { severity: "adjustable" })], record: { official_url: URL, eligibility_text: null, applicant_codes: [] } });
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
+    expect(r.findings.filter((f) => f.requirement_id === null && f.kind === "applicant_type")).toEqual([expect.objectContaining({
+      outcome: "unknown", severity: "hard", requirement_text: "Who may apply",
+      explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
+      missing: "Who may apply is not recorded as a rule that must be met", action: "Add a rule that must be met saying who may apply, quoted from the official documents",
+    })]);
+  });
+
   // fix round 6 (review-fix5.md I-1): a rule that must be met on who may apply, waiting for approval, is the step itself, so no "Add a rule" sits beside it
   // (which would ask for another rule without end): after Known 2's step (beside the adjustable rule), with the record's codes, and on a grant with none
   it("a pending hard rule on who may apply leaves only its own approval to settle who may apply (I-1)", () => {
