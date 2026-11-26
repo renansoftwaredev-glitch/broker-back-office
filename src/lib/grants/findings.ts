@@ -55,7 +55,8 @@ export function recordRead(r: { source_key: string },
   }
   const gone: RecordRead = { source, kind: "gone", key: r.source_key };
   if (r.source_key !== "grants_gov") { // fix round 5: what its last run listed counts only while the source is read
-    return read.source_reading === false ? stopped : read.gone ? gone : read.unread ? { source, kind: "unread", nameless: read.nameless } : { source, kind: "next" };
+    // fix round 7 (review-fix6.md m-4): `?? null`, as a database before 20261125005000 sends no `nameless`
+    return read.source_reading === false ? stopped : read.gone ? gone : read.unread ? { source, kind: "unread", nameless: read.nameless ?? null } : { source, kind: "next" };
   }
   if (read.gone) return gone;
   const again = read.asked_at === null ? Number.NaN : Date.parse(read.asked_at) + DETAIL_MAX_AGE_HOURS * 3_600_000;

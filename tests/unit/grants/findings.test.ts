@@ -239,6 +239,8 @@ describe("recordRead", () => {
     expect(at("ca_grants_portal", { unread: true })).toEqual({ source: "California Grants Portal", kind: "unread", nameless: null });
     expect(at("sam_listings", { unread: true })).toEqual({ source: "SAM.gov Assistance Listings", kind: "unread", nameless: null });
     expect(at("sam_listings", { unread: true, nameless: 2 })).toEqual({ source: "SAM.gov Assistance Listings", kind: "unread", nameless: 2 }); // fix round 6 (ruling 6)
+    // fix round 7 (review-fix6.md m-4): a database before 20261125005000 sends no `nameless`; its words never say "undefined listings"
+    expect(at("sam_listings", { unread: true, nameless: undefined })).toEqual({ source: "SAM.gov Assistance Listings", kind: "unread", nameless: null });
   });
   it("Grants.gov's own answer that it no longer lists the grant, and the grant's page with no read waiting, whatever the sync does", () => {
     for (const reading of [true, false]) {
