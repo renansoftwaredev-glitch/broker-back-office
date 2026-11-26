@@ -16,6 +16,8 @@ export const PACKAGE_UNCHECKED_WHY =
 // Bridge B4: the release whose package could not be registered as a version (B4-c), and the two ways on after the release
 export const RELEASE_PENDING = "The package was released. Open the application and press Use the released package.";
 export const USE_RELEASED = "Use the released package";
+/** What was withdrawn after a release, by the version's source (fix round 2, M-e): the guide's step and the Versions section say the same. */
+export const WITHDRAWN_WORDS = { platform_export: "The version the release made was withdrawn.", outside_upload: "The file uploaded by hand was withdrawn." } as const;
 /** What became of the released package, on the Release page (fix round 1, M6): `use` says whether the button that uses it is there now. */
 export function releasedVersionWords(version: { version_no: number; status: string } | null, use: "button" | "archived" | "none"): string {
   if (!version) {

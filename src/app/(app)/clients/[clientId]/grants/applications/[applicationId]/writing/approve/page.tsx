@@ -14,11 +14,12 @@ import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { canManageBilling, getClient, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
 import { getWorkspace } from "@/lib/grants/data";
+import { releasedPackageOf } from "@/lib/grants/ops/snapshot";
 import { releasedVersionWords } from "@/lib/grants/ops/words";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
 import { checklistBlocks, OPENING } from "@/lib/grants/writer/export/checklist";
@@ -113,10 +114,12 @@ export default async function ApprovePage({ params }: Props) {
   const files = rows(exports, "load the files");
   // Phase 5 bridge B4: the version the released package became (the newest release's)
   const releasedFile = files.filter((f) => f.consumed_at !== null).sort((a, b) => b.consumed_at!.localeCompare(a.consumed_at!))[0] ?? null;
-  const version = releasedFile && row(await supabase.from("grant_application_versions").select("version_no, status").eq("workspace_id", app.workspace_id)
-    .eq("application_id", app.id).eq("export_ref", releasedFile.id).maybeSingle(), "load the released version");
-  // fix round 1 (M6): the button on the application page that uses it, while it is there
-  const use = app.stage !== "client_review" || snapshot.outside || snapshot.ineligible ? "none" : workspace?.archived ? "archived" : "button";
+  const versions = releasedFile ? rows(await supabase.from("grant_application_versions").select("version_no, status, export_ref, created_at").eq("workspace_id", app.workspace_id)
+    .eq("application_id", app.id).order("version_no", { ascending: false }), "load the versions") : [];
+  const version = releasedFile && (versions.find((v) => v.export_ref === releasedFile.id) ?? null);
+  // fix round 1 (M6): the button on the application page that uses it, while it is there (fix round 2, M-f: never once a file uploaded since is the newest)
+  const usable = releasedFile !== null && releasedPackageOf(releasedFile, versions, versions.find((v) => v.status !== "superseded" && v.status !== "withdrawn") ?? null) !== null;
+  const use = app.stage !== "client_review" || snapshot.outside || snapshot.ineligible || !usable ? "none" : workspace?.archived ? "archived" : "button";
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const admin = canManageBilling(roles, client.agency_id);
   const steps = writerGuide(snapshot);

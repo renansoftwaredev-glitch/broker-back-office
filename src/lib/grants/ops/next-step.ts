@@ -1,7 +1,7 @@
 import type { GrantStage } from "@/lib/grants/retention";
 import type { OpsSnapshot, OpsStep, OpsStepKey } from "./contract";
 import { milestonePlan } from "./milestones";
-import { PACKAGE_UNCHECKED_WHY, SUBMISSION_LINE, USE_RELEASED } from "./words";
+import { PACKAGE_UNCHECKED_WHY, SUBMISSION_LINE, USE_RELEASED, WITHDRAWN_WORDS } from "./words";
 
 // Grant platform Phase 5 (contract C-3, spec §9, §10): what happens next on an application, and who does it. Pure. The application page
 // shows it as its "What happens next" line; Phase 3's guide can append it after the strategy steps (C-4). Each step names the section of
@@ -97,7 +97,7 @@ export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" |
       why: `${what} Send the writing back to drafting, change it and release it again. The new package becomes the next version and needs its own approvals.`,
     });
     // fix round 1 (I3): after a release the way on is the writing; an upload by hand stays possible lower on the page (B4-f)
-    if (!version) return snapshot.releasedHere ? rewrite("The version the release made was withdrawn.") : step("register_version");
+    if (!version) return snapshot.releasedHere ? rewrite(WITHDRAWN_WORDS[snapshot.withdrawnSource ?? "platform_export"]) : step("register_version");
     if (snapshot.approval.state === "changes_requested" && version.source === "platform_export") return rewrite("The client asked for changes.");
     if (snapshot.approval.state === "changes_requested") {
       return step("register_version", {

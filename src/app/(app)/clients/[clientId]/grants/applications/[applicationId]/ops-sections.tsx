@@ -127,7 +127,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
     : null;
   // bridge B4 (fix round 1, I3, I5): after a release, what sends staff back to the writing (its control on the Writing page)
   const rewrite: RewriteView | null = ineligible || !s.releasedHere || s.releasedPackage?.next ? null
-    : !current ? "withdrawn" : !fromRelease ? null : s.approval.state === "changes_requested" ? "changes" : current.status === "fingerprinting" ? "unchecked" : null;
+    : !current ? (s.withdrawnSource === "outside_upload" ? "upload_withdrawn" : "withdrawn") : !fromRelease ? null : s.approval.state === "changes_requested" ? "changes" : current.status === "fingerprinting" ? "unchecked" : null;
   const versionNo = new Map(data.versions.map((v) => [v.id, v.version_no]));
   const signingIds = current ? data.requests.filter((r) => r.version_id === current.id).map((r) => r.signing_request_id) : [];
   const signing = signingIds.length === 0 ? [] : rows(await supabase.from("signing_requests").select("id, contact_id, status, sent_at, signed_at").eq("client_id", clientId).in("id", signingIds)

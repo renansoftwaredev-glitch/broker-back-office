@@ -13,7 +13,7 @@ import {
   sendApprovalForSignature, withdrawVersion,
 } from "@/lib/actions/grant-versions";
 import type { OpsSnapshot, OpsStepKey, VersionStatus } from "@/lib/grants/ops/contract";
-import { SUBMISSION_LINE, USE_RELEASED } from "@/lib/grants/ops/words";
+import { SUBMISSION_LINE, USE_RELEASED, WITHDRAWN_WORDS } from "@/lib/grants/ops/words";
 import { ActionButton, Disclose, idOf, instant, Noticed, type Option, OpsForm, text } from "./ops-form";
 
 // Versions and client approval (spec §5.4, §5.5, §9.5 to §9.8, D5-3, D5-4; rulings T4-b, PF-2, PF-3): the outside track's start (owners and
@@ -29,9 +29,9 @@ export type VersionView = {
 };
 export type ApprovalView = { id: number; words: string; note: string | null; inForce: boolean; testData: boolean };
 export type SigningView = { requestId: number; words: string; signed: boolean };
-/** Why the released package is changed in the writing and released again: the client asked for changes, its version was withdrawn, or its stored file
- *  is not checked. */
-export type RewriteView = "changes" | "withdrawn" | "unchecked";
+/** Why the released package is changed in the writing and released again: the client asked for changes, its version was withdrawn (or, M-e, the file
+ *  uploaded by hand after it), or its stored file is not checked. */
+export type RewriteView = "changes" | "withdrawn" | "upload_withdrawn" | "unchecked";
 
 const STATUS: Record<VersionStatus, string> = {
   fingerprinting: "Being checked", registered: "Waiting for the agency's approval", internal_approved: "Approved inside the agency",
@@ -102,7 +102,7 @@ export function VersionsSection(p: {
             </>
           ) : (
             <>
-              {p.rewrite === "changes" ? "The client asked for changes." : "The version the release made was withdrawn."}{" "}
+              {p.rewrite === "changes" ? "The client asked for changes." : WITHDRAWN_WORDS[p.rewrite === "upload_withdrawn" ? "outside_upload" : "platform_export"]}{" "}
               <AppLink href={p.rewriteHref}>Send the writing back to drafting</AppLink>, change it and release it again: the new package becomes the next
               version and needs its own approvals.
             </>

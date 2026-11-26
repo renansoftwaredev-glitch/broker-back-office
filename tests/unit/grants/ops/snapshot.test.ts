@@ -61,11 +61,12 @@ describe("releasedPackageOf", () => {
     expect(releasedPackageOf(null, [], null)).toBeNull();
     expect(releasedPackageOf(package1, [version({ export_ref: 9, status: "withdrawn" })], null)).toBeNull();
   });
-  it("comes next before any version, or when the version was registered before the release; not after a file uploaded by hand since", () => {
+  it("comes next before any version, or when the version was registered before the release; is none after a file uploaded by hand since (M-f)", () => {
     expect(releasedPackageOf(package1, [], null)).toEqual({ exportId: 9, next: true });
     const before = version({ export_ref: 8 });
     expect(releasedPackageOf(package1, [before], before)).toEqual({ exportId: 9, next: true });
     const after = version({ created_at: "2026-11-25T12:00:01+00:00" });
-    expect(releasedPackageOf(package1, [after], after)).toEqual({ exportId: 9, next: false });
+    expect(releasedPackageOf(package1, [after], after)).toBeNull(); // as grant_release_export refuses it
+    expect(releasedPackageOf(package1, [after], null)).toEqual({ exportId: 9, next: true }); // until that file is withdrawn: then none is current
   });
 });

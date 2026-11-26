@@ -48,8 +48,9 @@ describe("VersionsSection", () => {
   });
 
   it("I3, I5: after a release the way on is the writing, with the link, never an upload as the step", () => {
-    const words = { changes: "The client asked for changes.", withdrawn: "The version the release made was withdrawn.", unchecked: "Press Check again on its version first. If its file is gone," };
-    for (const rewrite of ["changes", "withdrawn", "unchecked"] as const) {
+    const words = { changes: "The client asked for changes.", withdrawn: "The version the release made was withdrawn.", upload_withdrawn: "The file uploaded by hand was withdrawn.", // M-e
+      unchecked: "Press Check again on its version first. If its file is gone," };
+    for (const rewrite of ["changes", "withdrawn", "upload_withdrawn", "unchecked"] as const) {
       const page = html({ rewrite, primary: rewrite === "unchecked" ? "approve_inside" : "register_version", versions: [{ ...VERSION, status: rewrite === "unchecked" ? "fingerprinting" : "withdrawn", current: rewrite === "unchecked" }] });
       expect(textOf(page)).toContain(words[rewrite]);
       expect(page).toContain('href="/w#send-back"');

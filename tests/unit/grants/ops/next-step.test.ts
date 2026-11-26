@@ -20,6 +20,7 @@ const base: OpsSnapshot = {
   deadline: { at: null, date: "2029-06-29", tz: "America/New_York" },
   releasedPackage: null,
   releasedHere: false,
+  withdrawnSource: null,
 };
 const snap = (over: Partial<OpsSnapshot>): OpsSnapshot => ({ ...base, ...over });
 const approved = { id: 3, versionNo: 1, status: "internal_approved" as const, fingerprint: "a".repeat(64), source: "outside_upload" as const };
@@ -186,6 +187,9 @@ describe("opsNextStep after Phase 4's release", () => {
         });
       }
     }
+    // fix round 2 (M-e): a file uploaded by hand after the release, then withdrawn, is named as what it was
+    expect(opsNextStep(snap({ prepTrack: null, releasedHere: true, withdrawnSource: "outside_upload" }), "client_review", "owner")).toMatchObject({
+      title: "Change the text and release it again", why: expect.stringMatching(/^The file uploaded by hand was withdrawn\. Send the writing back to drafting/) });
     expect(opsNextStep(snap({ prepTrack: null, releasedHere: true, releasedPackage: waiting }), "client_review", "owner")).toMatchObject({ title: "Use the released package" });
     expect(opsNextStep(snap({ prepTrack: null }), "client_review", "owner")).toMatchObject({ title: "Upload the final file" }); // a file prepared by hand, nothing released here
     expect(opsNextStep(snap({ prepTrack: "outside" }), "client_review", "owner")).toMatchObject({ title: "Upload the final file" });

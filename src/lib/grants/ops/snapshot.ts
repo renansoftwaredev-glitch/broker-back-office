@@ -103,6 +103,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     deadline,
     releasedPackage: releasedPackageOf(released, versions, current),
     releasedHere: released !== null,
+    withdrawnSource: current ? null : ((versions.find((v) => v.status === "withdrawn")?.source ?? null) as OpsSnapshot["withdrawnSource"]),
   };
   return {
     snapshot, app, record, deadline, reachable: [...reachable], items: itemRows, milestones: milestoneRows, tasks: taskById, versions, current, approvals,
@@ -110,12 +111,13 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
   };
 }
 
-// Bridge B4 (B4-c), pure: the newest released package while no version holds it (a withdrawn one counts: it was used), and whether it comes before
-// the version the application has.
+// Bridge B4 (B4-c), pure: the newest released package while no version holds it (a withdrawn one counts: it was used), when it comes before the version
+// the application has; none once a version was registered at or after the release (fix round 2, M-f: as private.grant_release_export and
+// private.grant_package_waiting read it).
 export function releasedPackageOf(released: { id: number; consumed_at: string | null } | null, versions: readonly { export_ref: number | null }[],
   current: { created_at: string } | null): OpsSnapshot["releasedPackage"] {
   if (!released?.consumed_at || versions.some((v) => v.export_ref === released.id)) return null;
-  return { exportId: released.id, next: current === null || Date.parse(current.created_at) < Date.parse(released.consumed_at) };
+  return current === null || Date.parse(current.created_at) < Date.parse(released.consumed_at) ? { exportId: released.id, next: true } : null;
 }
 
 type Superseding = { id: number; supersedes_id: number | null };
