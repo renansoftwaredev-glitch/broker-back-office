@@ -1,9 +1,12 @@
+import type { ReactNode } from "react";
 import { APP_LINK, AppLink } from "@/components/app-link";
+import { WHO } from "@/components/grants/guide-steps";
 import { SourceLink } from "@/components/grants/source-line";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
-import { findingWay } from "@/lib/grants/findings";
+import { findingWay, findingWho, type RecordRead, recordStep } from "@/lib/grants/findings";
+import { APPLICATION_ANCHORS } from "@/lib/grants/ops/guide";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 
 export type FindingRow = {
@@ -29,13 +32,18 @@ const clip = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX).trimE
 // stale: a confirmed judgement the facts changed after (fix wave A, F-A6)
 const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired", stale: "out of date: record a new judgement" };
 const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
-export function FindingsTable({ findings, facts, checkedStates, links, reviewState }: {
+// fix round 4 (rulings 2 to 4): who settles it, as the guide names them; only an owner or admin is named
+const Who = ({ who }: { who: string | null }) => (who === "owner_or_admin" ? <span className="text-sm text-muted-foreground">{WHO.owner_or_admin}</span> : null);
+const Go = ({ href, children }: { href: string; children: ReactNode }) => (href.startsWith("#") ? <a href={href} className={APP_LINK}>{children}</a> : <AppLink href={href}>{children}</AppLink>);
+export function FindingsTable({ findings, facts, checkedStates, links, reviewState, read = null }: {
   findings: FindingRow[];
   facts: ReadonlyMap<number, CitedFact>;
   checkedStates: ReadonlyMap<number, string>;
-  links: { workspace: string; requirements: string; grant: string; review: string; check: string };
+  links: { workspace: string; requirements: string; grant: string; review: string; check: string; sources: string };
   /** a staff record's review now, which says where its review is done (findingWay, fix round 3, I2) */
   reviewState: string | null;
+  /** what reads the grant's record again while the guide reads it (fix round 4, ruling 4): the record's row then says the guide's step (recordStep) */
+  read?: RecordRead | null;
 }) {
   return (
     <DataList
@@ -85,13 +93,26 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
           className: "md:min-w-44",
           cell: (f) => {
             if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
+            const step = recordStep(f, read, { grant: links.grant, application: APPLICATION_ANCHORS["*"]!, sources: links.sources });
+            if (step) {
+              return (
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="[overflow-wrap:anywhere]"><span className="font-medium md:hidden">Next step: </span>{step.words}</span>
+                  {step.action && <Go href={step.action.href}>{step.action.label}</Go>}
+                  <Who who={step.who} />
+                </span>
+              );
+            }
             const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null), reviewState);
+            const who = findingWho(f, reviewState);
             // T23-e: an `other` rule is judged under "Judged by hand" on this page
-            if (way?.whole) return way.href.startsWith("#") ? <a href={way.href} className={APP_LINK}>{way.label}</a> : <AppLink href={way.href}>{way.label}</AppLink>;
+            if (way?.whole && who === "you") return <Go href={way.href}>{way.label}</Go>;
+            if (way?.whole) return <span className="flex min-w-0 flex-col gap-0.5"><Go href={way.href}>{way.label}</Go><Who who={who} /></span>;
             return (
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="[overflow-wrap:anywhere]"><span className="font-medium md:hidden">Next step: </span>{f.action}</span>
                 {way && <AppLink href={way.href} className="w-fit">{way.label}</AppLink>}
+                <Who who={who} />
               </span>
             );
           },

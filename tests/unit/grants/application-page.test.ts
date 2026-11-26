@@ -58,7 +58,7 @@ describe("FindingsTable fact state (Minor 5)", () => {
   const table = (now: string, then: string | undefined) =>
     text(renderToStaticMarkup(createElement(FindingsTable, {
       findings: [finding], facts: new Map([[7, { id: 7, field_key: "state", claim: "Based in Texas", state: now }]]),
-      checkedStates: new Map(then === undefined ? [] : [[7, then]]), links: { workspace: "/w", requirements: "/r", grant: "/g", review: "/v", check: "/c" }, reviewState: null,
+      checkedStates: new Map(then === undefined ? [] : [[7, then]]), links: { workspace: "/w", requirements: "/r", grant: "/g", review: "/v", check: "/c", sources: "/s" }, reviewState: null,
     })));
   it("shows the state the check read", () => expect(table("unconfirmed", "unconfirmed")).toContain("(not confirmed)"));
   it("says when the fact changed after the check", () => expect(table("confirmed", "unconfirmed")).toContain("(not confirmed when checked; confirmed now)"));
@@ -67,7 +67,7 @@ describe("FindingsTable fact state (Minor 5)", () => {
   it("names the fact's question once", () => {
     const named = (claim: string) =>
       text(renderToStaticMarkup(createElement(FindingsTable, {
-        findings: [finding], facts: new Map([[7, { id: 7, field_key: "state", claim, state: "confirmed" }]]), checkedStates: new Map(), links: { workspace: "/w", requirements: "/r", grant: "/g", review: "/v", check: "/c" }, reviewState: null,
+        findings: [finding], facts: new Map([[7, { id: 7, field_key: "state", claim, state: "confirmed" }]]), checkedStates: new Map(), links: { workspace: "/w", requirements: "/r", grant: "/g", review: "/v", check: "/c", sources: "/s" }, reviewState: null,
       })));
     expect(named("State: TX")).toContain("State: TX (confirmed)");
     expect(named("State: TX")).not.toContain("State: State:");
@@ -83,7 +83,7 @@ describe("staff judgements on the application page (T23-e)", () => {
   it("the finding names its fact a staff judgement (its note is in the explanation) and its next step is the judgement on this page", () => {
     const html = renderToStaticMarkup(createElement(FindingsTable, {
       findings: [other], facts: new Map([[9, { id: 9, field_key: null, claim: "Lake County is rural", state: "confirmed" }]]), checkedStates: new Map(),
-      links: { workspace: "/w", requirements: "/r", grant: "/g", review: "/v", check: "/c" }, reviewState: null,
+      links: { workspace: "/w", requirements: "/r", grant: "/g", review: "/v", check: "/c", sources: "/s" }, reviewState: null,
     }));
     expect(text(html)).toContain("Staff judgement (confirmed)");
     expect(text(html)).not.toContain("Staff judgement: Lake County is rural");

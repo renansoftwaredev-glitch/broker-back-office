@@ -232,7 +232,10 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
             </p>
             {findings.length > 0 ? (
               <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} reviewState={r.review_state}
-                links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements`, grant: `${grants}/${r.id}`, review: `${grants}/review`, check: `${grants}/programs/grant/${r.id}` }} />
+                // fix round 4 (ruling 4): the record's step as the guide says it, while the guide lists this check's findings (none queued, none outdated)
+                read={snapshot.check && !snapshot.check.queued && !snapshot.check.outdated ? (snapshot.check.read ?? null) : null}
+                links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements`, grant: `${grants}/${r.id}`, review: `${grants}/review`, check: `${grants}/programs/grant/${r.id}`,
+                  sources: `${grants}/sources` }} />
             ) : (
               <p className="text-sm text-muted-foreground">This check found nothing to list.</p>
             )}
