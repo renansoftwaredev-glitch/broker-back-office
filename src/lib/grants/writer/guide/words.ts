@@ -95,3 +95,8 @@ export const WRITER_WORDS = {
   awardLine:
     "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied.",
 } as const;
+
+/** Fix round 4 (review-fix3.md m-3): research that changed, in the words of the application's stage: the take at drafting, the send-back first at our own
+ *  review, where the take is refused (as the writer guide's steps say it). */
+export const researchChangedWords = (stage: string): string =>
+  stage === "internal_review" ? WRITER_WORDS.researchChangedAtReview : WRITER_WORDS.researchChanged;

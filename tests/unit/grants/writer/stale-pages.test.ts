@@ -150,6 +150,22 @@ describe.each([
   });
 });
 
+// fix round 4 (review-fix3.md m-3): a section's text the take left on the earlier research, at internal review: send the writing back first, as the note
+// beside it says; at drafting the take
+it("the section page's note on text left on the earlier research says the way at the application's stage", async () => {
+  currency.current = true;
+  (data.found as { current: Map<number, unknown> }).current = new Map([[31, { ...VERSION, input_id: 20 }]]);
+  (data.found as { app: { stage: string } }).app.stage = "internal_review";
+  let html = await render(SectionPage as never);
+  expect(textOf(html)).toContain("The research changed. Send the writing back to drafting first, then take the new research there.");
+  expect(textOf(html)).not.toContain(CHANGED);
+  expect(buttons(html).map(([n]) => n)).not.toContain("Take the new research");
+  (data.found as { app: { stage: string } }).app.stage = "drafting";
+  html = await render(SectionPage as never);
+  expect(textOf(html)).toContain(CHANGED);
+  expect(buttons(html)).toContainEqual(["Take the new research", true]);
+});
+
 // Final merge fix round 1 (review I-4, ruling M-g): a round stopped by an AI switch names the switch and who turns it back on
 it.each([
   ["AI_OFF", "AI is off for this client. An owner or admin can turn it back on in Settings, AI."],

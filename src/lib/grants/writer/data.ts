@@ -168,7 +168,7 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
   );
   if (!proposal) return null;
   const w = proposal.workspace_id;
-  const [inputs, sections, versions, budgets, documents, signoffs, scopes] = await Promise.all([
+  const [inputs, sections, versions, budgets, documents, signoffs, scopes, application] = await Promise.all([
     supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, superseded_at").in("id", [...new Set([m.inputId, proposal.input_id])]).eq("workspace_id", w),
     supabase.from("grant_proposal_sections").select("id, title, required, limit_kind, limit_value, limit_ref_key, current_version_id")
       .eq("proposal_id", proposal.id).eq("workspace_id", w).order("position").order("id"),
@@ -182,13 +182,15 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
         .eq("proposal_id", proposal.id).eq("workspace_id", w).order("id"),
     // Task 23 fix round 1 (T23-c): the funder's AI rule now (the gate's own answer), for the disclosure the client is told to make
     supabase.rpc("grant_ai_drafting_scope", { p_application_id: proposal.application_id }),
+    supabase.from("grant_applications").select("stage").eq("id", proposal.application_id).eq("workspace_id", w).maybeSingle(), // m-3: the stage's words
   ]);
   const scope = rows(scopes, "read the funder's AI rule")[0];
   const disclosure = scope?.rule_id == null ? null
     : row(await supabase.from("grant_ai_use_rules").select("disclosure_text").eq("id", scope.rule_id).maybeSingle(), "read the funder's AI rule");
   const input = parseWriterInput(rows(inputs, "load the research").find((i) => i.id === m.inputId)?.packet);
   const own = rows(inputs, "load the research").find((i) => i.id === proposal.input_id);
-  if (!input.ok || !own) return null;
+  const stage = row(application, "load the application")?.stage;
+  if (!input.ok || !own || !stage) return null;
   const stored: ExportVersion[] = [];
   for (const v of rows(versions, "load the sections' text")) {
     const body = SectionBodySchema.safeParse(v.body);
@@ -208,6 +210,7 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
     inputId: proposal.input_id,
     input: input.input,
     inputCurrent: await inputCurrent(supabase, own),
+    stage,
     sections: rows(sections, "load the plan").map((s): ExportSection => ({
       id: s.id, title: s.title, required: s.required, currentVersionId: s.current_version_id,
       limit: s.limit_kind && s.limit_value && s.limit_ref_key ? { kind: s.limit_kind as Limit["kind"], value: s.limit_value, refKey: s.limit_ref_key } : null,

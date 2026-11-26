@@ -108,6 +108,7 @@ const rowsOf = (input: WriterInputV1, over: Partial<ExportRows> = {}): ExportRow
   inputId: 7,
   input,
   inputCurrent: true,
+  stage: "internal_review",
   sections: sections.map((s, i) => ({ id: i + 1, title: s.title, required: s.required, limit: s.limit, currentVersionId: 10 + i + 1 })),
   versions: [1, 2, 3].map((n) => version(10 + n, n, bodies[n]!)),
   budget: { id: 3, lines: LINES },
@@ -321,6 +322,14 @@ describe("integrityReport", () => {
     expect(rules(integrityReport(m, { ...left, currentBudgetId: null }))).toEqual([]);
     const draft = { ...fixtureRows, currentBudgetId: 4 };
     expect(integrityReport(manifestOf(draft), draft)).toMatchObject({ ok: true, failures: [expect.objectContaining({ rule: "budget_not_current" })] });
+  });
+
+  // fix round 4 (review-fix3.md m-3): the research is taken at drafting only, so at internal review the way is to send the writing back first
+  it("says how to take the new research at the stage the application is at", () => {
+    const stale = { ...liveRows, inputCurrent: false };
+    const detail = (stage: string) => integrityReport(pkg, { ...stale, stage }).failures.find((f) => f.rule === "input_stale")?.detail;
+    expect(detail("internal_review")).toBe("The research changed. Send the writing back to drafting first, then take the new research there.");
+    expect(detail("drafting")).toBe("The research changed. Take the new research to go on.");
   });
 
   it("refuses a package and lists for a draft: research not current, a version not the section's current one or on other research, a required section with no text, a limit breach", () => {

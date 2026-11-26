@@ -151,7 +151,7 @@ const LINES: NonNullable<ExportRows["budget"]>["lines"] = [
 /** The rows of one export: each section with its version (none for a null body), as Task 22's loader hands them to buildExport. */
 function rowsOf(input: WriterInputV1, sections: Omit<ExportSection, "currentVersionId">[], bodies: (SectionBody | null)[], budget: ExportRows["budget"] = null): ExportRows {
   return {
-    proposalId: 5, dataOrigin: input.dataOrigin, inputId: INPUT_ID, input, inputCurrent: true,
+    proposalId: 5, dataOrigin: input.dataOrigin, inputId: INPUT_ID, input, inputCurrent: true, stage: "internal_review",
     sections: sections.map((s, i) => ({ ...s, currentVersionId: bodies[i] ? 100 + i : null })),
     versions: bodies.flatMap((body, i) => (body ? [{ id: 100 + i, sectionId: sections[i]!.id, inputId: INPUT_ID, action: "manual_edit", body, bodyHash: bodyHashOf(body), flags: [] }] : [])),
     budget, currentBudgetId: budget?.id ?? null, signoffs: [], handChecks: [], documents: [],

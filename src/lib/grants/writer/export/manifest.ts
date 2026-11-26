@@ -43,6 +43,7 @@ export type ExportRows = {
   inputId: number;
   input: WriterInputV1; // the manifest's input, parsed
   inputCurrent: boolean; // the research is current (spec §10.6) when the rows are loaded
+  stage: string; // the application's stage when the rows are loaded (fix round 4, review-fix3.md m-3: how the research is taken then)
   sections: ExportSection[]; // the plan, in order
   versions: ExportVersion[]; // the versions the manifest names, as stored
   budget: { id: number; lines: ExportBudgetLine[] } | null; // the manifest's budget, its lines in order

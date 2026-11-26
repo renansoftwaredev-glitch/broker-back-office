@@ -22,6 +22,7 @@ import { checklistBlocks } from "./checklist";
 import type { DocBlock } from "./docx";
 import { evidenceIndexBlocks, sourceLines, sourcesOf } from "./evidence-index";
 import { type ExportRows, type ExportVersion, isTestData, legalNameOf, type Manifest, RENDERER_VERSION } from "./manifest";
+import { researchChangedWords } from "../guide/words";
 import { unprintable } from "./pdf";
 
 export type IntegrityFailure = { rule: string; sectionId?: number; sentenceId?: number; detail: string };
@@ -63,7 +64,7 @@ export function integrityReport(m: Manifest, rows: ExportRows): { ok: boolean; f
   if (m.dataOrigin !== rows.dataOrigin) add("origin_mismatch", "The export's data origin is not the proposal's.");
   if (m.purpose === "client_package" && isTestData(m, rows)) add("test_data", "Test data cannot be released to the client or exported as a client package.");
   if (legalNameOf(input) === null) add("applicant_unknown", "The applicant's legal name is not a confirmed fact yet. Confirm it on the client's profile.");
-  if (!rows.inputCurrent) add("input_stale", "The research changed. Take the new research to go on.");
+  if (!rows.inputCurrent) add("input_stale", researchChangedWords(rows.stage));
 
   // each named version is one stored version of one section of the plan, and the rows hold no other
   const sectionIds = new Set(rows.sections.map((s) => s.id));

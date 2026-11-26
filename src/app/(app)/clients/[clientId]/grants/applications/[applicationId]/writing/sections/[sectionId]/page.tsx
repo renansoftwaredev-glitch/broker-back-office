@@ -26,6 +26,7 @@ import { getWriting, loadAiScope, loadBudget, loadPacket, loadResearchNote, load
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
+import { researchChangedWords } from "@/lib/grants/writer/guide/words";
 import { aiTextKept } from "@/lib/grants/writer/status";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -47,7 +48,6 @@ export async function generateMetadata({ params }: Props) {
 }
 
 // Global constraints, fixed words
-const CHANGED = "The research changed. Take the new research to go on.";
 const REVIEW_ONLY = "Write this section by hand. This funder's rule does not allow AI-written text.";
 // Ruling T11-c: why a guided edit was refused, in plain words; the text stays as it was
 const REFUSED: Readonly<Record<string, string>> = {
@@ -189,7 +189,7 @@ export default async function SectionPage({ params, searchParams }: Props) {
       {changed && <ResearchNote clientId={client.id} applicationId={app.id} note={changed} />}
       {leftBehind && WRITING_STAGES.includes(app.stage) && (locked
         ? note(<p>This section&apos;s AI-drafted text stayed on the earlier research: it cannot move to the new research {kept}. Start it over by hand to go on.</p>)
-        : note(<><p>{CHANGED}</p>{drafting && <TakeResearch clientId={client.id} applicationId={app.id} />}</>))}
+        : note(<><p>{researchChangedWords(app.stage)}</p>{drafting && <TakeResearch clientId={client.id} applicationId={app.id} />}</>))}
       {!full && note(
         <>
           <p>{scope.rule === "prohibited" || scope.rule === "no_substantial_ai" ? REVIEW_ONLY : CODE_MESSAGES.GR046}</p>
