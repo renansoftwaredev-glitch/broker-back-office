@@ -19,7 +19,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
 import { getWorkspace } from "@/lib/grants/data";
-import { releasedPackageOf } from "@/lib/grants/ops/snapshot";
+import { releaseUse } from "@/lib/grants/ops/snapshot";
 import { releasedVersionWords } from "@/lib/grants/ops/words";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
 import { checklistBlocks, OPENING } from "@/lib/grants/writer/export/checklist";
@@ -118,8 +118,7 @@ export default async function ApprovePage({ params }: Props) {
     .eq("application_id", app.id).order("version_no", { ascending: false }), "load the versions") : [];
   const version = releasedFile && (versions.find((v) => v.export_ref === releasedFile.id) ?? null);
   // fix round 1 (M6): the button on the application page that uses it, while it is there (fix round 2, M-f: never once a file uploaded since is the newest)
-  const usable = releasedFile !== null && releasedPackageOf(releasedFile, versions, versions.find((v) => v.status !== "superseded" && v.status !== "withdrawn") ?? null) !== null;
-  const use = app.stage !== "client_review" || snapshot.outside || snapshot.ineligible || !usable ? "none" : workspace?.archived ? "archived" : "button";
+  const use = releaseUse({ stage: app.stage, outside: snapshot.outside === true, ineligible: snapshot.ineligible === true, archived: workspace?.archived === true }, releasedFile, versions);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const admin = canManageBilling(roles, client.agency_id);
   const steps = writerGuide(snapshot);

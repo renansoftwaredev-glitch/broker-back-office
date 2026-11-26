@@ -11,7 +11,7 @@ import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { approvalStatement, clientFingerprint } from "@/lib/grants/ops/approval";
 import type { FunderEventKind, MilestoneKind, PackageKind, VersionStatus } from "@/lib/grants/ops/contract";
 import { opsNextStep, planAhead, type Stage } from "@/lib/grants/ops/next-step";
-import { loadOps, type OpsData } from "@/lib/grants/ops/snapshot";
+import { loadOps, type OpsData, rewriteOf } from "@/lib/grants/ops/snapshot";
 import { FunderResearchChecklistSource } from "@/lib/grants/ops/sources/checklist-source";
 import { httpsUrl } from "@/lib/grants/search";
 import { EVENT_WORDS, milestoneWords } from "@/lib/grants/ops/words";
@@ -24,7 +24,7 @@ import type { Option } from "./ops-form";
 import { OutcomeSection } from "./outcome-section";
 import { SubmissionSection } from "./submission-section";
 import { type MilestoneView, TeamDates } from "./team-dates";
-import { type RewriteView, VersionsSection } from "./versions-section";
+import { VersionsSection } from "./versions-section";
 import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
 
 // Grant platform Phase 5 Task 11 (spec §9, §10; contract C-3): the application page's operations sections, read under the caller's row-level
@@ -126,8 +126,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
       })
     : null;
   // bridge B4 (fix round 1, I3, I5): after a release, what sends staff back to the writing (its control on the Writing page)
-  const rewrite: RewriteView | null = ineligible || !s.releasedHere || s.releasedPackage?.next ? null
-    : !current ? (s.withdrawnSource === "outside_upload" ? "upload_withdrawn" : "withdrawn") : !fromRelease ? null : s.approval.state === "changes_requested" ? "changes" : current.status === "fingerprinting" ? "unchecked" : null;
+  const rewrite = rewriteOf(s, ineligible, current);
   const versionNo = new Map(data.versions.map((v) => [v.id, v.version_no]));
   const signingIds = current ? data.requests.filter((r) => r.version_id === current.id).map((r) => r.signing_request_id) : [];
   const signing = signingIds.length === 0 ? [] : rows(await supabase.from("signing_requests").select("id, contact_id, status, sent_at, signed_at").eq("client_id", clientId).in("id", signingIds)

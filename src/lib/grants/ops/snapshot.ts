@@ -103,7 +103,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     deadline,
     releasedPackage: releasedPackageOf(released, versions, current),
     releasedHere: released !== null,
-    withdrawnSource: current ? null : ((versions.find((v) => v.status === "withdrawn")?.source ?? null) as OpsSnapshot["withdrawnSource"]),
+    withdrawnSource: withdrawnSourceOf(versions, current),
   };
   return {
     snapshot, app, record, deadline, reachable: [...reachable], items: itemRows, milestones: milestoneRows, tasks: taskById, versions, current, approvals,
@@ -118,6 +118,31 @@ export function releasedPackageOf(released: { id: number; consumed_at: string | 
   current: { created_at: string } | null): OpsSnapshot["releasedPackage"] {
   if (!released?.consumed_at || versions.some((v) => v.export_ref === released.id)) return null;
   return current === null || Date.parse(current.created_at) < Date.parse(released.consumed_at) ? { exportId: released.id, next: true } : null;
+}
+
+/** Fix round 2 (M-e), pure: what was withdrawn, the newest withdrawn version's source (`versions` newest first), while no version is current. */
+export const withdrawnSourceOf = (versions: readonly { status: string; source: string }[], current: unknown): OpsSnapshot["withdrawnSource"] =>
+  current ? null : ((versions.find((v) => v.status === "withdrawn")?.source ?? null) as OpsSnapshot["withdrawnSource"]);
+
+/** Why the released package is changed in the writing and released again: the client asked for changes, its version was withdrawn (or, M-e, the file
+ *  uploaded by hand after it), or its stored file is not checked. */
+export type RewriteView = "changes" | "withdrawn" | "upload_withdrawn" | "unchecked";
+/** Bridge B4 (fix round 1, I3, I5), pure: after a release, what sends staff back to the writing (its control on the Writing page); none for an ineligible
+ *  application, before a release, while the release comes next, or for a version in force that is not the release's. */
+export function rewriteOf(s: OpsSnapshot, ineligible: boolean, current: { source: string; status: string } | null): RewriteView | null {
+  if (ineligible || !s.releasedHere || s.releasedPackage?.next) return null;
+  if (!current) return s.withdrawnSource === "outside_upload" ? "upload_withdrawn" : "withdrawn";
+  if (current.source !== "platform_export") return null;
+  return s.approval.state === "changes_requested" ? "changes" : current.status === "fingerprinting" ? "unchecked" : null;
+}
+
+/** The Release page's "Use the released package" (fix round 1, M6): the button while it is there; none off client review, on the outside track, for an
+ *  ineligible application or once no release comes next (fix round 2, M-f: a version registered at or after it, releasedPackageOf); archived in an
+ *  archived workspace. `versions` newest first. */
+export function releaseUse(a: { stage: string; outside: boolean; ineligible: boolean; archived: boolean }, released: { id: number; consumed_at: string | null } | null,
+  versions: readonly { export_ref: number | null; status: string; created_at: string }[]): "button" | "archived" | "none" {
+  const usable = released !== null && releasedPackageOf(released, versions, versions.find((v) => v.status !== "superseded" && v.status !== "withdrawn") ?? null) !== null;
+  return a.stage !== "client_review" || a.outside || a.ineligible || !usable ? "none" : a.archived ? "archived" : "button";
 }
 
 type Superseding = { id: number; supersedes_id: number | null };

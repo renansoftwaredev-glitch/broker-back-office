@@ -29,9 +29,7 @@ export type VersionView = {
 };
 export type ApprovalView = { id: number; words: string; note: string | null; inForce: boolean; testData: boolean };
 export type SigningView = { requestId: number; words: string; signed: boolean };
-/** Why the released package is changed in the writing and released again: the client asked for changes, its version was withdrawn (or, M-e, the file
- *  uploaded by hand after it), or its stored file is not checked. */
-export type RewriteView = "changes" | "withdrawn" | "upload_withdrawn" | "unchecked";
+import type { RewriteView } from "@/lib/grants/ops/snapshot"; // why the released package is changed in the writing and released again (rewriteOf)
 
 const STATUS: Record<VersionStatus, string> = {
   fingerprinting: "Being checked", registered: "Waiting for the agency's approval", internal_approved: "Approved inside the agency",

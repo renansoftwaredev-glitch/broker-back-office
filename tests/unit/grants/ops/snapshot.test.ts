@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/data/team", () => ({ getClientTeam: async () => [] }));
 
-import { releasedPackageOf, shapeOps } from "@/lib/grants/ops/snapshot";
+import { releasedPackageOf, releaseUse, rewriteOf, shapeOps, withdrawnSourceOf } from "@/lib/grants/ops/snapshot";
+import type { OpsSnapshot } from "@/lib/grants/ops/contract";
 
 const OWNER = "11111111-1111-1111-1111-111111111111";
 const STAFF = "22222222-2222-2222-2222-222222222222";
@@ -68,5 +69,53 @@ describe("releasedPackageOf", () => {
     const after = version({ created_at: "2026-11-25T12:00:01+00:00" });
     expect(releasedPackageOf(package1, [after], after)).toBeNull(); // as grant_release_export refuses it
     expect(releasedPackageOf(package1, [after], null)).toEqual({ exportId: 9, next: true }); // until that file is withdrawn: then none is current
+  });
+});
+
+// fix round 3 (ruling 3): the Release page's "Use the released package"
+describe("releaseUse", () => {
+  const released = { id: 9, consumed_at: "2026-11-25T12:00:00.000000+00:00" };
+  const at = { stage: "client_review", outside: false, ineligible: false, archived: false };
+  const upload = (created_at: string, status = "fingerprinting") => ({ export_ref: null, status, created_at });
+  it("names no button once a file uploaded by hand at or after the release is the newest version (fix round 2, M-f)", () => {
+    expect(releaseUse(at, released, [upload("2026-11-25T12:00:01+00:00")])).toBe("none");
+    expect(releaseUse(at, released, [upload("2026-11-25T12:00:00+00:00")])).toBe("none"); // at the release itself
+  });
+  it("names the button before any version, after an earlier one or once the later upload is withdrawn; none once the release is a version", () => {
+    expect(releaseUse(at, released, [])).toBe("button");
+    expect(releaseUse(at, released, [upload("2026-11-25T11:00:00+00:00")])).toBe("button");
+    expect(releaseUse(at, released, [upload("2026-11-25T12:00:01+00:00", "withdrawn")])).toBe("button");
+    expect(releaseUse(at, released, [{ export_ref: 9, status: "superseded", created_at: "2026-11-25T12:00:01+00:00" }])).toBe("none"); // used already
+  });
+  it("is none off client review, on the outside track, for an ineligible application or with no release; archived in an archived workspace", () => {
+    for (const over of [{ stage: "drafting" }, { outside: true }, { ineligible: true }]) expect(releaseUse({ ...at, ...over }, released, []), JSON.stringify(over)).toBe("none");
+    expect(releaseUse(at, null, [])).toBe("none");
+    expect(releaseUse({ ...at, archived: true }, released, [])).toBe("archived");
+  });
+});
+
+// fix round 3 (m9): what was withdrawn after a release, and what sends staff back to the writing
+describe("withdrawnSourceOf and rewriteOf", () => {
+  const withdrawn = (source: string) => ({ status: "withdrawn", source });
+  it("names the newest withdrawn version's source while no version is current (fix round 2, M-e)", () => {
+    expect(withdrawnSourceOf([withdrawn("outside_upload"), withdrawn("platform_export")], null)).toBe("outside_upload");
+    expect(withdrawnSourceOf([{ status: "superseded", source: "outside_upload" }, withdrawn("platform_export")], null)).toBe("platform_export");
+    expect(withdrawnSourceOf([withdrawn("outside_upload")], { id: 3 })).toBeNull();
+    expect(withdrawnSourceOf([], null)).toBeNull();
+  });
+  const s = (over: Partial<OpsSnapshot>) => ({ releasedHere: true, releasedPackage: null, withdrawnSource: null, approval: { state: "none", approvalId: null }, ...over }) as OpsSnapshot;
+  const fromRelease = { source: "platform_export", status: "internal_approved" };
+  it("sends the writing back after a withdrawn upload, a withdrawn release, changes asked for or a file not checked", () => {
+    expect(rewriteOf(s({ withdrawnSource: "outside_upload" }), false, null)).toBe("upload_withdrawn");
+    expect(rewriteOf(s({ withdrawnSource: "platform_export" }), false, null)).toBe("withdrawn");
+    expect(rewriteOf(s({ approval: { state: "changes_requested", approvalId: 4 } }), false, fromRelease)).toBe("changes");
+    expect(rewriteOf(s({}), false, { ...fromRelease, status: "fingerprinting" })).toBe("unchecked");
+  });
+  it("sends nothing back for an ineligible application, before a release, while the release is the next version, or for an upload in force", () => {
+    expect(rewriteOf(s({ withdrawnSource: "outside_upload" }), true, null)).toBeNull();
+    expect(rewriteOf(s({ releasedHere: false }), false, null)).toBeNull();
+    expect(rewriteOf(s({ releasedPackage: { exportId: 9, next: true } }), false, null)).toBeNull();
+    expect(rewriteOf(s({ approval: { state: "changes_requested", approvalId: 4 } }), false, { source: "outside_upload", status: "internal_approved" })).toBeNull();
+    expect(rewriteOf(s({}), false, fromRelease)).toBeNull();
   });
 });
