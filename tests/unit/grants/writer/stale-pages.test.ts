@@ -122,7 +122,7 @@ describe.each([
     currency.current = false;
     (data.found as { app: { stage: string } }).app.stage = "internal_review";
     const html = await render(page as never);
-    expect(textOf(html)).toContain(CHANGED);
+    expect(textOf(html)).toContain("The research changed. Send the writing back to drafting first, then take the new research there."); // M-j
     expect(html).toContain('href="/clients/7/grants/applications/5/writing#send-back"');
     expect(buttons(html).map(([n]) => n)).not.toContain("Take the new research");
   });

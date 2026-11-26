@@ -40,6 +40,7 @@ export const EDITED = "Type of organization: LLC"; // the entity type fact's cla
 export const FRAMING = "This section describes the proposed work and why it matters.";
 export const FACT_SENTENCE = "The applicant is an LLC by its type of organization.";
 export const CHANGED = "The research changed. Take the new research to go on.";
+export const CHANGED_AT_REVIEW = "The research changed. Send the writing back to drafting first, then take the new research there."; // fix round 2, M-j
 export const GR100 = "The research for this application is not ready for writing. Open the Strategy page to see what is missing.";
 export const ASK = "This will use part of this month's AI allowance. Continue?";
 export const TEST_MARK = "TEST DATA. NOT FOR SUBMISSION.";

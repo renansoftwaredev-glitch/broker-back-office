@@ -182,7 +182,7 @@ describe("writerGuide (spec §17)", () => {
     expect(current(writerGuide({ ...PLANNED, input: { current: false } }))[0])
       .toMatchObject({ n: 14, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Take the new research", href: `${base}/writing#take-research` } });
     expect(current(writerGuide({ ...IN_REVIEW, input: { current: false } }))[0])
-      .toMatchObject({ n: 17, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
+      .toMatchObject({ n: 17, blockedBy: WRITER_WORDS.researchChangedAtReview, action: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
     // fix round 1 (release loops e2e): the way past it is anyone's, so the step never names an owner or admin, or the client, for it
     for (const s of [IN_REVIEW, CHECKED, { ...BUDGET_ASK, stage: "drafting" }]) {
       expect(current(writerGuide({ ...s, input: { current: false } }))[0]!.who, s.stage).toBe("you");
@@ -242,6 +242,10 @@ describe("writerGuide (spec §17)", () => {
       expect(researchNote(s)).toEqual({ words: at.blockedBy, way: at.action });
     }
     expect(researchNote({ ...changed, blocked: { block: "brief_stale", way: null, words: null } })?.way).toEqual({ label: "Open the application", href: base });
+    // fix round 2 (M-j): at our own review nothing holds it back, and the words say first what the link does (as the approval's notice, M9)
+    expect(researchNote({ ...changed, stage: "internal_review" })).toEqual({ words: "The research changed. Send the writing back to drafting first, then take the new research there.",
+      way: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
+    expect(researchNote(changed)?.words).toBe("The research changed. Take the new research to go on.");
     expect(researchNote(PLANNED)).toBeNull(); // current research
     expect(researchNote({ ...READY, input: null })).toBeNull(); // not started
     const NOTE = "Something the brief rests on changed after the client package was made. If it matters, send the writing back to drafting.";

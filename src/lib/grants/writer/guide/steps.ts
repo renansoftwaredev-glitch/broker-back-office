@@ -68,7 +68,8 @@ export function researchNote(s: Pick<WriterSnapshot, "base" | "stage" | "outside
   const sendBack = { label: W.actions.sendBack, href: `${s.base}/writing#send-back` };
   if (beingWritten(s)) {
     return s.blocked ? { words: s.blocked.words ?? (W.held as Partial<Record<PacketBlock, string>>)[s.blocked.block] ?? PACKET_BLOCK_WORDS[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
-      : { words: W.researchChanged, way: s.stage === "drafting" ? { label: W.actions.takeResearch, href: `${s.base}/writing#take-research` } : sendBack };
+      : s.stage === "drafting" ? { words: W.researchChanged, way: { label: W.actions.takeResearch, href: `${s.base}/writing#take-research` } }
+      : { words: W.researchChangedAtReview, way: sendBack };
   }
   if (!s.changedAfterRelease) return null;
   return { words: s.changedAfterRelease, way: s.stage === "client_review" ? sendBack : { label: W.actions.versions, href: `${s.base}#ops-versions` } };

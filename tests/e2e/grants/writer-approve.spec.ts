@@ -215,7 +215,8 @@ test.describe.serial("grant writer guide and release", () => {
     const input = `(select p.input_id from public.grant_proposals p where p.id = ${proposal()})`;
     sql(`update public.grant_writer_inputs set superseded_at = now() where id = ${input}`);
     await open(page, `${writing()}/approve`);
-    await expect(page.getByRole("note").filter({ hasText: "The research changed. Take the new research to go on." })).toBeVisible();
+    // fix round 2 (M-j): at our own review the words say first what the link does
+    await expect(page.getByRole("note").filter({ hasText: "The research changed. Send the writing back to drafting first, then take the new research there." })).toBeVisible();
     await expect(page.getByRole("link", { name: "Send back to drafting" })).toHaveAttribute("href", `${writing()}#send-back`);
     await expect(points.getByRole("form", { name: "Record the review" })).toBeHidden();
     await expect(points.getByRole("list", { name: "Points for a grant professional" })).toContainText("Not covered yet");

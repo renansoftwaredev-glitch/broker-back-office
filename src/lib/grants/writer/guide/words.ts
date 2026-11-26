@@ -76,6 +76,8 @@ export const WRITER_WORDS = {
     "Internal practice score: P of Q points assessed. R points not judged. This is our reviewer's reading of the draft against the funder's published criteria. It is not the funder's score and does not predict the funder's decision.",
   dropped: "N sentences were removed because they could not be traced to a source.",
   researchChanged: "The research changed. Take the new research to go on.",
+  // Phase 5 bridge B6, fix round 2 (M-j): at our own review the research is taken after the send-back (grant_writing_input_move), as the approval's notice says
+  researchChangedAtReview: "The research changed. Send the writing back to drafting first, then take the new research there.",
   reviewOnly: "Write this section by hand. This funder's rule does not allow AI-written text.",
   // Phase 5 bridge B6-c: the research changed while Phase 3 holds it back; what comes first (its step is the way), then the take. What eligibility needs,
   // and a closed grant, are said in the guide's own step's words (WriterSnapshot.blocked.words).
