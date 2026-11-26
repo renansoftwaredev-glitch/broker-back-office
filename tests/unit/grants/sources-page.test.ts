@@ -162,4 +162,12 @@ describe("failureWords", () => {
     expect(failureWords("recheck", "test_set_aside")).toMatchObject({ cause: "A test run set it aside.", next: "Nothing to do: it was test data." });
     expect(failureWords("build_brief", "something_new")).toMatchObject({ cause: "It stopped on an error with no plain words yet.", next: "Build the brief again on its Strategy page. If it keeps failing, contact support." });
   });
+  // fix round 7 (review-fix6.md m-1): a run whose listings match none of the stored records waits for the platform team, never for the next daily sync
+  it("a run whose ids changed: the platform team checks the reader, on SAM.gov and the portal alike", () => {
+    for (const kind of ["sync_sam", "sync_ca_portal"]) {
+      expect(failureWords(kind, "ids_changed"), kind).toEqual({ job: kind === "sync_sam" ? "SAM.gov sync" : "California Grants Portal sync",
+        cause: "The source's listings match none of its stored records.", next: "Ask the platform team to check this source's reader." });
+    }
+    expect(errorWords("ids_changed")).toBe("the source's listings match none of its stored records");
+  });
 });

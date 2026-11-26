@@ -132,6 +132,7 @@ const ERROR_WORDS: Readonly<Record<string, string>> = {
   quota_exceeded: "the daily call limit was reached",
   too_many_pages: "the source lists more pages than the daily sync reads",
   shape: "the source's answer changed shape",
+  ids_changed: "the source's listings match none of its stored records", // fix round 7 (review-fix6.md m-1): runSucceeded
   api_error: "the source answered with an error",
   timeout: "the source did not answer in time",
   network: "the source could not be reached",
@@ -204,6 +205,7 @@ const CODE_NEXT: Readonly<Record<string, string>> = {
   "sync_sam:too_many_pages": "A SAM.gov role raises the number of pages read: see SAM.gov's setup above.",
   "sync_ca_portal:too_many_pages": "The grants on the pages read are kept. Reading more pages is a change to the sync: contact support.",
   source_not_approved: "The platform owner approves its terms on its card above. Nothing is read from it until then.", test_set_aside: "Nothing to do: it was test data.",
+  ids_changed: "Ask the platform team to check this source's reader.", // fix round 7 (m-1): the next daily sync fails the same way until then
 };
 const SUPPORT = "If it keeps failing, contact support.";
 export function failureWords(kind: string, code: string | null): { job: string; cause: string; next: string } {
