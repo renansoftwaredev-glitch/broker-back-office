@@ -105,6 +105,8 @@ export async function registerVersion(input: {
 
 const releasedSchema = z.object({ applicationId: recordId(), exportId: recordId() });
 const PACKAGE_NOT_LAST = "This package is not the one released last, or the application is no longer at client review. Open the application again.";
+// fix round 4 (review-fix3.md m-5): the one refusal (private.grant_release_export, 20261125004400 M-f) whose own words say what to do
+const NEWER_UPLOAD = "A file uploaded after this package was released is the newest version.";
 
 // "Use the released package" (bridge B4, B4-c): the released client package whose registration failed becomes the application's newest version,
 // fingerprinted and approved inside the agency (versionFromRelease), with the release's note when the person pressing wrote it: another owner or admin
@@ -126,8 +128,8 @@ export async function registerReleasedPackage(input: { applicationId: number; ex
     const { error, ...result } = await versionFromRelease(supabase, data.applicationId, data.exportId, note);
     refresh();
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
-    // fix round 3 (m4): which package, in the database's own words (another release came after it, or a file uploaded since is the newest version)
-    if (error?.code === "22023" && error.hint === "package") throw fail(error.message ?? PACKAGE_NOT_LAST);
+    // fix round 3 (m4), round 4 (m-5): a file uploaded since is the newest version, in the database's own words, which say what to do; else open it again
+    if (error?.code === "22023" && error.hint === "package" && error.message?.startsWith(NEWER_UPLOAD)) throw fail(error.message);
     if (error?.code === "22023") throw fail(PACKAGE_NOT_LAST);
     if (error) throw dbFailure(error, "use the released package"); // GR004, GR014
     return { ok: true, data: result };
