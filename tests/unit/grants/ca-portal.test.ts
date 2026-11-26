@@ -114,8 +114,9 @@ describe("caPortal().page", () => {
   it("asks for one page by limit and offset, and maps it: total, rows, and the rows it could not store counted", async () => {
     const seen: string[] = [];
     const result = await caPortal({ fetchImpl: serve(seen) }).page(0);
-    // M-3: sorted by _id, so the page boundaries hold (CKAN's default order, stated)
-    expect(seen).toEqual(["http://127.0.0.1:9/api/3/action/datastore_search?resource_id=111c8c88-21f6-453c-ae2c-b4785a0624f5&limit=100&offset=0&sort=_id TrifectaCRM-grants/1.0"]);
+    // M-3: sorted, so the page boundaries hold; fix round 6 (review-fix5.md m-1): by PortalID, the portal's own id, which a reload that renumbers
+    // the datastore's _id keeps (_id only orders rows that share one)
+    expect(seen).toEqual(["http://127.0.0.1:9/api/3/action/datastore_search?resource_id=111c8c88-21f6-453c-ae2c-b4785a0624f5&limit=100&offset=0&sort=PortalID%2C+_id TrifectaCRM-grants/1.0"]);
     expect(result.total).toBe(2035);
     expect(result.rows).toHaveLength(97);
     expect(result.skipped).toBe(3); // http official pages: the record needs an https one

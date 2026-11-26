@@ -2,7 +2,7 @@
 // CA_GRANTS_BASE_URL set to its url (tests only; refused in production), the sync's GET /api/3/action/datastore_search comes here and is
 // answered as the portal answered the recorded page (tests/fixtures/grants/ca-portal/page-1.json, LIVE CHECK 6): `rows` is every row the
 // stand-in holds (the recorded page's 100 to start; a test edits it between runs), served by the request's limit and offset with total = how
-// many it holds, in _id order when the request sorts by _id (Task 45 fix round 1, M-3) and in the order held otherwise. A request for another resource gets CKAN's not-found answer. Each request is recorded with the time it came in (`at`, epoch
+// many it holds, in the order of the fields the request sorts by (Task 45 fix round 1, M-3; fix round 6, m-1: PortalID, then _id) and in the order held otherwise. A request for another resource gets CKAN's not-found answer. Each request is recorded with the time it came in (`at`, epoch
 // ms). `failing`: while above 0, each request is answered 500 (with Retry-After 0, so the client's own retries do not wait) and counts it
 // down; Infinity fails every one.
 import { readFileSync } from "node:fs";
@@ -47,7 +47,9 @@ export async function startCaPortalMock(): Promise<CaPortalMock> {
     }
     const limit = Number(url.searchParams.get("limit") ?? 100);
     const offset = Number(url.searchParams.get("offset") ?? 0);
-    const ordered = url.searchParams.get("sort") === "_id" ? [...mock.rows].sort((a, b) => Number(a._id) - Number(b._id)) : mock.rows;
+    // CKAN's sort: field names, comma separated, ascending (fix round 6, review-fix5.md m-1: the sync's PortalID then _id)
+    const keys = (url.searchParams.get("sort") ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+    const ordered = keys.length > 0 ? [...mock.rows].sort((a, b) => keys.reduce((d, k) => d || Number(a[k]) - Number(b[k]), 0)) : mock.rows;
     send(200, { ...page, result: { ...page.result, limit, offset, total: mock.rows.length, records: structuredClone(ordered.slice(offset, offset + limit)) } });
   });
   await new Promise<void>((resolve) => holder.server!.listen(0, "127.0.0.1", resolve));

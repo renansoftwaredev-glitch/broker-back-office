@@ -120,8 +120,9 @@ export function caPortal(opts: { fetchImpl?: typeof fetch } = {}) {
   return {
     async page(offset: number, deadline?: number): Promise<{ rows: CaRow[]; total: number; skipped: number; ids: (string | null)[] }> {
       if (!Number.isSafeInteger(offset) || offset < 0 || offset % CA_PAGE_SIZE !== 0) throw new RangeError("Offsets are whole pages from 0.");
-      // M-3: sorted by _id (CKAN's default, stated), so a page's boundary never depends on the store's order
-      const query = new URLSearchParams({ resource_id: RESOURCE, limit: String(CA_PAGE_SIZE), offset: String(offset), sort: "_id" });
+      // M-3: sorted, so a page's boundary never depends on the store's order; fix round 6 (review-fix5.md m-1): by PortalID (CKAN's sort takes field
+      // names), which a daily reload that renumbers _id keeps, so a run's pages never pass a row over; _id orders only rows that share a PortalID
+      const query = new URLSearchParams({ resource_id: RESOURCE, limit: String(CA_PAGE_SIZE), offset: String(offset), sort: "PortalID, _id" });
       // the override is refused in production when set (Task 89)
       const body = await callSource("ca_grants", `${testBase("CA_GRANTS_BASE_URL") ?? ORIGIN}/api/3/action/datastore_search?${query}`, { method: "GET", headers: HEADERS }, {
         timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl,
