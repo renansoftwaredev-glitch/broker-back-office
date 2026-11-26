@@ -126,6 +126,8 @@ export async function registerReleasedPackage(input: { applicationId: number; ex
     const { error, ...result } = await versionFromRelease(supabase, data.applicationId, data.exportId, note);
     refresh();
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    // fix round 3 (m4): which package, in the database's own words (another release came after it, or a file uploaded since is the newest version)
+    if (error?.code === "22023" && error.hint === "package") throw fail(error.message ?? PACKAGE_NOT_LAST);
     if (error?.code === "22023") throw fail(PACKAGE_NOT_LAST);
     if (error) throw dbFailure(error, "use the released package"); // GR004, GR014
     return { ok: true, data: result };

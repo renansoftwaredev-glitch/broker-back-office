@@ -77,7 +77,7 @@ export type ReleasedVersion = { version: "approved" | "registered" | "pending"; 
 // "pending" when no version was made (with the database's error, for a caller that says its own words), "registered" when the version exists but
 // its file could not be checked or its approval was refused, with the words that say what is left to do.
 export async function versionFromRelease(supabase: Supabase, applicationId: number, exportId: number, note: string | null)
-  : Promise<ReleasedVersion & { error?: { code?: string } }> {
+  : Promise<ReleasedVersion & { error?: { code?: string; hint?: string; message?: string } }> {
   const { data: versionId, error } = await supabase.rpc("grant_version_from_release", { p_application_id: applicationId, p_export_id: exportId });
   if (error) {
     console.error("grant release: could not register the package", { applicationId, exportId, code: error.code });

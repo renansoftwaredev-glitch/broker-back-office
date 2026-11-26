@@ -3,7 +3,7 @@
 // (operation = select, insert, update, upsert or delete) or "rpc.<function name>".
 // Filters (.eq, .in, .order, ...) are recorded and otherwise ignored: the test decides what comes back.
 
-export type DbError = { code?: string; message?: string };
+export type DbError = { code?: string; message?: string; hint?: string | null };
 export type Result = { data: unknown; error: DbError | null; count?: number };
 export type Call = { key: string; payload?: unknown; options?: unknown; filters: unknown[][] };
 

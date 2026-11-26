@@ -44,6 +44,10 @@ test("registerReleasedPackage: each refusal in words that fit it", async () => {
   expect(await use()).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
   fake.fail("rpc.grant_version_from_release", failure("22023", "raw"));
   expect(await use()).toEqual({ ok: false, error: "This package is not the one released last, or the application is no longer at client review. Open the application again." });
+  // fix round 3 (m4): which package, in the database's own words (a file uploaded since is the newest version, or another release came after)
+  const newer = "A file uploaded after this package was released is the newest version. To use the released package instead, withdraw that version first.";
+  fake.fail("rpc.grant_version_from_release", { ...failure("22023", newer), hint: "package" });
+  expect(await use()).toEqual({ ok: false, error: newer });
   fake.fail("rpc.grant_version_from_release", failure("42501", "raw"));
   expect(await use()).toEqual({ ok: false, error: "This grant application was not found. Open the workspace's applications again." });
 });
