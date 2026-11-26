@@ -33,7 +33,7 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
   findings: FindingRow[];
   facts: ReadonlyMap<number, CitedFact>;
   checkedStates: ReadonlyMap<number, string>;
-  links: { workspace: string; requirements: string };
+  links: { workspace: string; requirements: string; grant: string };
 }) {
   return (
     <DataList

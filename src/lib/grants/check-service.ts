@@ -181,6 +181,13 @@ function got<T>(result: Result<T>, what: string): T {
   return data;
 }
 
+/** The agency's requirement reviews of a grant as a check reads them: the newest 20 (fix round 2, M-i: the pages' "could answer differently" reads these
+ *  too, so it compares like with like). */
+export function loadCheckReviews(db: Admin | Supabase, opportunityId: number, agencyId: number) {
+  return db.from("grant_requirement_reviews").select(REVIEW_COLUMNS).eq("opportunity_id", opportunityId).eq("owner_agency_id", agencyId)
+    .order("reviewed_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20).then((r) => got(r, "read the requirement reviews"));
+}
+
 // What the sync recorded on the record since the application's previous check read its data, newest first (the first check: everything).
 async function changesSince(db: Admin | Supabase, opportunityId: number, previousCheckId: number | null): Promise<{ fields: string[]; detected_at: string }[]> {
   let query = db.from("grant_opportunity_changes").select("fields, detected_at").eq("opportunity_id", opportunityId);
@@ -210,8 +217,7 @@ export async function runCheck(db: Admin, applicationId: number, trigger: CheckT
   const [rules, reviews, facts, changes] = await Promise.all([
     db.from("grant_requirements").select(RULE_COLUMNS).eq("opportunity_id", record.id).neq("review_state", "rejected")
       .or(`owner_agency_id.is.null,owner_agency_id.eq.${client.agency_id}`).order("id").then((r) => got(r, "read the grant's rules")),
-    db.from("grant_requirement_reviews").select(REVIEW_COLUMNS).eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
-      .order("reviewed_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20).then((r) => got(r, "read the requirement reviews")),
+    loadCheckReviews(db, record.id, client.agency_id),
     allRows((from, to) => db.from("grant_facts").select(ENGINE_FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
     trigger === "opportunity_change" ? changesSince(db, record.id, app.latest_check_id) : [],
   ]);

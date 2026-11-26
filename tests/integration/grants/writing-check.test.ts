@@ -3,21 +3,50 @@
 // through Phase 3's packet, and the customers' list read). A live grant with a hard rule judged by hand; the customer's fact is edited while the application
 // is drafted. The step says the check is running while one waits; then what the check lists, who settles it and where, as staff record a new judgement and
 // an owner confirms it; "Check eligibility again" only when a check now would answer differently with none waiting (the grant's record went stale and was
-// read again); and Withdraw alone on a closed grant. The record is a synthetic live Grants.gov row, removed at the end. No model.
+// read again); and Withdraw alone on a closed grant. The record is a synthetic live Grants.gov row, removed at the end. No model. Fix round 2 (I-A): a
+// stale record is read again by what the grant's page does when it opens (detailDue, queueDetailFetch, the worker's fetch_detail), against a Grants.gov
+// stand-in (the connector's grantsGovBackend); no test reaches Grants.gov.
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NOT_FOUND"); } }));
+// React's cache as a render has it (fix round 2, M-h): memoized while `render.scope` is set, passed through outside it, as React does outside a render
+const render = vi.hoisted(() => ({ scope: null as Map<unknown, unknown> | null }));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  cache: <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
+    if (!render.scope) return fn(...args);
+    let at = render.scope;
+    for (const arg of [fn, ...args]) at = (at.get(arg) ?? at.set(arg, new Map()).get(arg)) as Map<unknown, unknown>;
+    if (!at.has("result")) at.set("result", fn(...args));
+    return at.get("result") as R;
+  },
+}));
+// the engine's runs for the writing check (writing-check.ts reads evaluate from here; runCheck uses its own)
+vi.mock("@/lib/grants/check-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/grants/check-service")>();
+  return { ...actual, evaluate: vi.fn(actual.evaluate) };
+});
+// what Grants.gov gives for the record now (null: it no longer has it); nothing here searches
+const gov = vi.hoisted(() => ({ answer: null as Record<string, unknown> | null }));
+vi.mock("@/lib/grants/connectors/grants-gov", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/grants/connectors/grants-gov")>()),
+  grantsGovBackend: () => ({ name: "legacy", fetch: async () => gov.answer, search: async () => { throw new Error("no search in this file"); } }),
+}));
 
 import { startApplication } from "@/lib/actions/grant-applications";
+import { evaluate } from "@/lib/grants/check-service";
 import { decideJudgement, recordJudgement } from "@/lib/actions/grant-judgements";
 import type { Json } from "@/lib/database.types";
 import { loadGuideSnapshot, loadNextSteps } from "@/lib/grants/data";
+import { queueDetailFetch } from "@/lib/grants/detail-fetch";
+import { getWriterPacket, packetIsCurrent } from "@/lib/grants/handoff/packet";
 import { guideFor, nextStep } from "@/lib/grants/guide/steps";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
+import { detailDue } from "@/lib/grants/search";
 import { reviewSentences } from "@/lib/grants/sentences";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "../db";
 
@@ -34,6 +63,7 @@ let ruleId = 0;
 let applicationId = 0;
 let factId = 0;
 let app = "";
+let SOURCE: Record<string, unknown> = {}; // the record as Grants.gov gives it
 
 const as = (member: Member) => (session.client = member.client);
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -68,13 +98,11 @@ beforeAll(async () => {
   factId = ok(await owner.client.rpc("grant_fact_add", { p_workspace_id: workspaceId, p_field_key: "entity_type", p_claim: "An LLC", p_value: "llc", p_source: "staff_entry", p_confirm: true,
     p_note: "Checked the state filing" }), "add the fact");
   const url = `https://grants.gov/search-results-detail/${STAMP}-rural`;
-  recordId = ok(await admin.rpc("grant_opportunity_upsert", {
-    p: {
-      source_key: "grants_gov", source_id: `${STAMP}-rural`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: "Rural storefront grant (synthetic)",
-      official_url: url, instruments: ["grant"], source_status: "posted", close_date: inDays(90), close_time_basis: "unknown", applicant_codes: ["22", "23"],
-      eligibility_text: `For-profit businesses may apply. ${RURAL}`, detail: true,
-    } as Json,
-  }), "write the record")[0]!.id;
+  SOURCE = {
+    source_key: "grants_gov", source_id: `${STAMP}-rural`, record_type: "opportunity", title: "Rural storefront grant (synthetic)", official_url: url, instruments: ["grant"],
+    source_status: "posted", close_date: inDays(90), close_time_basis: "unknown", applicant_codes: ["22", "23"], eligibility_text: `For-profit businesses may apply. ${RURAL}`,
+  };
+  recordId = ok(await admin.rpc("grant_opportunity_upsert", { p: { ...SOURCE, data_origin: "live", retrieved_from: "https://api.grants.gov", detail: true } as Json }), "write the record")[0]!.id;
   ruleId = ok(await staff.client.rpc("grant_requirement_add", {
     p_opportunity_id: recordId, p: { agency_id: fx.agencyId, kind: "other", rule: {}, requirement_text: RURAL, citation_url: url, citation_section: "Eligibility" } as Json,
   }), "add the rule");
@@ -141,8 +169,8 @@ it("the check ran: the judgement confirmed before the edit is out of date, so st
   expect(await decision()).toBe("needs_verification");
   const { step, check } = await now();
   expect(check).toMatchObject({ queued: false, outdated: false });
-  expect(step).toMatchObject({ key: "eligibility", title: "Settle what the eligibility check lists", who: "you", action: { label: "Confirm the judgement again", href: `${app}#judge-${ruleId}` },
-    why: "The project must be in a rural area: not settled yet. Next: Confirm the judgement again. Eligibility is checked again by itself after that. Next: the strategy brief, then the new research." });
+  expect(step).toMatchObject({ key: "eligibility", title: "Settle what the eligibility check lists", who: "you", action: { label: "Record a new judgement", href: `${app}#judge-${ruleId}` },
+    why: "The project must be in a rural area: not settled yet. Next: Record a new judgement. Eligibility is checked again by itself after that. Next: the strategy brief, then the new research." });
   // pressing the check again would never end it
   as(staff);
   expect(await startApplication({ workspace_id: workspaceId, opportunity_id: recordId })).toMatchObject({ ok: true, data: { decision: "needs_verification" } });
@@ -165,19 +193,76 @@ it("the new judgement waits for an owner or admin, who is named; once confirmed 
     why: "Something the brief rests on changed while the application was being written: a fact was edited. Build the brief again and have it approved. Next: take the new research on the Writing page." });
 });
 
-it("a record gone stale is an owner's or admin's to see to; read again, the check would answer differently, so Check eligibility again is the step", async () => {
+it("a record gone stale: anyone opens the grant's page, which reads it again; then the check would answer differently, so Check eligibility again is the step", async () => {
   brief("approved");
-  record("last_verified_at = now() - interval '5 days'");
+  record("last_verified_at = now() - interval '5 days', detail_retrieved_at = now() - interval '5 days'"); // as three days without a sync leave it
   as(staff);
   await startApplication({ workspace_id: workspaceId, opportunity_id: recordId });
   expect(await decision()).toBe("needs_verification");
-  expect((await now()).step).toMatchObject({ title: "Settle what the eligibility check lists", who: "owner_or_admin", action: { label: "See what the check lists", href: `${app}#findings-heading` },
+  const grantPage = `/clients/${clientId}/grants/${recordId}`;
+  expect((await now()).step).toMatchObject({ title: "Settle what the eligibility check lists", who: "you", action: { label: "Refresh the record from its source", href: grantPage },
     why: expect.stringContaining("Next: Refresh the record from its source.") });
-  record("last_verified_at = now()"); // the sync read it again, which queues nothing: the record did not change
-  const { step, check } = await now();
+  // what the grant's page does when it opens (page.tsx: detailDue, then queueDetailFetch after the response), and the worker's read (the stand-in)
+  vi.stubEnv("GRANTS_GOV_BASE_URL", "https://api.grants.gov"); // the vendor's own origin: the record read stays live (originFor); the stand-in answers
+  try {
+    ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).is("client_id", null)
+      .select("id"), "set aside the public jobs");
+    const verified = async () => ok(await admin.from("grant_opportunities").select("last_verified_at").eq("id", recordId).single(), "read the record").last_verified_at!;
+    const reads = async () => ok(await admin.from("grant_jobs").select("id").eq("dedupe_key", `fetch_detail:${recordId}`), "read the reads").length;
+    const seen = ok(await staff.client.from("grant_opportunities").select("source_key, data_origin, detail_retrieved_at").eq("id", recordId).single(), "read the record as staff");
+    expect(detailDue(seen, new Date())).toBe(true);
+    // not always: Grants.gov no longer giving the record leaves it as it was, and the page asks once a day (DETAIL_MAX_AGE_HOURS)
+    const before = await verified();
+    gov.answer = null;
+    await queueDetailFetch(recordId);
+    await drain();
+    await queueDetailFetch(recordId);
+    expect([await reads(), await verified()]).toEqual([1, before]);
+    // the next day the page asks again, and Grants.gov gives the record: it is verified now
+    superuserExec(`update public.grant_jobs set created_at = created_at - interval '25 hours' where dedupe_key = 'fetch_detail:${recordId}'`);
+    gov.answer = SOURCE;
+    await queueDetailFetch(recordId);
+    await drain();
+    expect(Date.parse(await verified())).toBeGreaterThan(Date.now() - 60_000);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const { step, check } = await now(); // read again with nothing changed, it queues no check
   expect(check).toMatchObject({ queued: false, outdated: true });
   expect(step).toMatchObject({ key: "eligibility", title: "Check eligibility again", who: "you", action: { label: "Check eligibility again", href: app } });
   expect(await startApplication({ workspace_id: workspaceId, opportunity_id: recordId })).toMatchObject({ ok: true, data: { decision: "eligible" } }); // and it ends it
+});
+
+it("the check is compared with what a check reads (the newest 20 reviews), and a page's readers share one run of the engine (M-i, M-h)", async () => {
+  // twenty newer reviews of other versions of the record push the approved one out of what a check reads (runCheck), so a check answers Needs verification
+  superuserExec(`insert into public.grant_requirement_reviews (owner_agency_id, opportunity_id, content_hash, reviewed_at)
+    select ${fx.agencyId}, ${recordId}, 'other-version-' || n, now() + make_interval(mins => n) from generate_series(1, 20) n`);
+  try {
+    as(staff);
+    await startApplication({ workspace_id: workspaceId, opportunity_id: recordId });
+    expect(await decision()).toBe("needs_verification");
+    const { step, check } = await now();
+    // a new check would answer the same, so it is not the step: the review is
+    expect(check).toMatchObject({ queued: false, outdated: false });
+    expect(step).toMatchObject({ title: "Settle what the eligibility check lists", action: { label: "Review the official requirements", href: `/clients/${clientId}/grants/${recordId}/requirements` } });
+    // the application page, the research's currency (packetIsCurrent, through loadWriterSnapshot) and Phase 3's packet, in one render, with one client
+    vi.mocked(evaluate).mockClear();
+    render.scope = new Map();
+    try {
+      await loadGuideSnapshot(staff.client as never, clientId, applicationId);
+      expect(await packetIsCurrent(staff.client as never, applicationId,
+        { opportunityHash: "", profileInputsHash: "", briefInputsHash: "", checkId: 0, engineVersion: "", assessVersion: "" })).toBe(false);
+      expect(await getWriterPacket(staff.client as never, applicationId)).toMatchObject({ blocked: "not_eligible" });
+    } finally {
+      render.scope = null;
+    }
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  } finally {
+    superuserExec(`delete from public.grant_requirement_reviews where opportunity_id = ${recordId} and content_hash like 'other-version-%'`);
+    as(staff);
+    await startApplication({ workspace_id: workspaceId, opportunity_id: recordId });
+  }
+  expect(await decision()).toBe("eligible");
 });
 
 it("a closed grant: Withdraw alone, and the database refuses everything else", async () => {

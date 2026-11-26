@@ -1,8 +1,9 @@
 import "server-only";
+import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { allRows, row, rows } from "@/lib/data/load";
 import { localDate } from "@/lib/time";
-import { ENGINE_FACT_COLUMNS, ENGINE_RECORD_COLUMNS, type EngineRecord, evaluate, type RequirementRow, REVIEW_COLUMNS, RULE_COLUMNS } from "./check-service";
+import { ENGINE_FACT_COLUMNS, ENGINE_RECORD_COLUMNS, type EngineRecord, evaluate, loadCheckReviews, type RequirementRow, RULE_COLUMNS } from "./check-service";
 import { checkNeeds, findingsSignature } from "./findings";
 import { beingWritten, type GuideSnapshot } from "./guide/steps";
 import { buildJudgements, buildProfile, type JudgementRow } from "./profile";
@@ -20,7 +21,8 @@ const asksCheck = ({ snapshot: s }: CheckedApp) => beingWritten(s) && !s.testDat
  * The checks of applications being written, by application id, for the ones the guide asks about (asksCheck): which have one queued or running
  * (grant_rechecks_waiting, as GR058 reads it); and, for a decision that is not Eligible with none waiting, whether the engine would answer differently on
  * the data as it is now (evaluate, read as runCheck reads it, under the caller's row-level security) and what the latest check lists for a person.
- * shortcut: one set of reads per application that is written and not Eligible (a handful at a time); read them in chunks if a list ever holds many.
+ * One set of reads and one engine run per such application and check in a page render, whoever asks (sharedLatest).
+ * shortcut: one set of reads per such application on a list (a handful at a time); read them in chunks if a list ever holds many.
  */
 export async function writingChecks(supabase: Supabase, client: { agency_id: number; timezone: string }, apps: readonly CheckedApp[], now: Date)
   : Promise<Map<number, NonNullable<GuideSnapshot["check"]>>> {
@@ -29,9 +31,22 @@ export async function writingChecks(supabase: Supabase, client: { agency_id: num
   const waiting = new Set(rows(await supabase.rpc("grant_rechecks_waiting", { p_application_ids: asked.map((a) => a.snapshot.applicationId) }), "load the checks that wait"));
   return new Map(await Promise.all(asked.map(async ({ snapshot: s, latestCheckId }) => {
     const queued = waiting.has(s.applicationId);
-    const latest = queued || s.decision === "eligible" || latestCheckId === null ? { outdated: false, needs: {} } : await latestCheck(supabase, client, s, latestCheckId, now);
+    const latest = queued || s.decision === "eligible" || latestCheckId === null ? { outdated: false, needs: {} } : await sharedLatest(supabase, client, s, latestCheckId, now);
     return [s.applicationId, { queued, ...latest }] as const;
   })));
+}
+
+// Fix round 2 (M-h): the page's guide, the research's currency (packetIsCurrent) and Phase 3's packet each read the guide, so the engine would run once for
+// each. React's cache is the render's own: the runs of a render, by the caller's client, so a run is shared within one render and one session only; outside
+// a render it is new each time, and each call runs.
+const runs = cache(() => new Map<Supabase, Map<string, ReturnType<typeof latestCheck>>>());
+function sharedLatest(supabase: Supabase, client: { agency_id: number; timezone: string }, s: GuideSnapshot, checkId: number, now: Date) {
+  const byClient = runs();
+  const memo = byClient.get(supabase) ?? byClient.set(supabase, new Map()).get(supabase)!;
+  const key = `${s.applicationId}:${checkId}`;
+  let run = memo.get(key);
+  if (!run) memo.set(key, (run = latestCheck(supabase, client, s, checkId, now)));
+  return run;
 }
 
 async function latestCheck(supabase: Supabase, client: { agency_id: number; timezone: string }, s: GuideSnapshot, checkId: number, now: Date)
@@ -43,8 +58,7 @@ async function latestCheck(supabase: Supabase, client: { agency_id: number; time
     supabase.from("grant_opportunities").select(ENGINE_RECORD_COLUMNS).eq("id", s.opportunityId).maybeSingle().then((r) => row(r, "load the grant")),
     allRows((from, to) => supabase.from("grant_requirements").select(RULE_COLUMNS).eq("opportunity_id", s.opportunityId).neq("review_state", "rejected")
       .or(`owner_agency_id.is.null,owner_agency_id.eq.${client.agency_id}`).order("id").range(from, to), "load the grant's rules"),
-    allRows((from, to) => supabase.from("grant_requirement_reviews").select(REVIEW_COLUMNS).eq("opportunity_id", s.opportunityId).eq("owner_agency_id", client.agency_id)
-      .order("reviewed_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to), "load the requirement reviews"),
+    loadCheckReviews(supabase, s.opportunityId, client.agency_id), // as runCheck reads them (M-i)
     allRows((from, to) => supabase.from("grant_facts").select(ENGINE_FACT_COLUMNS).eq("workspace_id", s.workspaceId).order("id").range(from, to), "load the grant facts"),
   ]);
   if (!check || !record) return { outdated: false, needs: {} };
@@ -54,7 +68,8 @@ async function latestCheck(supabase: Supabase, client: { agency_id: number; time
   const { result } = evaluate(record as unknown as EngineRecord, rules as RequirementRow[], reviews, buildProfile(known, today), today, now, buildJudgements(known, () => null, today));
   const superseded = new Set(known.map((f) => f.supersedes_id));
   const unconfirmed = known.filter((f) => f.state === "unconfirmed" && !superseded.has(f.id));
-  const links = { workspace: `/clients/${s.clientId}/grants/customers/${s.workspaceId}`, requirements: `/clients/${s.clientId}/grants/${s.opportunityId}/requirements`, application: s.base };
+  const grant = `/clients/${s.clientId}/grants/${s.opportunityId}`;
+  const links = { workspace: `/clients/${s.clientId}/grants/customers/${s.workspaceId}`, requirements: `${grant}/requirements`, grant, application: s.base };
   return {
     outdated: result.decision !== check.decision || findingsSignature(result.findings) !== findingsSignature(findings),
     needs: checkNeeds(findings, { unconfirmed: new Set(unconfirmed.map((f) => f.id)), judgementsWaiting: new Set(unconfirmed.flatMap((f) => f.requirement_id ?? [])),
