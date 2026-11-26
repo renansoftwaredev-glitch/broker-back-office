@@ -150,6 +150,12 @@ brief again" and the Writing page "Take the new research", and both were refused
     - a detail read that waits or runs: "The grant's record is being read again", nothing to press, no one named, "It takes about a minute" (or when it is asked for
       again after a try the source did not answer);
     - a SAM.gov or California Grants Portal record: read again by its daily sync, which reads every listing whole, so the same step, "within a day";
+    - either of those two only while the source is read (fix round 4, ruling 1: `grant_record_reads.source_reading`, from what `grant_sources` stores: usable
+      (`grant_source_usable`, the portal's terms approved), its last run a success (`status` 'available', which only a successful run records; SAM.gov with
+      no key records 'unavailable') and that within 26 hours); otherwise "The grant's source is not being read": "<source> has not been read since <its last
+      success>" (or "yet"), for an owner or admin, linking the source's card on the Sources page (`#source-<key>-heading`), where its state, key and terms are.
+      Grants.gov's waiting read goes by its daily sync's state too, as `fetch_detail` leaves the source's state to the sync. Cost if wrong: one failed daily
+      run sends an owner or admin to the Sources page while a retry may still succeed; the next successful run puts the waiting step back;
     - a Grants.gov record with no read waiting: "Refresh the record from its source", for anyone who reaches it, linking the grant's page, which asks for a read when
       it opens (`detailDue`, `queueDetailFetch`, the worker's `fetch_detail`) at most once a day; asked for within the day, the step says from when;
     - its source no longer lists it (Grants.gov answered a detail read that it has no such record after it last gave it, `grant_opportunities.source_missing_at`,
@@ -161,8 +167,14 @@ brief again" and the Writing page "Take the new research", and both were refused
       approves (the requirements page, `#deadline-heading`);
     - test data is never asked about (below).
     Record codes with no rule built from them (m2) say "Add a rule saying who may apply, quoted from the official documents", on the requirements page, and hold
-    the decision as rules not fully recorded, since reading the record again builds no rule. Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`;
-    pgTAP `grants_ops_bridge_fixes_3.test.sql`; integration `writing-check.test.ts` (a read Grants.gov answers without the record).
+    the decision as rules not fully recorded, since reading the record again builds no rule; a rule on who may apply there that only can be adjusted links the
+    requirements page too, for an owner or admin, who rejects it (fix round 4, ruling 3). "Review the official requirements" names an owner or admin, who alone
+    approves the review (the requirements page's decisions, `grant_requirement_review_approve`, GR004; fix round 4, ruling 2). Who is named is one function
+    (`findingWho`) for the guide and the findings table, which names an owner or admin beside the step; the record's row in the table says the guide's own step
+    for it (`recordStep`: no longer listed with Withdraw, being read again with no link, not being read with the Sources page) while the guide lists that check
+    (fix round 4, ruling 4). Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`; pgTAP `grants_ops_bridge_fixes_3.test.sql`,
+    `grants_ops_bridge_fixes_4.test.sql`; integration `writing-check.test.ts` (a read Grants.gov answers without the record; a read that waits while Grants.gov's
+    sync fails). Carried (C618): a Grants.gov record the database refuses on every read keeps saying "Open the grant's page after <time>" each day.
   An ineligible decision has one step, Withdraw, and says how to correct a wrong fact; a closed grant has one step, Withdraw (its check and its brief are refused, GR006). The
   application and Strategy pages show the same list, and the Writing page says the list's current step in its words and with its link. The Plan, Budget, Section and
   Review pages show the Writing page's note, and offer "Take the new research" only when nothing holds it back (I6). Test data is never decided Eligible (GR047), so it is
