@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { guideFor, type GuideSnapshot } from "@/lib/grants/guide/steps";
 import { PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 import type { OpsStep } from "@/lib/grants/ops/contract";
-import { fromAnotherPage, type GuideOf, withOpsSteps } from "@/lib/grants/ops/guide";
+import { APPLICATION_ANCHORS, fromAnotherPage, type GuideOf, withOpsSteps } from "@/lib/grants/ops/guide";
 import { writerGuide, type WriterSnapshot } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 
@@ -187,10 +187,13 @@ describe("withOpsSteps on the platform track", () => {
 
 describe("fromAnotherPage", () => {
   it("links the application page's steps from another page to the places they are done there (fix round 2, M-g)", () => {
-    const step = (href: string) => ({ action: { label: "x", href } });
+    const step = (href: string, key = "eligibility") => ({ key, action: { label: "x", href } });
     // Withdraw and Check eligibility again are its buttons under #application-actions; a section's step goes to the section; other pages stay
     expect([base, "#ops-versions", `${base}/strategy`, "/clients/7/grants/9"].map((h) => fromAnotherPage(step(h), base).action.href))
       .toEqual([`${base}#application-actions`, `${base}#ops-versions`, `${base}/strategy`, "/clients/7/grants/9"]);
-    expect(fromAnotherPage({ action: null }, base)).toEqual({ action: null });
+    expect(fromAnotherPage({ key: "eligibility", action: null }, base)).toEqual({ key: "eligibility", action: null });
+    // fix round 3 (I1): the disclosure step to its own section there, as the page's own list anchors it (APPLICATION_ANCHORS)
+    expect(fromAnotherPage(step(base, "disclosure"), base).action.href).toBe(`${base}#disclosure`);
+    expect(APPLICATION_ANCHORS).toEqual({ disclosure: "#disclosure", "*": "#application-actions" });
   });
 });

@@ -22,6 +22,7 @@ import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { changedAfterRelease, noteStage } from "@/lib/grants/guide/words";
 import { applicationGuide } from "@/lib/grants/ops/application-guide";
+import { APPLICATION_ANCHORS } from "@/lib/grants/ops/guide";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
 import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, triggerWords, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
@@ -150,7 +151,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
         </p>
       )}
 
-      <GuideSteps steps={steps} here={base} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
+      <GuideSteps steps={steps} here={base} anchors={APPLICATION_ANCHORS} primary
         openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />
 
       {snapshot.mayCoverServices && (

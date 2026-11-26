@@ -32,11 +32,15 @@ const WITH_CLIENT: GuideStep = { ...CLIENT, title: "With the client" };
  *  `base`: the application page's address. */
 export type GuideOf = { track: "platform" | "outside" | null; stage: Stage; base?: string; writer?: readonly GuideStepView[] | null };
 
-/** A step of the application page (`base`) as another page links it (fix round 2, M-g): a section's anchor on that page, and the page itself (Withdraw,
- *  Check eligibility again) at its buttons, as the page's own list anchors them. */
-export function fromAnotherPage<S extends { action: { label: string; href: string } | null }>(s: S, base: string): S {
+/** Where the application page's own list sends a step that links the page itself, by the step's key (fix round 3, I1): the disclosure to its section,
+ *  the rest (Withdraw, Check eligibility again) to the page's buttons. */
+export const APPLICATION_ANCHORS: Readonly<Record<string, string>> = { disclosure: "#disclosure", "*": "#application-actions" };
+
+/** A step of the application page (`base`) as another page links it (fix round 2, M-g): a section's anchor on that page, and the page itself at the
+ *  place the page's own list sends it (APPLICATION_ANCHORS). */
+export function fromAnotherPage<S extends { key: string; action: { label: string; href: string } | null }>(s: S, base: string): S {
   if (!s.action) return s;
-  const href = s.action.href === base ? `${base}#application-actions` : s.action.href.startsWith("#") ? `${base}${s.action.href}` : s.action.href;
+  const href = s.action.href === base ? `${base}${APPLICATION_ANCHORS[s.key] ?? APPLICATION_ANCHORS["*"]}` : s.action.href.startsWith("#") ? `${base}${s.action.href}` : s.action.href;
   return { ...s, action: { ...s.action, href } };
 }
 
