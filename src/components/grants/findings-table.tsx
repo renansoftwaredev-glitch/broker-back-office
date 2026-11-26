@@ -5,7 +5,7 @@ import { SourceLink } from "@/components/grants/source-line";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
-import { findingWay, findingWho, type RecordRead, recordStep } from "@/lib/grants/findings";
+import { findingWay, findingWho, judgementWaits, type RecordRead, recordStep } from "@/lib/grants/findings";
 import { APPLICATION_ANCHORS } from "@/lib/grants/ops/guide";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 
@@ -35,7 +35,8 @@ const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
 // fix round 4 (rulings 2 to 4): who settles it, as the guide names them; only an owner or admin is named
 const Who = ({ who }: { who: string | null }) => (who === "owner_or_admin" ? <span className="text-sm text-muted-foreground">{WHO.owner_or_admin}</span> : null);
 const Go = ({ href, children }: { href: string; children: ReactNode }) => (href.startsWith("#") ? <a href={href} className={APP_LINK}>{children}</a> : <AppLink href={href}>{children}</AppLink>);
-export function FindingsTable({ findings, facts, checkedStates, links, reviewState, read = null, admin }: {
+const GONE_NONE = "None: the grant is no longer listed."; // fix round 5 (review-fix4.md m-D): the guide leaves Withdraw alone
+export function FindingsTable({ findings, facts, checkedStates, links, reviewState, read = null, admin, waiting }: {
   findings: FindingRow[];
   facts: ReadonlyMap<number, CitedFact>;
   checkedStates: ReadonlyMap<number, string>;
@@ -46,6 +47,8 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
   read?: RecordRead | null;
   /** the viewer is an owner or admin, who alone open the Review and Sources pages (review-fix3.md m-4) */
   admin: boolean;
+  /** the rules with a judgement that waits for an owner or admin, as the guide reads them (fix round 5, review-fix4.md m-C) */
+  waiting: ReadonlySet<number>;
 }) {
   return (
     <DataList
@@ -95,7 +98,10 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
           className: "md:min-w-44",
           cell: (f) => {
             if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
-            const step = recordStep(f, read, { grant: links.grant, application: APPLICATION_ANCHORS["*"]!, sources: links.sources }, admin);
+            const record = recordStep(f, read, { grant: links.grant, application: APPLICATION_ANCHORS["*"]!, sources: links.sources }, admin);
+            if (!record && read?.kind === "gone") return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">{GONE_NONE}</span></>;
+            const waits = f.requirement_id !== null && waiting.has(f.requirement_id);
+            const step = record ?? judgementWaits(f, waits, `#judge-${f.requirement_id}`);
             if (step) {
               return (
                 <span className="flex min-w-0 flex-col gap-0.5">
@@ -106,7 +112,7 @@ export function FindingsTable({ findings, facts, checkedStates, links, reviewSta
               );
             }
             const way = findingWay(f, links, f.fact_id === null ? null : (facts.get(f.fact_id)?.field_key ?? null), reviewState, admin);
-            const who = findingWho(f, reviewState);
+            const who = findingWho(f, reviewState, waits);
             // T23-e: an `other` rule is judged under "Judged by hand" on this page; m-4: a step with no page the viewer may open is its words alone
             const whole = way?.whole && (way.href === null ? <span className="[overflow-wrap:anywhere]">{way.label}</span> : <Go href={way.href}>{way.label}</Go>);
             if (whole && who === "you") return whole;

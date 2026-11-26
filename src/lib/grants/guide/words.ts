@@ -45,8 +45,8 @@ export const RECORD_GONE = "The grant is no longer listed";
 // fix round 4 (ruling 1): its source is off, failing, or has not run whole within about a day, so nothing reads it by itself
 export const RECORD_STOPPED = "The grant's source is not being read";
 export const SOURCES_LABEL = "Open the Sources page";
-// review-fix3.md I-1: its last whole run did not give the record but did not save every listing, so whether it is still listed is not known
-export const RECORD_UNSURE = "The grant's source was not read in full";
+// fix round 5 (review-fix4.md I-A): its listing is there but our reader could not read it, or the run could not tell (listings without an id)
+export const RECORD_UNREAD = "The grant's listing could not be read";
 // review-fix3.md m-1: after the record is read again, as a record read unchanged queues no check (saveRecord queues one only on a change)
 export const RECORD_THEN = "Then check eligibility again on this page.";
 export const WRITING_WHY = {

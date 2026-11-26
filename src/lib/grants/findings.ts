@@ -4,7 +4,7 @@ import { formatDateTime } from "@/lib/format";
 import { REVIEW_REQUIREMENTS, SOURCE_ACTION, WHO_ADJUSTABLE, WHO_MAY_APPLY } from "./eligibility/decide";
 import { FACT_CATALOGUE, type FactKey } from "./facts";
 import type { CheckNeed, GuideSnapshot } from "./guide/steps";
-import { RECORD_GONE, RECORD_READING, RECORD_STOPPED, RECORD_THEN, RECORD_UNSURE, SEE_FINDINGS, SOURCES_LABEL, WITHDRAW_LABEL } from "./guide/words";
+import { RECORD_GONE, RECORD_READING, RECORD_STOPPED, RECORD_THEN, RECORD_UNREAD, SEE_FINDINGS, SOURCES_LABEL, WITHDRAW_LABEL } from "./guide/words";
 import { DETAIL_MAX_AGE_HOURS, plainText, sourceName } from "./search";
 import { wizardSteps } from "./wizard";
 
@@ -16,6 +16,7 @@ export const keyOfLabel = (label: string | null) => (Object.keys(FACT_CATALOGUE)
 // a rule waiting for approval: checkEligibility's words, first of two, or (fix round 2, M-a) a rule's own cause, as the size standard's
 const rulePending = (f: Next) => f.cause === "rule_pending" || (f.action?.startsWith("Approve or reject this rule") ?? false);
 const AGAIN = "Confirm the judgement again"; // the engine's words for a judgement the facts changed under (comparators.ts)
+const JUDGEMENT_WAITS = "a new judgement waits. Next: An owner or admin confirms or rejects it.";
 const REVIEW_RECORD = SOURCE_ACTION.unreviewed; // a staff record's, which owners and admins review (grant_opportunity_review, GR004)
 const CHECK_PAGE = "Check its official page"; // where staff record a staff record's check (the grant page's link to its verification screen)
 const ADMIN_REVIEWS = "An owner or admin reviews it"; // review-fix3.md m-4: a staff record's review, for anyone who cannot open the Review page
@@ -26,23 +27,22 @@ type Links = { workspace: string; requirements: string; grant: string; review: s
 /**
  * Fix round 3 (I-A): what reads the grant's record again when it is not current (writing-check.ts, from grant_record_reads): a detail read that waits or
  * runs (`at`: when it is asked for again, null: now); the source no longer lists it; Grants.gov's record is read again when the grant's page opens
- * (`after`: only from then, as a read was asked for within the day); or the source's daily sync reads every listing again. Fix round 4 (ruling 1): or
- * nothing, as the source (`key`) is off, failing, or has not run whole within about a day (`since`: its last success, null: none); review-fix3.md I-1:
- * or not known, as its last whole run (`at`) did not give the record but did not save every listing it read (`skipped`, null: not counted).
+ * (`after`: only from then, as a read was asked for within the day). Fix round 4 (ruling 1): or nothing, as the source (`key`) is off, failing, or has
+ * not run whole within about a day (`since`: its last success, null: none). Fix round 5 (review-fix4.md I-A): a SAM.gov or portal record its last run
+ * listed but did not save, or that a run with listings without an id did not list, is `unread` (only our reader, once fixed, ends it); else its next
+ * run says whether it is listed (`next`: that run's start was not recorded, so what it listed is not known).
  */
 export type RecordRead = { source: string } & ({ kind: "reading"; at: string | null } | { kind: "gone"; key: string } | { kind: "page"; after: string | null }
-  | { kind: "daily" } | { kind: "stopped"; key: string; since: string | null } | { kind: "missed"; key: string; skipped: number | null; at: string | null });
+  | { kind: "next" } | { kind: "stopped"; key: string; since: string | null } | { kind: "unread" });
 
 /**
  * What reads the grant's record again (RecordRead), from grant_record_reads: a detail read that waits or runs (with when it is asked for again after a try
  * the source did not answer); a source that no longer gives it; a Grants.gov record, read again when the grant's page opens (queueDetailFetch: once in
- * DETAIL_MAX_AGE_HOURS, so after then when one was asked for since); a record of another source, by its daily sync. What comes by itself does so only
- * while the source is read (fix round 4, ruling 1), and a record a whole run did not give is no longer listed only when that run saved every listing
- * (review-fix3.md I-1). None for a staff record, which no source reads.
+ * DETAIL_MAX_AGE_HOURS, so after then when one was asked for since); a record of another source, unread or by its next run (fix round 5). What comes
+ * by itself does so only while the source is read (fix round 4, ruling 1). None for a staff record, which no source reads.
  */
 export function recordRead(r: { source_key: string },
-  read: { read_after: string | null; asked_at: string | null; gone: boolean; missed: boolean; source_skipped: number | null; source_reading: boolean | null;
-    source_read_at: string | null } | null,
+  read: { read_after: string | null; asked_at: string | null; gone: boolean; unread: boolean; source_reading: boolean | null; source_read_at: string | null } | null,
   now: Date, timeZone: string): RecordRead | null {
   if (!read || r.source_key === "staff") return null;
   const source = sourceName(r.source_key);
@@ -53,7 +53,7 @@ export function recordRead(r: { source_key: string },
   }
   if (read.gone) return { source, kind: "gone", key: r.source_key };
   if (r.source_key !== "grants_gov") {
-    return read.source_reading === false ? stopped : read.missed ? { source, kind: "missed", key: r.source_key, skipped: read.source_skipped, at: lastRun } : { source, kind: "daily" };
+    return read.source_reading === false ? stopped : read.unread ? { source, kind: "unread" } : { source, kind: "next" };
   }
   const again = read.asked_at === null ? Number.NaN : Date.parse(read.asked_at) + DETAIL_MAX_AGE_HOURS * 3_600_000;
   return { source, kind: "page", after: again > now.getTime() ? formatDateTime(new Date(again).toISOString(), timeZone) : null };
@@ -99,20 +99,25 @@ const holds = (f: CheckedFinding) => rulePending(f) || (f.severity === "hard" &&
 /**
  * Who settles a finding, in the guide and the findings table alike: an owner or admin where only they can do what ends it (a rule waiting for approval,
  * a judgement that waits (`waits`), a staff record's review, a deadline in the requirement review, and, fix round 4, the review's approval
- * (grant_requirement_review_approve, GR004) and a rule on who may apply that only can be adjusted, which they reject (grant_requirement_decide)); else you.
+ * (grant_requirement_review_approve, GR004)); else you (fix round 5, Known 2: also the rule that must be met on who may apply, which any member adds).
  */
 export function findingWho(f: Next, reviewState: string | null = null, waits = false): "owner_or_admin" | "you" {
   return rulePending(f) || (f.kind === "other" && waits) || (f.kind === "review" && f.action === REVIEW_REQUIREMENTS)
-    || (f.kind === "applicant_type" && f.action === WHO_ADJUSTABLE)
     || (f.kind === "source" && ((f.action === REVIEW_RECORD && reviewState !== "rejected") || DEADLINE.includes(f.action))) ? "owner_or_admin" : "you";
 }
 
+/** Fix round 5 (review-fix4.md m-C): a judgement the facts changed under with a new one recorded over it (a confirmed one still stands until it is decided):
+ *  an owner or admin confirms or rejects the new one, at `href`, in the guide (need) and the findings table alike; null when it is not one. */
+export const judgementWaits = (f: Next, waits: boolean, href: string): CheckNeed | null => (waits && f.action === AGAIN
+  ? { words: `${JUDGEMENT_WAITS.charAt(0).toUpperCase()}${JUDGEMENT_WAITS.slice(1)}`, who: "owner_or_admin", action: { label: "Confirm or reject the new judgement", href } } : null);
+
 /**
  * Fix round 3 (I-A): a stale record's step by what reads it again; null when it is not one, or the grant's page reads it when it opens (fix round 2's
- * step, the finding's own way). Fix round 4: the guide and the findings table both say this one (ruling 4); a source that is not read, or whose last whole
- * run did not give the record but did not save every listing (review-fix3.md I-1), names an owner or admin and its card on the Sources page, where its
- * state, key and terms are (ruling 1), linked only for them (`byAdmin`, m-4); each says what happens to the record in its own words (m-7), and then, as a
- * record read again unchanged queues no check, to check eligibility again (m-1); SAM.gov's sync asks for active listings only (I-1).
+ * step, the finding's own way). Fix round 4: the guide and the findings table both say this one (ruling 4); a source that is not read names an owner or
+ * admin and its card on the Sources page, where its state, key and terms are (ruling 1), linked only for them (`byAdmin`, m-4); each says what happens to
+ * the record in its own words (m-7), and then, as a record read again unchanged queues no check, to check eligibility again (m-1); SAM.gov's sync asks for
+ * active listings only (I-1). Fix round 5 (review-fix4.md I-A): a listing our reader could not read names an owner or admin, who asks the platform team
+ * (no page here fixes it); the next run, which says whether the grant is listed, names no one.
  */
 export function recordStep(f: Next, read: RecordRead | null, links: { grant: string; application: string; sources: string }, byAdmin = true): CheckNeed | null {
   if (f.kind !== "source" || f.action !== SOURCE_ACTION.stale || !read) return null;
@@ -122,15 +127,14 @@ export function recordStep(f: Next, read: RecordRead | null, links: { grant: str
     case "stopped":
       return { title: RECORD_STOPPED, who: "owner_or_admin", action: sources(read.key), then: RECORD_THEN,
         words: `${read.source} has not been read ${read.since === null ? "yet" : `since ${read.since}`}, so the grant's record is not read again by itself. ${seeTo}` };
-    case "missed":
-      return { title: RECORD_UNSURE, who: "owner_or_admin", action: sources(read.key), then: RECORD_THEN,
-        words: `${read.source} did not give the grant's record at its last run${read.at === null ? "" : `, ${read.at},`} but ${read.skipped === null
-          ? "did not count the listings it could not read or save" : `could not read or save ${read.skipped} of its listings`} then, so whether it still lists this grant is not known. ${seeTo}` };
+    case "unread":
+      return { title: RECORD_UNREAD, who: "owner_or_admin", action: null, then: RECORD_THEN,
+        words: `We could not read this grant's listing on ${read.source}. Next: ${byAdmin ? "Ask" : "An owner or admin asks"} the platform team to fix the ${read.source} reader.` };
     case "reading":
       return { title: RECORD_READING, who: null, action: null, then: RECORD_THEN,
         words: `The grant's record is being read again from ${read.source} by itself. ${read.at ? `It is asked for again at ${read.at}` : "It takes about a minute"}: open this page again then.` };
-    case "daily":
-      return { title: RECORD_READING, who: null, action: null, then: RECORD_THEN, words: `The grant's record is read again from ${read.source} by its daily sync, within a day.` };
+    case "next":
+      return { title: RECORD_READING, who: null, action: null, then: RECORD_THEN, words: `Whether ${read.source} still lists this grant is known after its next daily sync, within a day.` };
     case "gone":
       return { title: RECORD_GONE, only: true, who: "owner_or_admin", action: { label: WITHDRAW_LABEL, href: links.application },
         words: `${read.source} no longer lists this grant${read.key === "sam_listings" ? " as active" : ""}, so its record cannot be verified. Withdraw the application and tell the client.` };
@@ -145,9 +149,8 @@ function need(f: CheckedFinding, waits: boolean, factKey: string | null, links: 
   const way = findingWay(f, links, factKey, reviewState, byAdmin);
   const href = way?.href && (way.href.startsWith("#") ? `${links.application}${way.href}` : way.href);
   const text = clip(plainText(f.requirement_text));
-  if (waits && f.action === AGAIN) { // a new one was recorded over it (a confirmed one still stands until it is decided)
-    return { words: `${text}: a new judgement waits. Next: An owner or admin confirms or rejects it.`, who: "owner_or_admin", action: { label: "Confirm or reject the new judgement", href: href! } };
-  }
+  const waiting = judgementWaits(f, waits, href!);
+  if (waiting) return { ...waiting, words: `${text}: ${JUDGEMENT_WAITS}` };
   const stale = recordStep(f, read, links, byAdmin);
   if (stale) return stale;
   const what = f.missing ? `${f.missing} is missing` : f.outcome === "met" ? "the rule is not approved yet" : "not settled yet";

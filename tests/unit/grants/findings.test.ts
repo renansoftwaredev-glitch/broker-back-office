@@ -22,9 +22,9 @@ const NO_TIME = { ...SOURCE, action: "Check the closing time on the official pag
 const CODES = finding({ requirement_id: null, kind: "applicant_type", requirement_text: "Eligible applicant codes: 22, 23", missing: "Who may apply is not recorded as a rule",
   action: "Add a rule saying who may apply, quoted from the official documents" });
 const WHO = { ...CODES, requirement_text: "Who may apply", missing: "Who may apply is not recorded" };
-// fix round 4 (ruling 3): a rule on who may apply that is there but only can be adjusted (decide.ts)
+// fix round 4 (ruling 3): a rule on who may apply that is there but only can be adjusted (decide.ts); fix round 5 (Known 2): ended by adding one that must be met
 const ADJUSTABLE = { ...CODES, missing: "Who may apply is not recorded as a rule that must be met",
-  action: "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents" };
+  action: "Add a rule that must be met saying who may apply, quoted from the official documents" };
 const REVIEW = finding({ requirement_id: null, kind: "review", requirement_text: "A person reviews the complete eligibility requirements of this version of the grant",
   action: "Review the official requirements" });
 // fix round 2 (M-a): the size standard's rule waits in its own words (comparators.ts), with its cause
@@ -98,13 +98,14 @@ describe("checkNeeds", () => {
         action: { label: f.action, href: `${links.requirements}#deadline-heading` } });
     }
   });
-  it("gives an owner or admin the review's approval and the rule that only can be adjusted, which only they end (fix round 4, rulings 2 and 3)", () => {
+  it("gives an owner or admin the review's approval, which only they end (fix round 4, ruling 2), and anyone the rule that must be met (fix round 5, Known 2)", () => {
     expect(checkNeeds([REVIEW], NO_FACTS, links).eligibility).toEqual({
       words: "A person reviews the complete eligibility requirements of this version of the grant: not settled yet. Next: Review the official requirements.",
       who: "owner_or_admin", action: { label: "Review the official requirements", href: links.requirements } });
+    // any member adds a rule (grant_requirement_add); its approval is then the rule waiting's step, an owner's or admin's
     expect(checkNeeds([ADJUSTABLE], NO_FACTS, links).eligibility).toEqual({
       words: `Eligible applicant codes: 22, 23: Who may apply is not recorded as a rule that must be met is missing. Next: ${ADJUSTABLE.action}.`,
-      who: "owner_or_admin", action: { label: ADJUSTABLE.action, href: links.requirements } });
+      who: "you", action: { label: ADJUSTABLE.action, href: links.requirements } });
     // the missing documents are got and the review finished by whoever reaches it; its approval is the finding above
     expect(checkNeeds([{ ...REVIEW, action: "Get the missing official documents and finish the review" }], NO_FACTS, links).eligibility?.who).toBe("you");
   });
@@ -131,9 +132,10 @@ describe("checkNeeds", () => {
       words: "The grant's record is being read again from Grants.gov by itself. It takes about a minute: open this page again then." });
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "reading", at: "Nov 25, 2026, 3:10 PM" } }, links).eligibility?.words)
       .toBe("The grant's record is being read again from Grants.gov by itself. It is asked for again at Nov 25, 2026, 3:10 PM: open this page again then.");
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "SAM.gov Assistance Listings", kind: "daily" } }, links).eligibility).toEqual({
+    // fix round 5 (ruling 1): a last run that recorded no start waits for the next, which ends it within a day either way
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "SAM.gov Assistance Listings", kind: "next" } }, links).eligibility).toEqual({
       title: "The grant's record is being read again", who: null, action: null, then: THEN,
-      words: "The grant's record is read again from SAM.gov Assistance Listings by its daily sync, within a day." });
+      words: "Whether SAM.gov Assistance Listings still lists this grant is known after its next daily sync, within a day." });
   });
   it("a source whose reads stopped names an owner or admin, says since when, and links its card on the Sources page (fix round 4, ruling 1)", () => {
     const stopped = { source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: "Nov 22, 2026, 7:31 AM" } as const;
@@ -146,13 +148,15 @@ describe("checkNeeds", () => {
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: stopped, byAdmin: false }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: null,
       words: "SAM.gov Assistance Listings has not been read since Nov 22, 2026, 7:31 AM, so the grant's record is not read again by itself. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are." });
   });
-  it("a whole run that did not give the record but could not save every listing leaves it not known, for an owner or admin (review-fix3.md I-1)", () => {
-    const missed = { source: "California Grants Portal", kind: "missed", key: "ca_grants_portal", skipped: 3, at: "Nov 25, 2026, 9:31 AM UTC" } as const;
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: missed }, links).eligibility).toEqual({
-      title: "The grant's source was not read in full", who: "owner_or_admin", action: { label: "Open the Sources page", href: `${links.sources}#source-ca_grants_portal-heading` }, then: THEN,
-      words: "California Grants Portal did not give the grant's record at its last run, Nov 25, 2026, 9:31 AM UTC, but could not read or save 3 of its listings then, so whether it still lists this grant is not known. Next: See to the source on the Sources page, where its state, key and terms are." });
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { ...missed, skipped: null }, byAdmin: false }, links).eligibility).toMatchObject({ action: null,
-      words: "California Grants Portal did not give the grant's record at its last run, Nov 25, 2026, 9:31 AM UTC, but did not count the listings it could not read or save then, so whether it still lists this grant is not known. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are." });
+  // fix round 5 (ruling 1, review-fix4.md I-A): its listing is there but was not read, or the run had listings with no id: the reader is fixed, then the next run
+  // saves the record or finds it gone
+  it("a listing our reader could not read sends an owner or admin to the platform team, with no link", () => {
+    const unread = { source: "California Grants Portal", kind: "unread" } as const;
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: unread }, links).eligibility).toEqual({
+      title: "The grant's listing could not be read", who: "owner_or_admin", action: null, then: THEN,
+      words: "We could not read this grant's listing on California Grants Portal. Next: Ask the platform team to fix the California Grants Portal reader." });
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: unread, byAdmin: false }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: null,
+      words: "We could not read this grant's listing on California Grants Portal. Next: An owner or admin asks the platform team to fix the California Grants Portal reader." });
   });
   it("a read the grant's page asks for only after a day says from when", () => {
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "page", after: "Nov 26, 2026, 9:00 AM" } }, links).eligibility).toEqual({ then: THEN,
@@ -196,23 +200,22 @@ describe("recordRead", () => {
   const NOW = new Date("2026-11-25T15:00:00Z");
   type Reads = NonNullable<Parameters<typeof recordRead>[1]>;
   const at = (key: string, o: Partial<Reads> = {}) => recordRead({ source_key: key },
-    { read_after: null, asked_at: null, gone: false, missed: false, source_skipped: null, source_reading: true, source_read_at: "2026-11-25T07:31:00Z", ...o }, NOW, "UTC");
-  it("a read that comes by itself while the source is read: the detail read that waits, and SAM.gov's or the portal's daily sync", () => {
+    { read_after: null, asked_at: null, gone: false, unread: false, source_reading: true, source_read_at: "2026-11-25T07:31:00Z", ...o }, NOW, "UTC");
+  it("a read that comes by itself while the source is read: the detail read that waits, and SAM.gov's or the portal's next run, which says whether it is listed", () => {
     expect(at("grants_gov", { read_after: "2026-11-25T14:59:00Z" })).toEqual({ source: "Grants.gov", kind: "reading", at: null });
     expect(at("grants_gov", { read_after: "2026-11-25T15:10:00Z" })).toEqual({ source: "Grants.gov", kind: "reading", at: "Nov 25, 2026, 3:10 PM UTC" });
-    expect(at("sam_listings")).toEqual({ source: "SAM.gov Assistance Listings", kind: "daily" });
-    expect(at("ca_grants_portal")).toEqual({ source: "California Grants Portal", kind: "daily" });
+    expect(at("sam_listings")).toEqual({ source: "SAM.gov Assistance Listings", kind: "next" });
+    expect(at("ca_grants_portal")).toEqual({ source: "California Grants Portal", kind: "next" });
   });
   it("neither once the source stopped (off, failing, or no success within about a day), with since when", () => {
     expect(at("grants_gov", { read_after: "2026-11-25T14:59:00Z", source_reading: false }))
       .toEqual({ source: "Grants.gov", kind: "stopped", key: "grants_gov", since: "Nov 25, 2026, 7:31 AM UTC" });
     expect(at("sam_listings", { source_reading: false, source_read_at: null })).toEqual({ source: "SAM.gov Assistance Listings", kind: "stopped", key: "sam_listings", since: null });
-    expect(at("ca_grants_portal", { source_reading: false, missed: true })).toMatchObject({ kind: "stopped", key: "ca_grants_portal" });
+    expect(at("ca_grants_portal", { source_reading: false, unread: true })).toMatchObject({ kind: "stopped", key: "ca_grants_portal" });
   });
-  it("a run that did not give it but could not save every listing: not known, with how many and when", () => {
-    expect(at("ca_grants_portal", { missed: true, source_skipped: 3 }))
-      .toEqual({ source: "California Grants Portal", kind: "missed", key: "ca_grants_portal", skipped: 3, at: "Nov 25, 2026, 7:31 AM UTC" });
-    expect(at("sam_listings", { missed: true })).toMatchObject({ kind: "missed", skipped: null });
+  it("a listing the last run could not read, or could not tell from one with no id (fix round 5)", () => {
+    expect(at("ca_grants_portal", { unread: true })).toEqual({ source: "California Grants Portal", kind: "unread" });
+    expect(at("sam_listings", { unread: true })).toEqual({ source: "SAM.gov Assistance Listings", kind: "unread" });
   });
   it("a source that no longer lists the grant, and the grant's page for Grants.gov with no read waiting, whatever the sync does", () => {
     for (const reading of [true, false]) {
