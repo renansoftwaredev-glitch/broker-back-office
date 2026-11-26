@@ -89,7 +89,7 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
       // fix round 3 (m6): one that is no version is named as its version would be (packageName), never test data
       const legal = packet && legalNameOf(packet);
       const company = version || legal ? null : await workspaceCompany(supabase, row.workspace_id);
-      fileName = version?.file_name ?? packageName(legal, company, packet?.opportunity.title ?? "");
+      fileName = version?.file_name ?? packageName(legal, company, await grantTitle(supabase, m.proposalId));
     } else {
       const { data: client, error: clientError } = await supabase.from("clients").select("timezone").eq("id", row.client_id).single();
       if (clientError) throw new DbError("read the client", clientError.code);
@@ -115,6 +115,18 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
     console.error("export not sent", { code: failureCode(failure), exportId });
     return words(502, "The file could not be made. Try again in a minute.");
   }
+}
+
+// fix round 4 (review-fix3.md, the title check): the grant's title as its record states it now, as private.grant_version_add names the version, so the
+// name before and after it is a version is one; through the member's own row-level security, which reached the export already
+async function grantTitle(supabase: Awaited<ReturnType<typeof createServerSupabase>>, proposalId: number): Promise<string> {
+  const { data: proposal, error } = await supabase.from("grant_proposals").select("application_id").eq("id", proposalId).maybeSingle();
+  if (error) throw new DbError("read the proposal", error.code);
+  if (!proposal) return "";
+  const { data, error: grantError } = await supabase.from("grant_applications").select("grant_opportunities(title)").eq("id", proposal.application_id).maybeSingle();
+  if (grantError) throw new DbError("read the grant", grantError.code);
+  const grant = data?.grant_opportunities;
+  return (Array.isArray(grant) ? grant[0]?.title : grant?.title) ?? "";
 }
 
 // fix round 3 (m6): the company of the export's workspace, read through the member's own row-level security, which reached the export already

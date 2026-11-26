@@ -241,6 +241,29 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
     // fix round 3 (m6, m7): named as its version would be, by the applicant's legal name its research holds and the grant, without a version number
     "content-type": "application/zip", "content-disposition": `attachment; filename="${asciiName(`Quillfeather Robotics LLC ${liveTitle}`)}-client-package.zip"`, "cache-control": "no-store",
   });
+  // fix round 4 (review-fix3.md m-6 and its title check): with no legal name in its research, the company's name; and the grant's title as its record
+  // states it now, which private.grant_version_add names the version by too, never the title the research froze
+  const companyId = ok(await admin.from("grant_workspaces").select("company_id").eq("id", workspaceId).single(), "read the workspace").company_id;
+  const companyName = ok(await admin.from("companies").select("name").eq("id", companyId).single(), "read the company").name;
+  const opportunityId = ok(await admin.from("grant_opportunities").select("id").eq("title", liveTitle).single(), "read the live grant").id;
+  const facts = `(select coalesce(jsonb_agg(f), '[]') from jsonb_array_elements(packet #> '{packet,client,facts}') f where f ->> 'fieldKey' <> 'legal_name')`;
+  const factsBefore = JSON.stringify(ok(await admin.from("grant_writer_inputs").select("packet").eq("id", manifest.inputId).single(), "read the research").packet)
+    .replaceAll("'", "''");
+  superuserExec(`do $$ begin
+    update public.companies set name = 'Download Test Company ${clientId}' where id = ${companyId};
+    update public.grant_writer_inputs set packet = jsonb_set(packet, '{packet,client,facts}', ${facts}) where id = ${manifest.inputId};
+    update public.grant_opportunities set title = '${liveTitle} renamed' where id = ${opportunityId};
+  end $$`);
+  try {
+    expect((await get(exportId, owner)).headers.get("content-disposition"))
+      .toBe(`attachment; filename="${asciiName(`Download Test Company ${clientId} ${liveTitle} renamed`)}-client-package.zip"`);
+  } finally {
+    superuserExec(`do $$ begin
+      update public.companies set name = '${companyName.replaceAll("'", "''")}' where id = ${companyId};
+      update public.grant_writer_inputs set packet = '${factsBefore}'::jsonb where id = ${manifest.inputId};
+      update public.grant_opportunities set title = '${liveTitle}' where id = ${opportunityId};
+    end $$`);
+  }
   // Phase 5 bridge B4 (fix round 1, S M-4): once it is a version, it is served under the version's name, the one the approval says
   superuserExec(`insert into public.grant_application_versions (client_id, workspace_id, application_id, version_no, source, export_ref, grant_document_id, file_name, test_data)
     select e.client_id, e.workspace_id, p.application_id, 1, 'platform_export', e.id, ${link.vault_document_id}, private.grant_package_name('${liveTitle}', 1), false
@@ -250,9 +273,9 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
   expect((await loadDocuments(owner.client as never, workspaceId)).find((d) => d.vault_document_id === link.vault_document_id)?.file_name)
     .toBe(`${asciiName(liveTitle)}-client-package-v1.zip`); // and the Documents tab names it so
   superuserExec(`delete from public.grant_application_versions where export_ref = ${exportId}`);
-  expect(downloads(exportId, owner.id)).toBe(2);
+  expect(downloads(exportId, owner.id)).toBe(3);
   const [opened] = superuserQuery(`select count(*)::int as n from public.vault_access_log where item_id = ${link.vault_document_id} and action = 'download' and user_id = '${owner.id}'`) as { n: number }[];
-  expect(opened!.n).toBe(2); // the vault logged each open too
+  expect(opened!.n).toBe(3); // the vault logged each open too
 
   // the stored file replaced by other bytes sealed under the same key: opened, then refused on its hash
   const [secret] = superuserQuery(`select encode(wrapped_key, 'base64') as wrapped, kek_version from private.vault_secrets where document_id = ${link.vault_document_id}`) as
@@ -262,7 +285,7 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
   ok(await admin.storage.from("vault").upload(vault.storage_path, other, { contentType: "application/octet-stream", upsert: true }), "replace the stored file");
   const refused = await get(exportId, owner);
   expect([refused.status, refused.headers.get("cache-control"), await refused.text()]).toEqual([409, "no-store", GR115]);
-  expect(downloads(exportId, owner.id)).toBe(2);
+  expect(downloads(exportId, owner.id)).toBe(3);
   // fix round 1 (M2): the failed check is recorded, naming who found it, as the signed copy's is
   const [found] = superuserQuery(`select count(*)::int as n from public.audit_log where action = 'grant_export.tamper_detected' and object_id = '${exportId}'
     and actor_user_id = '${owner.id}'`) as { n: number }[];
