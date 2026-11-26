@@ -74,9 +74,10 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
             missing: "Who may apply is not recorded as a rule that must be met", action: WHO_ADJUSTABLE }
         : { explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: "Who may apply is not recorded as a rule", action: WHO_MAY_APPLY }),
     });
-  } else if (!requirements.some((q) => q.kind === "applicant_type" && q.approved && q.severity === "hard")) {
-    // fix wave A, F-A1 (C-1, R2): who may apply is part of every grant's rules; with no approved hard rule saying it (a search-only record
-    // has no codes to build one from) the rules were not fully recorded, so never ELIGIBLE
+  } else if (!requirements.some((q) => q.kind === "applicant_type" && q.severity === "hard")) {
+    // fix wave A, F-A1 (C-1, R2): who may apply is part of every grant's rules; with no hard rule saying it (a search-only record
+    // has no codes to build one from) the rules were not fully recorded, so never ELIGIBLE. Fix round 6 (review-fix5.md I-1): a pending one is not
+    // ELIGIBLE either (rule_pending, below), and its approval is the step, so no "Add a rule" here asks for another without end
     reasons.add("text_unresolved");
     findings.push({
       requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: "Who may apply", citation_url: record.official_url,

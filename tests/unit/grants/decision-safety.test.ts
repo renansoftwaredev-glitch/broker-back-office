@@ -38,7 +38,8 @@ describe("F-A1 (C-1): ELIGIBLE needs an approved rule saying who may apply", () 
   });
 
   it("a pending applicant rule is not one, and neither is an adjustable one", () => {
-    expect(check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { approved: false })] }).reasons).toEqual(["text_unresolved", "rule_pending"]);
+    // fix round 6 (review-fix5.md I-1): the pending one holds the decision as a rule waiting for approval, and that approval is its step
+    expect(check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { approved: false })] })).toMatchObject({ decision: "needs_verification", reasons: ["rule_pending"] });
     expect(check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { severity: "adjustable" })] }).reasons).toEqual(["text_unresolved"]);
   });
 

@@ -1,8 +1,10 @@
 // Phase 5 bridge B6 (fix round 1, I2): where a finding's next step is done, as the findings table links it (findingWay), and what the latest check of an
 // application being written lists for a person, under the guide step it belongs to (checkNeeds). Pure.
 import { describe, expect, it } from "vitest";
-import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import { checkEligibility, type Requirement } from "@/lib/grants/eligibility";
+import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { type CheckedFinding, checkNeeds, findingsSignature, findingWay, recordRead } from "@/lib/grants/findings";
+import type { ProfileEntry } from "@/lib/grants/profile";
 
 const links = { workspace: "/clients/7/grants/customers/3", requirements: "/clients/7/grants/9/requirements", grant: "/clients/7/grants/9", application: "/clients/7/grants/applications/42",
   review: "/clients/7/grants/review", check: "/clients/7/grants/programs/grant/9", sources: "/clients/7/grants/sources" };
@@ -108,6 +110,22 @@ describe("checkNeeds", () => {
       who: "you", action: { label: ADJUSTABLE.action, href: links.requirements } });
     // the missing documents are got and the review finished by whoever reaches it; its approval is the finding above
     expect(checkNeeds([{ ...REVIEW, action: "Get the missing official documents and finish the review" }], NO_FACTS, links).eligibility?.who).toBe("you");
+  });
+  // fix round 6 (review-fix5.md I-1): the engine's own findings once a member added the rule that must be met (Known 2's step, which stores it pending):
+  // its approval is the step, an owner's or admin's on the requirements page, never "you" to add another; the same on a grant with no codes
+  it("gives the pending rule on who may apply to an owner or admin to approve, never asks to add another (I-1)", () => {
+    const rule = (id: number, o: Partial<Requirement>): Requirement => ({ id, kind: "applicant_type", rule: { codes: ["22", "23"] }, requirement_text: "For-profit businesses may apply.",
+      citation_url: "https://example.gov/nofo.pdf", citation_section: "Who may apply", severity: "hard", approved: true, ...o });
+    for (const [name, requirements, codes] of [["after Known 2", [rule(1, { severity: "adjustable" }), rule(2, { approved: false })], ["22", "23"]],
+      ["no codes", [rule(2, { approved: false })], []]] as const) {
+      const { findings } = checkEligibility({ requirements, profile: new Map<FactKey, ProfileEntry>([["entity_type", { key: "entity_type", factId: 5, value: "llc", confirmed: true }]]),
+        status: { shown: "open", underlying: "open", reason: null, verification: "verified" }, today: "2026-11-26",
+        review: { approved: true, complete: true, missingSources: 0, textResolved: true, hashMatches: true },
+        record: { official_url: "https://grants.gov/search-results-detail/1", eligibility_text: null, applicant_codes: [...codes] } });
+      expect(checkNeeds(findings.map((f) => ({ ...f, cause: null })), NO_FACTS, links), name).toEqual({ eligibility: {
+        words: "For-profit businesses may apply: the rule is not approved yet. Next: Approve or reject this rule.", who: "owner_or_admin",
+        action: { label: "Approve or reject this rule", href: links.requirements } } });
+    }
   });
   it("gives staff a rejected staff record to check again on its verification screen, and who may apply to record as a rule (I2, m2)", () => {
     expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, reviewState: "rejected" }, links).eligibility).toEqual({

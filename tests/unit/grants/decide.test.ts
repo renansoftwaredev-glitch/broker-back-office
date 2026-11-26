@@ -32,7 +32,7 @@ const statusOf = (o: Partial<StatusInput>) => grantStatus({
 }, NOW);
 
 describe("checkEligibility: §7.1 decision rules", () => {
-  it("has a version", () => expect(ENGINE_VERSION).toBe("grants-eligibility-2")); // fix round 5 (Known 2): the adjustable who-may-apply rule's words
+  it("has a version", () => expect(ENGINE_VERSION).toBe("grants-eligibility-3")); // fix round 6 (I-1): no "Add a rule" beside a pending one on who may apply
 
   // R2: never eligible by absence
   it("no disqualifier but no approved complete review is NEEDS VERIFICATION", () => expect(check({ review: null }).decision).toBe("needs_verification"));
@@ -181,6 +181,19 @@ describe("checkEligibility: §7.1 decision rules", () => {
     expect(r).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
     expect(r.findings.find((f) => f.kind === "applicant_type")).toMatchObject({ explanation: "The record lists eligible applicant codes, but no rule was built from them",
       missing: "Who may apply is not recorded as a rule", action: "Add a rule saying who may apply, quoted from the official documents" });
+  });
+
+  // fix round 6 (review-fix5.md I-1): a rule that must be met on who may apply, waiting for approval, is the step itself, so no "Add a rule" sits beside it
+  // (which would ask for another rule without end): after Known 2's step (beside the adjustable rule), with the record's codes, and on a grant with none
+  it("a pending hard rule on who may apply leaves only its own approval to settle who may apply (I-1)", () => {
+    const adjustable = req("applicant_type", { codes: ["22", "23"] }, { severity: "adjustable" });
+    const pending = req("applicant_type", { codes: ["22", "23"] }, { approved: false });
+    for (const [name, requirements, codes] of [["after Known 2", [adjustable, pending], ["22", "23"]], ["with codes", [pending], ["22", "23"]], ["no codes", [pending], []]] as const) {
+      const r = check({ requirements: [...requirements], record: { official_url: URL, eligibility_text: null, applicant_codes: [...codes] } });
+      expect(r, name).toMatchObject({ decision: "needs_verification", reasons: ["rule_pending"] });
+      expect(r.findings.filter((f) => f.kind === "applicant_type" && f.requirement_id !== adjustable.id), name)
+        .toEqual([expect.objectContaining({ requirement_id: pending.id, action: "Approve or reject this rule" })]);
+    }
   });
 
   it("under only 22 or only 23, an approved size rule of either severity defines small for the hard applicant finding (T19-a)", () => {

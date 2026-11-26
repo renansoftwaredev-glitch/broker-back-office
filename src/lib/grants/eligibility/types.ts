@@ -3,7 +3,7 @@ import type { FactKey } from "../facts";
 import type { ProfileEntry } from "../profile";
 import type { grantStatus } from "../status";
 
-export const ENGINE_VERSION = "grants-eligibility-2"; // fix round 5 (Known 2): the adjustable who-may-apply rule's words
+export const ENGINE_VERSION = "grants-eligibility-3"; // fix round 6 (I-1): no "Add a rule" on who may apply beside a pending one
 
 // Fix wave A, Minor 6: the most of an eligibility text a review reads (search.ts MAX_HTML, where sourceText stops); a longer one is
 // flagged as unresolved ("too long to review here"), never cut. Here so the engine stays free of the page's parser.
