@@ -49,7 +49,9 @@ insert into grant_opportunities (source_key, source_id, data_origin, retrieved_f
   from (values ('grants_gov', 'gq', 'posted'), ('grants_gov', 'ga', 'posted'), ('grants_gov', 'gm', 'posted'), ('sam_listings', 'sam', 'active'),
                ('ca_grants_portal', 'ca', 'active'), ('grants_gov', 'gr', 'posted')) v (k, g, s);
 update grant_opportunities set source_missing_at = now() - interval '1 day' where source_id = 'gm';
-update grant_sources set last_success_at = now() - interval '1 day', last_run_skipped = 0 where key = 'sam_listings'; -- fix round 4 (I-1): a run that saved every listing
+-- fix round 4 (I-1), round 5 (review-fix4.md I-A): a run that started after the record's last read, did not list it and read every listing's id
+update grant_sources set last_success_at = now() - interval '1 day', last_run_started_at = now() - interval '1 day' - interval '10 minutes', last_run_skipped = 0
+where key = 'sam_listings';
 update grant_sources set last_success_at = now() - interval '5 days' + interval '12 hours' where key = 'ca_grants_portal';
 
 create temp table ids (name text, id bigint);
