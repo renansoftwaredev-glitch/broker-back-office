@@ -163,7 +163,7 @@ brief again" and the Writing page "Take the new research", and both were refused
     | 3. Grants.gov, a read asked within a day did not refresh it | opening the page after the read was asked plus 24 h (C618 carried) | "Grants.gov could not give the grant's record when it was last asked. Next: Open the grant's page after <time>: it is read again then." | you | the grant's page |
     | 4. Grants.gov answered that it has no such record after it last gave it (`source_missing_at`, the worker's) | only Grants.gov giving it again | "The grant is no longer listed": "<source> no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client." The only step left, as for a closed grant | owner or admin | the application page, `#application-actions` |
     | 5. SAM.gov or the portal: the last successful run started after the record was last read, did not list it (`source_seen_at` before that start, or never) and read every listing's id (`last_run_skipped` 0) | as 4 | as 4; SAM.gov's "no longer lists this grant as active", as its sync asks for active listings only | owner or admin | as 4 |
-    | 6. SAM.gov or the portal: that run listed it but it was not saved (our reader could not read it, or the database refused it), or did not list it but had listings with no id (any of them might be it) | the platform team fixes the reader; the next run saves the record, or finds it not listed (5) | "The grant's listing could not be read": "We could not read this grant's listing on <source>. Next: Ask the platform team to fix the <source> reader." | owner or admin | none (no page here fixes a reader) |
+    | 6. SAM.gov or the portal: that run listed it but it was not saved (our reader could not read it, or the database refused it; also a record seen only by a later run that failed), or did not list it but had listings with no id (any of them might be it) | the platform team fixes the reader; the next run saves the record, or finds it not listed (5) | "The grant's listing could not be read": "We could not read this grant's listing on <source>. Next: Ask the platform team to fix the <source> reader."; when it did not list it, "The last <source> sync did not list this grant but had N listings without an id, so whether it still lists the grant is not known. Next: Ask the platform team..." (fix round 6, ruling 6: `grant_record_reads.nameless`, so the platform team sees the gap; the Sources card shows the same count) | owner or admin | none (no page here fixes a reader) |
     | 7. SAM.gov or the portal: the last run's start is not recorded (a run before fix round 5), or it started before the record's last read | the next daily run, within a day (5, 6, or the record saved) | "The grant's record is being read again": "Whether <source> still lists this grant is known after its next daily sync, within a day." | no one | none |
     | 8. Cases 1, 5, 6 and 7 while the source is not read (off, terms not approved, no key, its last run failed, or no success within 26 hours) | the source read again: its key, its terms, a run that succeeds | "The grant's source is not being read": "<source> has not been read since <its last success>" (or "yet") "...Next: See to the source on the Sources page, where its state, key and terms are." | owner or admin | the source's card, `#source-<key>-heading` |
 
@@ -174,7 +174,16 @@ brief again" and the Writing page "Take the new research", and both were refused
     success (fix round 5, ruling 2): one that lists nothing while records of its origin are stored (`runSucceeded`, "The last run listed nothing while N records
     from this source are stored..."), and on the portal one whose later page's total differs from page 0's, which every page's job carries with the run's start
     (a later page's job without them is a bad payload). The Sources card of SAM.gov and of the portal shows "Listings with no id at the last sync", "Not counted
-    at the last sync" when the count is null (m-B).
+    at the last sync" when the count is null (m-B). Fix round 6 (review-fix5.md m-1 to m-3, brief rulings 2 to 5): SAM.gov's run keeps page 1's totalRecords
+    and fails (`shape`) when a later page gives another, or when totalPages is not ceil(totalRecords / 1000) ("SAM.gov gave N pages for M programs at 1,000 a
+    page..."); its docs and the recorded answer name no sort parameter, so none is sent. The portal's pages are sorted by PortalID (then `_id`), which a daily
+    reload that renumbers `_id` keeps. A total that changed mid-run, on either source, is read again once, about an hour later (`totalChanged`: payload
+    `retried`, dedupe `<kind>:<date>:retry`, "It is read again in about an hour."); that run's own change stays failed ("The next daily sync reads it
+    again."), so a daily reload during the 09:30 UTC run costs an hour, not a day. A run that lists listings but none of the records of its origin stored before
+    it (their ids changed form, say) fails too (`runSucceeded`, "...their ids may have changed. Ask the platform team to check this source's reader."), so no
+    stored record reads as no longer listed. Other `shape` failures are not retried. `grant_opportunities_seen` refuses (22023) any key but `sam_listings` and
+    `ca_grants_portal` and more than 1,000 ids (SAM.gov's page; the portal's is 100). Cost if wrong: a SAM.gov answer that reorders between pages with an
+    unchanged total still passes a listing over (unverified until a live run).
     - a staff record (I2): "Review this grant record", an owner or admin, in the Review page's queue (`#rechecks`; `#programs` once staff checked it again); a
       rejected one is "Check its official page", for staff, on its verification screen. The Review and Sources pages are owners' and admins' only, so staff see
       "An owner or admin reviews it" and the source steps with no link, "An owner or admin sees to..." and "An owner or admin asks the platform team..."
@@ -185,14 +194,16 @@ brief again" and the Writing page "Take the new research", and both were refused
     Record codes with no rule built from them (m2) say "Add a rule saying who may apply, quoted from the official documents", on the requirements page, and hold
     the decision as rules not fully recorded, since reading the record again builds no rule; a rule on who may apply there that only can be adjusted links the
     requirements page too (fix round 4, ruling 3) and says "Add a rule that must be met saying who may apply, quoted from the official documents", for anyone, as
-    any member adds a rule and an approved one can no longer be rejected (fix round 5, Known 2; `ENGINE_VERSION` grants-eligibility-2, nothing live). "Review
+    any member adds a rule and an approved one can no longer be rejected (fix round 5, Known 2; `ENGINE_VERSION` grants-eligibility-2, nothing live). Once a
+    hard rule on who may apply exists but waits for approval, neither "Add a rule" is given: the pending rule's own "Approve or reject this rule" (owner or
+    admin, the requirements page) is the step, with the record's codes or without (fix round 6, review-fix5.md I-1; `ENGINE_VERSION` grants-eligibility-3). "Review
     the official requirements" names an owner or admin, who alone approves the review (the requirements page's decisions, `grant_requirement_review_approve`,
     GR004; fix round 4, ruling 2). Who is named is one function (`findingWho`) for the guide and the findings table, which names an owner or admin beside the
     step; the record's row in the table says the guide's own step for it (`recordStep`, the table above) while the guide lists that check (fix round 4, ruling
     4); a judgement a new one waits over says the guide's "A new judgement waits. Next: An owner or admin confirms or rejects it." with "Confirm or reject the new
     judgement" (`judgementWaits`, the table given the rules whose judgement waits; fix round 5, m-C); and when the grant is no longer listed every other row says
     "None: the grant is no longer listed." (m-D). Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`, `sources-page.test.ts`, the
-    connectors' ids; pgTAP `grants_ops_bridge_fixes_3.test.sql`, `grants_ops_bridge_fixes_4.test.sql`, `grants_ops_bridge_fixes_5.test.sql` (each case of the
+    connectors' ids; pgTAP `grants_ops_bridge_fixes_3.test.sql`, `grants_ops_bridge_fixes_4.test.sql`, `grants_ops_bridge_fixes_5.test.sql`, `grants_ops_bridge_fixes_6.test.sql` (each case of the
     table that the database decides, the seen time against the run's start); integration `writing-check.test.ts` (a read Grants.gov answers without the record;
     a read that waits while Grants.gov's sync fails) and `sync.test.ts` (a run with no listing without an id, SAM.gov over two pages, both empty answers, a total
     that changed mid-run); e2e `grants-sources` (the card's row). Carried (C618): a Grants.gov record the database refuses on every read keeps saying "Open the
