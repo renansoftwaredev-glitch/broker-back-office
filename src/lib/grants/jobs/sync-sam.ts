@@ -24,6 +24,7 @@ const SAM_ROOM_MS = 230_000;
 export const syncSam: GrantJobHandler = async (_job, { admin, deadline }) => {
   const sam = samListings(process.env.SAM_API_KEY ?? null);
   if (!sam.available) return setSourceState(admin, "sam_listings", { status: "unavailable", reason: "Key not set" });
+  let skipped = 0; // fix round 4 (review-fix3.md I-1): listings read but not saved, recorded with the success
   for (let n = 1, pages = 1; n <= pages; n++) {
     if (n > SAM_MAX_PAGES) {
       const reason = `SAM.gov lists more than ${SAM_MAX_PAGES} pages of programs; the daily sync reads ${SAM_MAX_PAGES} (the programs on them are kept).`;
@@ -38,7 +39,10 @@ export const syncSam: GrantJobHandler = async (_job, { admin, deadline }) => {
     pages = page.totalPages;
     const origin = originFor("SAM_BASE_URL"); // after the call: in production a test override is refused there, as a source failure
     if (page.skipped > 0) console.error("grants sync: records skipped", { source: "sam_listings", page: n, skipped: page.skipped });
-    if (!(await savePage(admin, page.records, origin, true))) throw await sourceFailed(admin, "sam_listings", new JobError("shape", true));
+    const saved = await savePage(admin, page.records, origin, true);
+    if (!saved) throw await sourceFailed(admin, "sam_listings", new JobError("shape", true));
+    skipped += page.skipped + saved.refused;
   }
-  await setSourceState(admin, "sam_listings", { status: "available", success: true, records: await sourceRecords(admin, "sam_listings", originFor("SAM_BASE_URL").data_origin) });
+  await setSourceState(admin, "sam_listings", { status: "available", success: true, skipped,
+    records: await sourceRecords(admin, "sam_listings", originFor("SAM_BASE_URL").data_origin) });
 };

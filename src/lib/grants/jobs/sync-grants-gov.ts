@@ -45,11 +45,12 @@ export async function saveRecord(admin: Admin, record: Record<string, unknown> &
   return row.id;
 }
 
-/** Saves a page's records with their origin; false when there were some and the database refused every one (a shape change in our mapping). */
-export async function savePage(admin: Admin, records: Record<string, unknown>[], origin: Origin, detail = false): Promise<boolean> {
+/** Saves a page's records with their origin and says how many the database refused; null when there were some and it refused every one (a shape change
+ *  in our mapping). */
+export async function savePage(admin: Admin, records: Record<string, unknown>[], origin: Origin, detail = false): Promise<{ refused: number } | null> {
   let saved = 0;
   for (const record of records) if ((await saveRecord(admin, { ...record, ...origin }, detail)) !== null) saved++;
-  return records.length === 0 || saved > 0;
+  return records.length === 0 || saved > 0 ? { refused: records.length - saved } : null;
 }
 
 /**

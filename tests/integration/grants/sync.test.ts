@@ -25,7 +25,7 @@ let adminMember: Member;
 let gov: GrantsGovMock;
 let ca: CaPortalMock;
 let caApproval: { approved_at: string | null; approved_by: string | null } = { approved_at: null, approved_by: null };
-let sources: Pick<Tables<"grant_sources">, "key" | "status" | "status_reason" | "last_attempt_at" | "last_success_at" | "last_error_code" | "records">[] = [];
+let sources: Pick<Tables<"grant_sources">, "key" | "status" | "status_reason" | "last_attempt_at" | "last_success_at" | "last_error_code" | "records" | "last_run_skipped">[] = [];
 
 const today = () => new Date().toISOString().slice(0, 10);
 const IDS = [...recorded("search2-posted").data.oppHits, ...recorded("search2-posted-page2").data.oppHits].map((h: { id: string }) => h.id);
@@ -90,7 +90,7 @@ beforeAll(async () => {
   secondClientId = (await fx.client(`Grant sync two ${Date.now()}`, { connect: false })).id;
   const second = ok(await admin.from("companies").insert({ client_id: secondClientId, name: "Sync Two Co" }).select("id").single(), "make a company").id;
   ok(await owner.client.rpc("grant_workspace_create", { p_client_id: secondClientId, p_company_id: second, p_primary_contact_id: null as unknown as number, p_staff: [] }), "make the second workspace");
-  sources = ok(await admin.from("grant_sources").select("key, status, status_reason, last_attempt_at, last_success_at, last_error_code, records"), "keep the sources' state");
+  sources = ok(await admin.from("grant_sources").select("key, status, status_reason, last_attempt_at, last_success_at, last_error_code, records, last_run_skipped"), "keep the sources' state");
   // simulated records another run left (local database only), so "not seen today" means this file's runs
   superuserExec(CLEANUP);
   // fix wave B (F-B1): the day's 300 detail fetches count every file's; other runs' are moved to yesterday (local database only)
@@ -338,7 +338,7 @@ it("SAM.gov with no key: the source is unavailable, 'Key not set', no request an
 it("SAM.gov: a run stores its listings; a 429 (the daily quota) stops the next at once, keeps them, and the source shows quota", async () => {
   let quota = false;
   const sam = await samMock((n) => quota ? { status: 429, body: { error: "OVER_RATE_LIMIT" } }
-    : { status: 200, body: { totalRecords: 1, pageSize: 1000, pageNumber: n, totalPages: 1, assistanceListingsData: [LISTING] } });
+    : { status: 200, body: { totalRecords: 2, pageSize: 1000, pageNumber: n, totalPages: 1, assistanceListingsData: [LISTING, { ...LISTING, programId: "!" }] } });
   try {
     vi.stubEnv("SAM_BASE_URL", sam.url);
     vi.stubEnv("SAM_API_KEY", "test-sam-key-not-real-0123");
@@ -348,7 +348,8 @@ it("SAM.gov: a run stores its listings; a 429 (the daily quota) stops the next a
     const stored = ok(await admin.from("grant_opportunities").select("*").eq("source_key", "sam_listings").eq("source_id", "10.080").single(), "read the listing");
     expect(stored).toMatchObject({ data_origin: "simulated", record_type: "program", last_verified_at: null });
     expect(stored.detail_retrieved_at).not.toBeNull(); // a listing comes whole
-    expect(await source("sam_listings")).toMatchObject({ status: "available", last_error_code: null });
+    // fix round 4 (review-fix3.md I-1): the run records with its success the listing it could not read, so it never reads as no longer listed
+    expect(await source("sam_listings")).toMatchObject({ status: "available", last_error_code: null, last_run_skipped: 1 });
 
     quota = true;
     sam.reset();
@@ -433,7 +434,7 @@ it("California: one sync of the recorded page stores its rows as simulated, neve
   }
   expect(stored.find((r) => r.source_id === "194472")!.grant_program_details).toMatchObject({ deadline_kind: "loi" }); // recorded LOI "Yes"
   expect(stored.find((r) => r.source_id === "194916")).toMatchObject({ close_date: "2026-12-18", close_date_text: "2026-12-18 16:00:00", close_time_basis: "unknown", close_at: null });
-  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", last_error_code: null, records: 97 });
+  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", last_error_code: null, records: 97, last_run_skipped: 3 }); // fix round 4 (I-1)
   // a California record is a public record under the 72-hour rule: no verification row
   expect(ok(await admin.from("grant_program_verifications").select("id").in("opportunity_id", stored.map((r) => r.id)), "read the checks")).toEqual([]);
 });
@@ -471,7 +472,7 @@ it("California: a dataset over one page is read a page a job, the next a second 
   await drain();
   expect(ca.requests.map((r) => `${r.query.offset} ${r.query.sort}`)).toEqual(["0 _id", "100 _id"]);
   expect((await caRows()).filter((r) => Number(r.source_id) >= 900_000)).toHaveLength(20);
-  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", records: 117 });
+  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", records: 117, last_run_skipped: 3 }); // fix round 4 (I-1): the run's, over its pages
 });
 
 it("California: with the source not approved the job makes no call", async () => {

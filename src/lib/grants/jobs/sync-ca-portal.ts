@@ -30,6 +30,9 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) => {
   const offset = job.payload.offset ?? 0;
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset % CA_PAGE_SIZE !== 0) throw new JobError("bad_payload", false);
+  // fix round 4 (review-fix3.md I-1): the rows the run's earlier pages read but did not save, carried to its last page, which records them with the success
+  const before = job.payload.skipped ?? 0;
+  if (typeof before !== "number" || !Number.isSafeInteger(before) || before < 0) throw new JobError("bad_payload", false);
   const { data: usable, error } = await admin.rpc("grant_source_usable", { p_key: "ca_grants_portal" });
   if (error) throw dbError("read a source's approval", error);
   if (usable !== true) throw new JobError("source_not_approved", false);
@@ -51,6 +54,7 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
     if (detailsError) throw dbError("save a grant's program details", detailsError);
   }
   if (page.rows.length > 0 && saved === 0) throw await sourceFailed(admin, "ca_grants_portal", new JobError("shape", true));
+  const skipped = before + page.skipped + page.rows.length - saved;
 
   const next = offset + CA_PAGE_SIZE;
   if (next < page.total && next >= CA_MAX_PAGES * CA_PAGE_SIZE) {
@@ -59,9 +63,9 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
   }
   if (next < page.total) {
     await enqueueGrantJob(admin, {
-      kind: "sync_ca_portal", payload: { offset: next }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),
+      kind: "sync_ca_portal", payload: { offset: next, skipped }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),
     });
     return;
   }
-  await setSourceState(admin, "ca_grants_portal", { status: "available", success: true, records: await sourceRecords(admin, "ca_grants_portal", origin.data_origin) });
+  await setSourceState(admin, "ca_grants_portal", { status: "available", success: true, skipped, records: await sourceRecords(admin, "ca_grants_portal", origin.data_origin) });
 };

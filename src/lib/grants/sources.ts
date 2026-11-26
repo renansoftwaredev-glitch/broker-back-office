@@ -24,11 +24,12 @@ export function originFor(envVar: OriginVar): Origin {
   return { data_origin: "simulated", retrieved_from: URL.canParse(base) ? new URL(base).origin : base.slice(0, 500) };
 }
 
-/** Records the source's state now: the attempt always, the success and the record count when given; the error code is cleared when none. */
+/** Records the source's state now: the attempt always, the success and the record count when given; the error code is cleared when none. Fix round 4
+ *  (review-fix3.md I-1): with a success, `skipped`, the listings the run read but did not save (grant_record_reads says no longer listed only after none). */
 export async function setSourceState(
   admin: Admin,
   key: SourceKey,
-  s: { status: "available" | "unavailable" | "failing"; reason?: string; errorCode?: string; success?: boolean; records?: number },
+  s: { status: "available" | "unavailable" | "failing"; reason?: string; errorCode?: string; success?: boolean; records?: number; skipped?: number },
 ): Promise<void> {
   const now = new Date().toISOString();
   const { error } = await admin
@@ -38,7 +39,7 @@ export async function setSourceState(
       status_reason: s.reason ?? null,
       last_error_code: s.errorCode ?? null,
       last_attempt_at: now,
-      ...(s.success ? { last_success_at: now } : {}),
+      ...(s.success ? { last_success_at: now, ...(s.skipped !== undefined ? { last_run_skipped: s.skipped } : {}) } : {}),
       ...(s.records !== undefined ? { records: s.records } : {}),
     })
     .eq("key", key);
