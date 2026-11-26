@@ -149,6 +149,9 @@ describe("failureWords", () => {
     expect(failureWords("sync_ca_portal", "too_many_pages").next)
       .toBe("The grants on the pages read are kept. Reading more pages is a change to the sync: contact support."); // never SAM.gov's words
     expect(failureWords("sync_sam", "quota_exceeded").next).toBe("Nothing to do: the next daily sync tries again.");
+    for (const kind of ["sync_sam", "sync_ca_portal"]) // review of fix round 7 (m-A): a changed total or an empty portal page is read again within the hour
+      expect(failureWords(kind, "shape").next).toBe("Nothing to do: it is read again within the hour or at the next daily sync.");
+    expect(failureWords("sync_grants_gov", "shape").next).toBe("Nothing to do: the next daily sync tries again.");
     expect(failureWords("sync_awards", "source_not_approved")).toMatchObject({
       cause: "The source's terms are not approved yet.", next: "The platform owner approves its terms on its card above. Nothing is read from it until then.",
     });

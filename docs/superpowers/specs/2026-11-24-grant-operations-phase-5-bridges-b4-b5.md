@@ -183,14 +183,14 @@ brief again" and the Writing page "Take the new research", and both were refused
     it (their ids changed form, say) fails too (`runSucceeded`, "...their ids may have changed. Ask the platform team to check this source's reader."), so no
     stored record reads as no longer listed. Other `shape` failures are not retried. `grant_opportunities_seen` refuses (22023) any key but `sam_listings` and
     `ca_grants_portal` and more than 1,000 ids (SAM.gov's page; the portal's is 100). Cost if wrong: a SAM.gov answer that reorders between pages with an
-    unchanged total still passes a listing over (unverified until a live run). Fix round 7 (review-fix6.md I-1, m-1, m-3): "stored before it" is stored before
-    the last successful run started (`grant_sources.last_run_started_at`; this run's start when none is recorded), so the records a first such run stores in
-    the new form never count and every later run fails the same way until the platform team fixes the reader ("...none of the N records from this source stored
-    before its last successful run..."); it has its own code, `ids_changed` (not retried), whose words on the card, in the failed-job list ("The source's
+    unchanged total still passes a listing over (unverified until a live run). Fix round 7 (review-fix6.md I-1, m-1, m-3): "stored before it" is stored up to
+    the end of the last successful run (`grant_sources.last_success_at`, controller fix 2b600ecab; this run's start when none is recorded), so the records a first
+    such run stores in the new form never count, the run after a source's first success is compared too, and every later run fails the same way until the
+    platform team fixes the reader ("...none of the N records from this source stored up to its last successful run..."); it has its own code, `ids_changed` (not retried), whose words on the card, in the failed-job list ("The source's
     listings match none of its stored records." / "Ask the platform team to check this source's reader.") and in the owners' and admins' notice
     (`grant_job_failed`, 20261125005100: "...Ask the platform team to check this source's reader." in place of "The next daily sync tries again.") name that
-    step. Cost if wrong: the run right after a source's first success compares with no record (all were stored by that run), so an id change on that one
-    day is not caught. On the portal, an empty first page while its records are stored is read again once, about an hour later, as a changed total is (same
+    step. The failed-job list's words for a `shape` failure of SAM.gov or the portal: "Nothing to do: it is read again within the hour or at the next daily
+    sync." On the portal, an empty first page while its records are stored is read again once, about an hour later, as a changed total is (same
     `retried` flag and dedupe key; "...so the run is not counted. It is read again in about an hour."); SAM.gov's empty answer and a 404 are not retried.
     - a staff record (I2): "Review this grant record", an owner or admin, in the Review page's queue (`#rechecks`; `#programs` once staff checked it again); a
       rejected one is "Check its official page", for staff, on its verification screen. The Review and Sources pages are owners' and admins' only, so staff see

@@ -551,7 +551,7 @@ it("SAM.gov: a run that lists none of the records stored before its last success
         .toEqual({ status: "failed", attempts: 1, last_error_code: "ids_changed" });
       const state = await source("sam_listings");
       expect(state, day).toMatchObject({ status: "failing", last_error_code: "ids_changed", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
-      expect(state.status_reason, day).toBe(`The last run listed 1 listing but none of the ${kept} records from this source stored before its last successful run, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
+      expect(state.status_reason, day).toBe(`The last run listed 1 listing but none of the ${kept} records from this source stored up to its last successful run, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
     }
     expect(ok(await admin.from("grant_opportunities").select("id").eq("source_key", "sam_listings").eq("source_id", "10.0800"), "read the new form")).toHaveLength(1); // stored as new
     expect(await readsGone(old)).toBe(false);
@@ -760,7 +760,7 @@ it("California: an empty dataset while its records are stored, or a total that c
   const emptyDue = Date.parse(ok(await admin.from("grant_jobs").select("run_after").eq("id", emptyRetry[0]!.id).single(), "read the retry").run_after) - Date.now();
   expect(emptyDue).toBeGreaterThan(55 * 60_000);
   expect(emptyDue).toBeLessThanOrEqual(60 * 60_000);
-  superuserExec(`update public.grant_jobs set run_after = now() where id = ${emptyRetry[0]!.id}`);
+  superuserExec(`update public.grant_jobs set run_after = now(), dedupe_key = null where id = ${emptyRetry[0]!.id}`);
   await drain();
   expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", emptyRetry[0]!.id).single(), "read the retry"))
     .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
@@ -850,7 +850,7 @@ it("California: a run that lists none of the records stored before its last succ
       .toEqual({ status: "failed", attempts: 1, last_error_code: "ids_changed" });
     const state = await source("ca_grants_portal");
     expect(state, day).toMatchObject({ status: "failing", last_error_code: "ids_changed", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
-    expect(state.status_reason, day).toBe(`The last run listed 100 listings but none of the ${kept} records from this source stored before its last successful run, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
+    expect(state.status_reason, day).toBe(`The last run listed 100 listings but none of the ${kept} records from this source stored up to its last successful run, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`);
   }
   const renumbered = new Set(ca.rows.map((r) => String(r.PortalID)));
   expect((await caRows()).filter((r) => renumbered.has(r.source_id))).toHaveLength(97); // stored as new by the first day's run

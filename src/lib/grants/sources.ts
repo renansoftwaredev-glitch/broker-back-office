@@ -88,7 +88,7 @@ export async function runSucceeded(admin: Admin, key: SourceKey, origin: Origin,
   };
   const before = run.listed > 0 ? await stored(false) : 0;
   if (before > 0 && (await stored(true)) === 0) {
-    const reason = `The last run listed ${plural(run.listed, "listing")} but none of the ${plural(before, "record")} from this source stored before ${last.last_success_at ? "its last successful run" : "it"}, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`;
+    const reason = `The last run listed ${plural(run.listed, "listing")} but none of the ${plural(before, "record")} from this source stored ${last.last_success_at ? "up to its last successful run" : "before it"}, so it is not counted: their ids may have changed. Ask the platform team to check this source's reader.`;
     throw await sourceFailed(admin, key, new JobError("ids_changed", false), reason);
   }
   await setSourceState(admin, key, { status: "available", success: true, skipped: run.unnamed, started: run.started, records });
@@ -216,6 +216,9 @@ const CODE_NEXT: Readonly<Record<string, string>> = {
   "sync_ca_portal:too_many_pages": "The grants on the pages read are kept. Reading more pages is a change to the sync: contact support.",
   source_not_approved: "The platform owner approves its terms on its card above. Nothing is read from it until then.", test_set_aside: "Nothing to do: it was test data.",
   ids_changed: "Ask the platform team to check this source's reader.", // fix round 7 (m-1): the next daily sync fails the same way until then
+  // review of fix round 7 (m-A): a changed total or an empty portal page is read again within the hour; the card says so
+  "sync_sam:shape": "Nothing to do: it is read again within the hour or at the next daily sync.",
+  "sync_ca_portal:shape": "Nothing to do: it is read again within the hour or at the next daily sync.",
 };
 const SUPPORT = "If it keeps failing, contact support.";
 export function failureWords(kind: string, code: string | null): { job: string; cause: string; next: string } {
