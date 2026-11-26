@@ -147,43 +147,58 @@ brief again" and the Writing page "Take the new research", and both were refused
   - else the first thing the latest check lists for a person, under its own step ("Complete the customer profile", "Add documents and confirm facts" or "Settle what the
     eligibility check lists"), with who does it and the link to where it is done. A rule waiting for approval is known by its cause too, so the size standard's rule
     names an owner or admin (fix round 2, M-a); a judgement the facts changed under links "Record a new judgement", the control its panel has (M-j), and the findings
-    table says "out of date: record a new judgement" (fix round 3, m3). The grant's record not current (fix round 3, ruling 1, from `public.grant_record_reads`):
-    - a detail read that waits or runs: "The grant's record is being read again", nothing to press, no one named, "It takes about a minute" (or when it is asked for
-      again after a try the source did not answer);
-    - a SAM.gov or California Grants Portal record: read again by its daily sync, which reads every listing whole, so the same step, "within a day";
-    - either of those two only while the source is read (fix round 4, ruling 1: `grant_record_reads.source_reading`, from what `grant_sources` stores: usable
-      (`grant_source_usable`, the portal's terms approved), its last run a success (`status` 'available', which only a successful run records; SAM.gov with
-      no key records 'unavailable') and that within 26 hours); otherwise "The grant's source is not being read": "<source> has not been read since <its last
-      success>" (or "yet"), for an owner or admin, linking the source's card on the Sources page (`#source-<key>-heading`), where its state, key and terms are.
-      Grants.gov's waiting read goes by its daily sync's state too, as `fetch_detail` leaves the source's state to the sync. Cost if wrong: one failed daily
-      run sends an owner or admin to the Sources page while a retry may still succeed; the next successful run puts the waiting step back;
-    - these steps say what happens to the record in its own words, never opening with the finding's "is current and verified" (review-fix3.md m-7), and end
-      "Then check eligibility again on this page." (m-1: a record read again unchanged queues no check), as "Refresh the record from its source" does;
-    - a Grants.gov record with no read waiting: "Refresh the record from its source", for anyone who reaches it, linking the grant's page, which asks for a read when
-      it opens (`detailDue`, `queueDetailFetch`, the worker's `fetch_detail`) at most once a day; asked for within the day, the step says from when;
-    - its source no longer lists it (Grants.gov answered a detail read that it has no such record after it last gave it, `grant_opportunities.source_missing_at`,
-      which only the worker records; or SAM.gov or the portal finished a whole run more than a day after the record was last read, and that run saved every listing
-      it read, `grant_sources.last_run_skipped` 0, which the two syncs record with each success: review-fix3.md I-1): "The grant is no longer listed", the one step
-      left, Withdraw, for an owner or admin; SAM.gov's words say "no longer lists this grant as active", as its sync asks for active listings only. Phase 3 has no
-      way to verify a public record by hand (`grant_opportunity_review` takes staff records only). A whole run that did not give it but did not save every listing,
-      or did not count them, is not known (`missed`): "The grant's source was not read in full", how many it could not read or save then, for an owner or admin,
-      the source's card on the Sources page, which shows "Not saved at the last sync". Cost if wrong: a grant a source dropped while it skips some listing waits
-      for an owner or admin instead of Withdraw;
+    table says "out of date: record a new judgement" (fix round 3, m3). The grant's record not current (fix round 3, ruling 1, from `public.grant_record_reads`;
+    fix round 5, ruling 1: whether SAM.gov or the portal still lists a grant is the record's own fact, `grant_opportunities.source_seen_at`, the start of the
+    newest run whose listing held its source id, read apart from the strict parse, which each sync marks once a page through the service role's
+    `grant_opportunities_seen`; the run records with its success when it started, `grant_sources.last_run_started_at`, and only the listings whose id it could
+    not read, `last_run_skipped`, which keeps its round 4 name). Each step but the last says what happens to the record in its own words, never opening with the
+    finding's "is current and verified" (review-fix3.md m-7), and ends "Then check eligibility again on this page." (m-1: a record read again unchanged queues
+    no check). The steps that wait (cases 1 and 7) and case 6 hold only while the source is read (fix round 4, ruling 1: `source_reading`, usable, its last run a
+    success, within 26 hours); otherwise case 8. Cost if wrong: one failed daily run sends an owner or admin to the Sources page while a retry may still succeed.
+
+    | Case | What ends it | Words | Who | Link |
+    |---|---|---|---|---|
+    | 1. Grants.gov detail read queued or running | the worker's `fetch_detail` | "The grant's record is being read again": "...from Grants.gov by itself. It takes about a minute: open this page again then." (or "It is asked for again at <time>") | no one | none |
+    | 2. Grants.gov, no read asked within a day | opening the grant's page asks for one (`detailDue`, `queueDetailFetch`); the daily sync asks for up to 50 its search no longer returns | "Refresh the record from its source." | you | the grant's page |
+    | 3. Grants.gov, a read asked within a day did not refresh it | opening the page after the read was asked plus 24 h (C618 carried) | "Grants.gov could not give the grant's record when it was last asked. Next: Open the grant's page after <time>: it is read again then." | you | the grant's page |
+    | 4. Grants.gov answered that it has no such record after it last gave it (`source_missing_at`, the worker's) | only Grants.gov giving it again | "The grant is no longer listed": "<source> no longer lists this grant, so its record cannot be verified. Withdraw the application and tell the client." The only step left, as for a closed grant | owner or admin | the application page, `#application-actions` |
+    | 5. SAM.gov or the portal: the last successful run started after the record was last read, did not list it (`source_seen_at` before that start, or never) and read every listing's id (`last_run_skipped` 0) | as 4 | as 4; SAM.gov's "no longer lists this grant as active", as its sync asks for active listings only | owner or admin | as 4 |
+    | 6. SAM.gov or the portal: that run listed it but it was not saved (our reader could not read it, or the database refused it), or did not list it but had listings with no id (any of them might be it) | the platform team fixes the reader; the next run saves the record, or finds it not listed (5) | "The grant's listing could not be read": "We could not read this grant's listing on <source>. Next: Ask the platform team to fix the <source> reader." | owner or admin | none (no page here fixes a reader) |
+    | 7. SAM.gov or the portal: the last run's start is not recorded (a run before fix round 5), or it started before the record's last read | the next daily run, within a day (5, 6, or the record saved) | "The grant's record is being read again": "Whether <source> still lists this grant is known after its next daily sync, within a day." | no one | none |
+    | 8. Cases 1, 6 and 7 while the source is not read (off, terms not approved, no key, its last run failed, or no success within 26 hours) | the source read again: its key, its terms, a run that succeeds | "The grant's source is not being read": "<source> has not been read since <its last success>" (or "yet") "...Next: See to the source on the Sources page, where its state, key and terms are." | owner or admin | the source's card, `#source-<key>-heading` |
+
+    Phase 3 has no way to verify a public record by hand (`grant_opportunity_review` takes staff records only). Fix round 5 removed the per-source rule of fix
+    round 4 (a whole run with `last_run_skipped` 0 or not, "The grant's source was not read in full", `missed`), which on the portal's real data, always with some
+    listing skipped, never ended, and the `daily` step ("read again by its daily sync, within a day"), which a stale record with a recent success never reached.
+    Cost if wrong: a grant whose listing a run skipped for want of an id waits for the platform team instead of Withdraw. A run that is not whole records no
+    success (fix round 5, ruling 2): one that lists nothing while records of its origin are stored (`runSucceeded`, "The last run listed nothing while N records
+    from this source are stored..."), and on the portal one whose later page's total differs from page 0's, which every page's job carries with the run's start
+    (a later page's job without them is a bad payload). The Sources card of SAM.gov and of the portal shows "Listings with no id at the last sync", "Not counted
+    at the last sync" when the count is null (m-B).
     - a staff record (I2): "Review this grant record", an owner or admin, in the Review page's queue (`#rechecks`; `#programs` once staff checked it again); a
       rejected one is "Check its official page", for staff, on its verification screen. The Review and Sources pages are owners' and admins' only, so staff see
-      "An owner or admin reviews it" and the source steps with no link (review-fix3.md m-4: `grant_record_reads.caller_admin`; the findings table the same);
+      "An owner or admin reviews it" and the source steps with no link, "An owner or admin sees to..." and "An owner or admin asks the platform team..."
+      (review-fix3.md m-4: `grant_record_reads.caller_admin`; the findings table the same);
     - no close date, or the closing time unknown on the close date (m1): recorded as the funder's stated deadline in the requirement review, which an owner or admin
       approves (the requirements page, `#deadline-heading`);
     - test data is never asked about (below).
     Record codes with no rule built from them (m2) say "Add a rule saying who may apply, quoted from the official documents", on the requirements page, and hold
     the decision as rules not fully recorded, since reading the record again builds no rule; a rule on who may apply there that only can be adjusted links the
-    requirements page too, for an owner or admin, who rejects it (fix round 4, ruling 3). "Review the official requirements" names an owner or admin, who alone
-    approves the review (the requirements page's decisions, `grant_requirement_review_approve`, GR004; fix round 4, ruling 2). Who is named is one function
-    (`findingWho`) for the guide and the findings table, which names an owner or admin beside the step; the record's row in the table says the guide's own step
-    for it (`recordStep`: no longer listed with Withdraw, being read again with no link, not being read with the Sources page) while the guide lists that check
-    (fix round 4, ruling 4). Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`; pgTAP `grants_ops_bridge_fixes_3.test.sql`,
-    `grants_ops_bridge_fixes_4.test.sql`; integration `writing-check.test.ts` (a read Grants.gov answers without the record; a read that waits while Grants.gov's
-    sync fails). Carried (C618): a Grants.gov record the database refuses on every read keeps saying "Open the grant's page after <time>" each day. Carried (C619): an application already Eligible on a grant its source drops is not told (a record going out of date with time starts no re-check).
+    requirements page too (fix round 4, ruling 3) and says "Add a rule that must be met saying who may apply, quoted from the official documents", for anyone, as
+    any member adds a rule and an approved one can no longer be rejected (fix round 5, Known 2; `ENGINE_VERSION` grants-eligibility-2, nothing live). "Review
+    the official requirements" names an owner or admin, who alone approves the review (the requirements page's decisions, `grant_requirement_review_approve`,
+    GR004; fix round 4, ruling 2). Who is named is one function (`findingWho`) for the guide and the findings table, which names an owner or admin beside the
+    step; the record's row in the table says the guide's own step for it (`recordStep`, the table above) while the guide lists that check (fix round 4, ruling
+    4); a judgement a new one waits over says the guide's "A new judgement waits. Next: An owner or admin confirms or rejects it." with "Confirm or reject the new
+    judgement" (`judgementWaits`, the table given the rules whose judgement waits; fix round 5, m-C); and when the grant is no longer listed every other row says
+    "None: the grant is no longer listed." (m-D). Tests: unit `findings.test.ts`, `guide.test.ts`, `findings-table.test.ts`, `sources-page.test.ts`, the
+    connectors' ids; pgTAP `grants_ops_bridge_fixes_3.test.sql`, `grants_ops_bridge_fixes_4.test.sql`, `grants_ops_bridge_fixes_5.test.sql` (each case of the
+    table that the database decides, the seen time against the run's start); integration `writing-check.test.ts` (a read Grants.gov answers without the record;
+    a read that waits while Grants.gov's sync fails) and `sync.test.ts` (a run with no listing without an id, SAM.gov over two pages, both empty answers, a total
+    that changed mid-run); e2e `grants-sources` (the card's row). Carried (C618): a Grants.gov record the database refuses on every read keeps saying "Open the
+    grant's page after <time>" each day. Carried (C619): an application already Eligible on a grant its source drops is not told (a record going out of date
+    with time starts no re-check). Note (m-F): a portal page job queued before fix round 5 carries no start or total, so it is refused as a bad payload and that
+    day's run records no success (only if deployed during the 09:30 UTC run).
   An ineligible decision has one step, Withdraw, and says how to correct a wrong fact; a closed grant has one step, Withdraw (its check and its brief are refused, GR006). The
   application and Strategy pages show the same list, and the Writing page says the list's current step in its words and with its link. The Plan, Budget, Section and
   Review pages show the Writing page's note, and offer "Take the new research" only when nothing holds it back (I6). Test data is never decided Eligible (GR047), so it is
@@ -212,6 +227,8 @@ Fix round 1: migration `20261125004300_grants_ops_bridge_fixes.sql`, pgTAP `gran
 `tests/e2e/grants/release-loops.spec.ts` (a change at internal review, a failed registration, changes asked for, a package not checked, a withdrawn version, a closed grant).
 Fix round 2: migration `20261125004400_grants_ops_bridge_fixes_2.sql`, pgTAP `grants_ops_bridge_fixes_2.test.sql`; the spec's test-only function is no API role's (M-k).
 Fix round 3: migration `20261125004500_grants_ops_bridge_fixes_3.sql`, pgTAP `grants_ops_bridge_fixes_3.test.sql`; the integration test runs only its own record's read (m8).
+Fix round 4: migrations `20261125004600_grants_ops_bridge_fixes_4.sql`, `20261125004700_grants_ops_bridge_fixes_4b.sql`, pgTAP `grants_ops_bridge_fixes_4.test.sql`.
+Fix round 5: migration `20261125004800_grants_ops_bridge_fixes_5.sql`, pgTAP `grants_ops_bridge_fixes_5.test.sql`.
 
 ## Small flow fixes (taken with B4)
 
