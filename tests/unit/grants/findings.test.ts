@@ -143,7 +143,7 @@ describe("checkNeeds", () => {
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { source: "Grants.gov", kind: "stopped", key: "grants_gov", since: null } }, links).eligibility?.words)
       .toBe("Grants.gov has not been read yet, so the grant's record is not read again by itself. Next: See to the source on the Sources page, where its state, key and terms are.");
     // review-fix3.md m-4: the Sources page is owners' and admins' only, so staff get no link to it
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: stopped, admin: false }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: null,
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: stopped, byAdmin: false }, links).eligibility).toMatchObject({ who: "owner_or_admin", action: null,
       words: "SAM.gov Assistance Listings has not been read since Nov 22, 2026, 7:31 AM, so the grant's record is not read again by itself. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are." });
   });
   it("a whole run that did not give the record but could not save every listing leaves it not known, for an owner or admin (review-fix3.md I-1)", () => {
@@ -151,7 +151,7 @@ describe("checkNeeds", () => {
     expect(checkNeeds([SOURCE], { ...NO_FACTS, read: missed }, links).eligibility).toEqual({
       title: "The grant's source was not read in full", who: "owner_or_admin", action: { label: "Open the Sources page", href: `${links.sources}#source-ca_grants_portal-heading` }, then: THEN,
       words: "California Grants Portal did not give the grant's record at its last run, Nov 25, 2026, 9:31 AM UTC, but could not read or save 3 of its listings then, so whether it still lists this grant is not known. Next: See to the source on the Sources page, where its state, key and terms are." });
-    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { ...missed, skipped: null }, admin: false }, links).eligibility).toMatchObject({ action: null,
+    expect(checkNeeds([SOURCE], { ...NO_FACTS, read: { ...missed, skipped: null }, byAdmin: false }, links).eligibility).toMatchObject({ action: null,
       words: "California Grants Portal did not give the grant's record at its last run, Nov 25, 2026, 9:31 AM UTC, but did not count the listings it could not read or save then, so whether it still lists this grant is not known. Next: An owner or admin sees to the source on the Sources page, where its state, key and terms are." });
   });
   it("a read the grant's page asks for only after a day says from when", () => {
@@ -173,7 +173,7 @@ describe("checkNeeds", () => {
   it("gives staff a staff record's review with no link, as only owners and admins open the Review page (review-fix3.md m-4)", () => {
     expect(findingWay(STAFF_RECORD, links, null, null, false)).toEqual({ label: "An owner or admin reviews it", href: null, whole: true });
     expect(findingWay(STAFF_RECORD, links, null, "rejected", false)).toEqual({ label: "Check its official page", href: links.check, whole: true });
-    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, admin: false }, links).eligibility).toEqual({
+    expect(checkNeeds([STAFF_RECORD], { ...NO_FACTS, byAdmin: false }, links).eligibility).toEqual({
       words: "The grant's record is current and verified: not settled yet. Next: An owner or admin reviews it.", who: "owner_or_admin", action: null });
   });
   it("links an answer that does not say enough to where it was asked", () => {

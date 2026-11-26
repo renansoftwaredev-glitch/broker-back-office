@@ -67,16 +67,16 @@ export function recordRead(r: { source_key: string },
  * changed under is recorded again there (M-j: the panel's Record a new judgement). Fix round 3: a staff record (`reviewState`, its review now) in the
  * Review page's queue, under Re-checks due or, checked again, Programs, and a rejected one on its verification screen (I2); a deadline in the requirement
  * review (m1); who may apply as a rule on the requirements page (m2), also when the rule there only can be adjusted (fix round 4, ruling 3). The Review page
- * is owners' and admins' only, so for anyone else (`admin` false) a staff record's review is no link (review-fix3.md m-4: `href` null).
+ * is owners' and admins' only, so for anyone else (`byAdmin` false) a staff record's review is no link (review-fix3.md m-4: `href` null).
  */
-export function findingWay(f: Next, links: Links, factKey: string | null = null, reviewState: string | null = null, admin = true)
+export function findingWay(f: Next, links: Links, factKey: string | null = null, reviewState: string | null = null, byAdmin = true)
   : { label: string; href: string | null; whole: boolean } | null {
   if (!f.action) return null;
   if (f.kind === "review" || f.kind === "eligibility_text" || rulePending(f)) return { label: f.action, href: links.requirements, whole: true };
   if (f.kind === "other" && f.requirement_id !== null) return { label: f.action === AGAIN ? "Record a new judgement" : f.action, href: `#judge-${f.requirement_id}`, whole: true };
   if (f.kind === "source" && f.action === REVIEW_RECORD) {
     return reviewState === "rejected" ? { label: CHECK_PAGE, href: links.check, whole: true }
-      : admin ? { label: f.action, href: `${links.review}#${reviewState === "pending" ? "programs" : "rechecks"}`, whole: true } : { label: ADMIN_REVIEWS, href: null, whole: true };
+      : byAdmin ? { label: f.action, href: `${links.review}#${reviewState === "pending" ? "programs" : "rechecks"}`, whole: true } : { label: ADMIN_REVIEWS, href: null, whole: true };
   }
   if (f.kind === "source") return { label: f.action, href: DEADLINE.includes(f.action) ? `${links.requirements}#deadline-heading` : links.grant, whole: true };
   if (f.kind === "applicant_type" && (f.action === WHO_MAY_APPLY || f.action === WHO_ADJUSTABLE)) return { label: f.action, href: links.requirements, whole: true };
@@ -111,13 +111,13 @@ export function findingWho(f: Next, reviewState: string | null = null, waits = f
  * Fix round 3 (I-A): a stale record's step by what reads it again; null when it is not one, or the grant's page reads it when it opens (fix round 2's
  * step, the finding's own way). Fix round 4: the guide and the findings table both say this one (ruling 4); a source that is not read, or whose last whole
  * run did not give the record but did not save every listing (review-fix3.md I-1), names an owner or admin and its card on the Sources page, where its
- * state, key and terms are (ruling 1), linked only for them (`admin`, m-4); each says what happens to the record in its own words (m-7), and then, as a
+ * state, key and terms are (ruling 1), linked only for them (`byAdmin`, m-4); each says what happens to the record in its own words (m-7), and then, as a
  * record read again unchanged queues no check, to check eligibility again (m-1); SAM.gov's sync asks for active listings only (I-1).
  */
-export function recordStep(f: Next, read: RecordRead | null, links: { grant: string; application: string; sources: string }, admin = true): CheckNeed | null {
+export function recordStep(f: Next, read: RecordRead | null, links: { grant: string; application: string; sources: string }, byAdmin = true): CheckNeed | null {
   if (f.kind !== "source" || f.action !== SOURCE_ACTION.stale || !read) return null;
-  const sources = (key: string) => (admin ? { label: SOURCES_LABEL, href: `${links.sources}#source-${key}-heading` } : null);
-  const seeTo = `Next: ${admin ? "See" : "An owner or admin sees"} to the source on the Sources page, where its state, key and terms are.`;
+  const sources = (key: string) => (byAdmin ? { label: SOURCES_LABEL, href: `${links.sources}#source-${key}-heading` } : null);
+  const seeTo = `Next: ${byAdmin ? "See" : "An owner or admin sees"} to the source on the Sources page, where its state, key and terms are.`;
   switch (read.kind) {
     case "stopped":
       return { title: RECORD_STOPPED, who: "owner_or_admin", action: sources(read.key), then: RECORD_THEN,
@@ -141,14 +141,14 @@ export function recordStep(f: Next, read: RecordRead | null, links: { grant: str
 }
 
 function need(f: CheckedFinding, waits: boolean, factKey: string | null, links: Links & { application: string }, read: RecordRead | null, reviewState: string | null,
-  admin: boolean): CheckNeed {
-  const way = findingWay(f, links, factKey, reviewState, admin);
+  byAdmin: boolean): CheckNeed {
+  const way = findingWay(f, links, factKey, reviewState, byAdmin);
   const href = way?.href && (way.href.startsWith("#") ? `${links.application}${way.href}` : way.href);
   const text = clip(plainText(f.requirement_text));
   if (waits && f.action === AGAIN) { // a new one was recorded over it (a confirmed one still stands until it is decided)
     return { words: `${text}: a new judgement waits. Next: An owner or admin confirms or rejects it.`, who: "owner_or_admin", action: { label: "Confirm or reject the new judgement", href: href! } };
   }
-  const stale = recordStep(f, read, links, admin);
+  const stale = recordStep(f, read, links, byAdmin);
   if (stale) return stale;
   const what = f.missing ? `${f.missing} is missing` : f.outcome === "met" ? "the rule is not approved yet" : "not settled yet";
   return {
@@ -164,12 +164,12 @@ function need(f: CheckedFinding, waits: boolean, factKey: string | null, links: 
  * or judgement not confirmed (documents), anything else that holds the decision (eligibility). The first two are the guide's own counts
  * (missingFactKeys, unconfirmedRuleFacts). `unconfirmed`: the facts not confirmed now; `judgementsWaiting`: the rules with a judgement that waits for an
  * owner or admin; `keys`: each fact's question; `read`, what reads the grant's record again, and `reviewState`, a staff record's review (fix round 3);
- * `admin`, the viewer is an owner or admin, who alone open the Review and Sources pages (review-fix3.md m-4; writing-check.ts reads it from the database).
+ * `byAdmin`, the viewer is an owner or admin, who alone open the Review and Sources pages (review-fix3.md m-4; writing-check.ts reads it from the database).
  * A grant its source no longer lists leaves only Withdraw.
  */
 export function checkNeeds(findings: readonly CheckedFinding[],
   o: { unconfirmed: ReadonlySet<number>; judgementsWaiting: ReadonlySet<number>; keys: ReadonlyMap<number, string | null>; read?: RecordRead | null; reviewState?: string | null;
-    admin?: boolean },
+    byAdmin?: boolean },
   links: Links & { application: string }): NonNullable<GuideSnapshot["check"]>["needs"] {
   const needs: NonNullable<GuideSnapshot["check"]>["needs"] = {};
   for (const f of findings) {
@@ -178,7 +178,7 @@ export function checkNeeds(findings: readonly CheckedFinding[],
       : holds(f) ? "eligibility" : null;
     if (step) {
       const n = need(f, f.requirement_id !== null && o.judgementsWaiting.has(f.requirement_id), f.fact_id === null ? null : (o.keys.get(f.fact_id) ?? null), links,
-        o.read ?? null, o.reviewState ?? null, o.admin ?? true);
+        o.read ?? null, o.reviewState ?? null, o.byAdmin ?? true);
       if (n.only) return { eligibility: n };
       needs[step] ??= n;
     }
