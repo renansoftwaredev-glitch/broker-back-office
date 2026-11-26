@@ -113,10 +113,11 @@ select is(array[has_function_privilege('service_role', 'public.grant_source_usab
                 has_function_privilege('anon', 'public.grant_source_approve(text, text, text)', 'execute'),
                 has_function_privilege('authenticated', 'private.grant_source_usable(text)', 'execute')],
   array[true, false, true, false, false], 'the jobs'' wrapper is the service role''s; the writers are members''; the helper nobody''s');
--- fix round 1 (M4): exactly the six columns of a sync's state (a table-level grant would list every column here)
+-- fix round 1 (M4): exactly the columns of a sync's state (a table-level grant would list every column here); Phase 5 fix round 4 (review-fix3.md I-1,
+-- 20261125004700): with the listings its last successful run did not save
 select is((select array_agg(p.column_name::text order by p.column_name) from information_schema.column_privileges p
            where p.table_schema = 'public' and p.table_name = 'grant_sources' and p.grantee = 'service_role' and p.privilege_type = 'UPDATE'),
-  array['last_attempt_at', 'last_error_code', 'last_success_at', 'records', 'status', 'status_reason'],
+  array['last_attempt_at', 'last_error_code', 'last_run_skipped', 'last_success_at', 'records', 'status', 'status_reason'],
   'the service role updates a sync''s state only, never an approval, the hosts or anything else');
 
 select * from finish();
