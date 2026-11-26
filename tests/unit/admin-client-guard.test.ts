@@ -811,12 +811,13 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Phase 3 Task 45: one California Grants Portal page; the public records it writes go through saveRecord, their details through the
   // service-role grant_program_details_set (ruling T45-a)
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to enqueueGrantJob", // the next page, a second later
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to markSeen", // fix round 5 (review-fix4.md I-A): the page's ids, seen by the run
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to runSucceeded", // the last page: available (fix round 5, m-A: unless it listed nothing)
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to saveRecord",
-  "src/lib/grants/jobs/sync-ca-portal.ts: handed to setSourceState", // the last page: available
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a failed page
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // fix round 5 (m-A): a total that changed after page 0
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a page whose every row was refused
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // fix round 1 (M-7): too_many_pages
-  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceRecords",
   "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_program_details_set", // a stored row's program details
   "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_source_usable", // GR029's gate, before any request
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_funder_codes", // Task 4 (P3): seedFunders reads the codes it already has
@@ -838,13 +839,13 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_funder_code_set",
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_funder_upsert",
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_opportunity_upsert", // the worker's only record writer (saveRecord)
+  "src/lib/grants/jobs/sync-sam.ts: handed to markSeen", // fix round 5 (review-fix4.md I-A): the page's ids, seen by the run
+  "src/lib/grants/jobs/sync-sam.ts: handed to runSucceeded", // the run's end: available (fix round 5, m-A: unless it listed nothing)
   "src/lib/grants/jobs/sync-sam.ts: handed to savePage",
   "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // no key: unavailable
-  "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // the run's end: available
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // too_many_pages (fix round 1)
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a failed page
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a page whose every listing was refused (fix round 1)
-  "src/lib/grants/jobs/sync-sam.ts: handed to sourceRecords",
   // Phase 3 Task 50: the page, its last read's address and the sources' hosts read, then the check written (its writer flags the program).
   // FR-2 L-1: each request's host turn (grant_host_turn), the page's here, the robots read's and a redirect's through the fetch options
   "src/lib/grants/jobs/watch-page.ts: ShorthandPropertyAssignment", // the fetch options ({ admin, ... }), for the host turns
@@ -915,7 +916,11 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
   "src/lib/grants/sources.ts: from grant_sources", // its cited default closing time (sourceCloseDefault)
+  "src/lib/grants/sources.ts: handed to setSourceState", // runSucceeded (fix round 5): available
   "src/lib/grants/sources.ts: handed to setSourceState", // sourceFailed
+  "src/lib/grants/sources.ts: handed to sourceFailed", // runSucceeded (fix round 5, m-A): a run that listed nothing
+  "src/lib/grants/sources.ts: handed to sourceRecords", // runSucceeded: the count, and whether any are stored
+  "src/lib/grants/sources.ts: rpc grant_opportunities_seen", // fix round 5 (review-fix4.md I-A): markSeen, the service role's only
   // Phase 4 Task 22 (contract §12 C-2): the client package stored once, by its export's own id: the sealed file into the vault bucket at the
   // path the begin gave (putSealed, after checkPath), and the two definers (service role only), which take the client, workspace and company
   // from the export row, refuse test data (GR102) and bytes of another hash, and store a package once

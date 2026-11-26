@@ -101,15 +101,24 @@ export function mapCaRow(row: unknown): CaRow | null {
   };
 }
 
+/** Fix round 5 (review-fix4.md I-A): a row's PortalID as its record stores it (String of a positive whole number), read apart from the strict parse, so a
+ *  number sent as text still counts; null when it has none. */
+const portalId = (row: unknown): string | null => {
+  const id = (row as { PortalID?: unknown } | null)?.PortalID;
+  const s = typeof id === "number" ? String(id) : typeof id === "string" ? id.trim() : "";
+  return /^[1-9]\d{0,15}$/.test(s) && Number.isSafeInteger(Number(s)) ? s : null;
+};
+
 const Envelope = z.object({
   success: z.literal(true),
   result: z.object({ limit: z.number(), offset: z.number(), total: z.number().int().nonnegative(), records: z.array(z.unknown()) }),
 });
 
-/** The portal's dataset. `page(offset)`: one page of CA_PAGE_SIZE rows from offset (0, 100, ...); `deadline` (epoch ms): no call or retry runs past it. */
+/** The portal's dataset. `page(offset)`: one page of CA_PAGE_SIZE rows from offset (0, 100, ...); `deadline` (epoch ms): no call or retry runs past it.
+ *  `ids`: every row's PortalID (portalId), one a row in its order, also of those skipped (fix round 5). */
 export function caPortal(opts: { fetchImpl?: typeof fetch } = {}) {
   return {
-    async page(offset: number, deadline?: number): Promise<{ rows: CaRow[]; total: number; skipped: number }> {
+    async page(offset: number, deadline?: number): Promise<{ rows: CaRow[]; total: number; skipped: number; ids: (string | null)[] }> {
       if (!Number.isSafeInteger(offset) || offset < 0 || offset % CA_PAGE_SIZE !== 0) throw new RangeError("Offsets are whole pages from 0.");
       // M-3: sorted by _id (CKAN's default, stated), so a page's boundary never depends on the store's order
       const query = new URLSearchParams({ resource_id: RESOURCE, limit: String(CA_PAGE_SIZE), offset: String(offset), sort: "_id" });
@@ -128,7 +137,7 @@ export function caPortal(opts: { fetchImpl?: typeof fetch } = {}) {
       // M-2: rows none of which parses are a changed shape (a status word, the id's type), never an empty page that leaves the source available
       if (records.length > 0 && mapped.every((m) => m === null)) throw new ProviderError("CA_GRANTS_SHAPE", 200, true, null);
       const rows = mapped.filter((m): m is CaRow => m !== null && m.opportunity.official_url !== null);
-      return { rows, total, skipped: records.length - rows.length };
+      return { rows, total, skipped: records.length - rows.length, ids: records.map(portalId) };
     },
   };
 }

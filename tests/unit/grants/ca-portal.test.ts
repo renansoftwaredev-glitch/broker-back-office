@@ -127,6 +127,17 @@ describe("caPortal().page", () => {
     expect(result).toMatchObject({ skipped: 1, total: 2 });
     expect(result.rows).toHaveLength(1);
   });
+  // fix round 5 (review-fix4.md I-A): each row's PortalID as the record stores it, read apart from the strict parse, so a row that is skipped is still
+  // seen in the listing; null where no id can be read
+  it("gives every row's id as stored, also of rows it skips, and null where it has none", async () => {
+    const result = await caPortal({ fetchImpl: serve([]) }).page(0);
+    expect(result.ids).toEqual(records.map((r) => String(r.PortalID)));
+    expect(result.ids).toContain("182706"); // an http official page: skipped, but listed
+    const odd = [records[1], { ...first(), PortalID: " 191211 " }, { ...first(), PortalID: 7, Status: "open" }, { ...first(), PortalID: null }, { ...first(), PortalID: 1.5 },
+      { ...first(), PortalID: "0123" }, { ...first(), PortalID: "abc" }, "x"];
+    const body = { ...page.response, result: { ...page.response.result, total: odd.length, records: odd } };
+    expect((await caPortal({ fetchImpl: serve([], () => body) }).page(0)).ids).toEqual([String(records[1]!.PortalID), "191211", "7", null, null, null, null, null]);
+  });
   it("an answer that is not the page asked for (another offset, a capped limit, success false, no records) is a shape change", async () => {
     const result = page.response.result;
     for (const body of [

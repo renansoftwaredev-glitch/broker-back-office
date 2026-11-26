@@ -25,7 +25,8 @@ let adminMember: Member;
 let gov: GrantsGovMock;
 let ca: CaPortalMock;
 let caApproval: { approved_at: string | null; approved_by: string | null } = { approved_at: null, approved_by: null };
-let sources: Pick<Tables<"grant_sources">, "key" | "status" | "status_reason" | "last_attempt_at" | "last_success_at" | "last_error_code" | "records" | "last_run_skipped">[] = [];
+let sources: Pick<Tables<"grant_sources">, "key" | "status" | "status_reason" | "last_attempt_at" | "last_success_at" | "last_error_code" | "records" | "last_run_skipped"
+  | "last_run_started_at">[] = [];
 
 const today = () => new Date().toISOString().slice(0, 10);
 const IDS = [...recorded("search2-posted").data.oppHits, ...recorded("search2-posted-page2").data.oppHits].map((h: { id: string }) => h.id);
@@ -90,7 +91,8 @@ beforeAll(async () => {
   secondClientId = (await fx.client(`Grant sync two ${Date.now()}`, { connect: false })).id;
   const second = ok(await admin.from("companies").insert({ client_id: secondClientId, name: "Sync Two Co" }).select("id").single(), "make a company").id;
   ok(await owner.client.rpc("grant_workspace_create", { p_client_id: secondClientId, p_company_id: second, p_primary_contact_id: null as unknown as number, p_staff: [] }), "make the second workspace");
-  sources = ok(await admin.from("grant_sources").select("key, status, status_reason, last_attempt_at, last_success_at, last_error_code, records, last_run_skipped"), "keep the sources' state");
+  sources = ok(await admin.from("grant_sources").select("key, status, status_reason, last_attempt_at, last_success_at, last_error_code, records, last_run_skipped, last_run_started_at"),
+    "keep the sources' state");
   // simulated records another run left (local database only), so "not seen today" means this file's runs
   superuserExec(CLEANUP);
   // fix wave B (F-B1): the day's 300 detail fetches count every file's; other runs' are moved to yesterday (local database only)
@@ -348,8 +350,11 @@ it("SAM.gov: a run stores its listings; a 429 (the daily quota) stops the next a
     const stored = ok(await admin.from("grant_opportunities").select("*").eq("source_key", "sam_listings").eq("source_id", "10.080").single(), "read the listing");
     expect(stored).toMatchObject({ data_origin: "simulated", record_type: "program", last_verified_at: null });
     expect(stored.detail_retrieved_at).not.toBeNull(); // a listing comes whole
-    // fix round 4 (review-fix3.md I-1): the run records with its success the listing it could not read, so it never reads as no longer listed
-    expect(await source("sam_listings")).toMatchObject({ status: "available", last_error_code: null, last_run_skipped: 1 });
+    // fix round 5 (review-fix4.md I-A, m-E): the listing it could not read has its id, so the run read every listing's id; the record is marked seen by it
+    const run = await source("sam_listings");
+    expect(run).toMatchObject({ status: "available", last_error_code: null, last_run_skipped: 0 });
+    expect(stored.source_seen_at).not.toBeNull();
+    expect(Date.parse(stored.source_seen_at!)).toBe(Date.parse(run.last_run_started_at!));
 
     quota = true;
     sam.reset();
@@ -385,6 +390,62 @@ it("SAM.gov: a sync that needs more than 3 pages reads 3, keeps them, and stops 
     expect(state).toMatchObject({ status: "failing", last_error_code: "too_many_pages" });
     expect(state.status_reason).toMatch(/more than 3 pages/);
     expect(ok(await admin.from("grant_opportunities").select("id").eq("source_key", "sam_listings").eq("source_id", "10.080"), "read the listing")).toHaveLength(1);
+  } finally {
+    await sam.close();
+  }
+});
+
+// fix round 5 (review-fix4.md I-A, m-E): a run over two pages marks every listing it reads seen with the run's start, also one it could not read, and counts
+// over its pages the listings with no id, the only ones that might be any record
+it("SAM.gov: a run over two pages marks each listing it reads seen, also one it cannot read, and counts those with no id over its pages", async () => {
+  const unreadable = (id: string) => ({ ...LISTING, assistanceListingId: id, status: "Gone" }); // its id, with a status the parse refuses
+  const nameless = { ...LISTING, assistanceListingId: null };
+  let pages: unknown[][] = [[{ ...LISTING, assistanceListingId: "98.001" }, { ...LISTING, assistanceListingId: "98.999" }]];
+  const sam = await samMock((n) => ({ status: 200, body: { totalRecords: pages.flat().length, pageSize: 1000, pageNumber: n, totalPages: pages.length,
+    assistanceListingsData: pages[n - 1] ?? [] } }));
+  try {
+    vi.stubEnv("SAM_BASE_URL", sam.url);
+    vi.stubEnv("SAM_API_KEY", "test-sam-key-not-real-0123");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await enqueueGrantJob(admin, { kind: "sync_sam", payload: {} }); // an earlier day's run stores both
+    await drain();
+    superuserExec("update public.grant_opportunities set retrieved_at = now() - interval '5 days' where source_key = 'sam_listings' and source_id in ('98.001', '98.999')");
+    pages = [[LISTING, nameless, unreadable("98.001"), ...Array.from({ length: 997 }, (_, i) => unreadable(`97.${String(i).padStart(3, "0")}`))],
+      [{ ...LISTING, assistanceListingId: "10.081" }, nameless]];
+    sam.reset();
+    await enqueueGrantJob(admin, { kind: "sync_sam", payload: {} });
+    await drain();
+    expect(sam.calls()).toBe(2);
+    const run = await source("sam_listings");
+    expect(run).toMatchObject({ status: "available", last_error_code: null, last_run_skipped: 2 });
+    const rows = ok(await admin.from("grant_opportunities").select("source_id, source_seen_at, retrieved_at").eq("source_key", "sam_listings")
+      .in("source_id", ["10.080", "10.081", "98.001", "98.999"]).order("source_id"), "read the listings");
+    const at = Date.parse(run.last_run_started_at!);
+    expect(rows.map((r) => [r.source_id, Date.parse(r.source_seen_at!) === at])).toEqual([["10.080", true], ["10.081", true], ["98.001", true], ["98.999", false]]);
+    expect(Date.parse(rows[3]!.source_seen_at!)).toBeLessThan(at); // the earlier run's
+    expect(Date.now() - Date.parse(rows[2]!.retrieved_at)).toBeGreaterThan(4 * 86_400_000); // listed, but not read: not saved
+  } finally {
+    await sam.close();
+  }
+});
+
+// fix round 5 (review-fix4.md m-A): a run that lists nothing while records of the source are stored is not whole, so it is no success
+it("SAM.gov: an answer with no listings while its records are stored fails the run and records no success", async () => {
+  const sam = await samMock((n) => ({ status: 200, body: { totalRecords: 0, pageSize: 1000, pageNumber: n, totalPages: 0, assistanceListingsData: [] } }));
+  try {
+    vi.stubEnv("SAM_BASE_URL", sam.url);
+    vi.stubEnv("SAM_API_KEY", "test-sam-key-not-real-0123");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const stored = (await admin.from("grant_opportunities").select("id", { count: "exact", head: true }).eq("source_key", "sam_listings").eq("data_origin", "simulated")).count;
+    expect(stored).toBeGreaterThan(0); // the runs above stored some
+    const before = await source("sam_listings");
+    const job = await enqueueGrantJob(admin, { kind: "sync_sam", payload: {} });
+    await drain();
+    expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"))
+      .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
+    const state = await source("sam_listings");
+    expect(state).toMatchObject({ status: "failing", last_error_code: "shape", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
+    expect(state.status_reason).toBe(`The last run listed nothing while ${stored} records from this source are stored, so it is not counted. The next daily sync reads it again.`);
   } finally {
     await sam.close();
   }
@@ -434,7 +495,10 @@ it("California: one sync of the recorded page stores its rows as simulated, neve
   }
   expect(stored.find((r) => r.source_id === "194472")!.grant_program_details).toMatchObject({ deadline_kind: "loi" }); // recorded LOI "Yes"
   expect(stored.find((r) => r.source_id === "194916")).toMatchObject({ close_date: "2026-12-18", close_date_text: "2026-12-18 16:00:00", close_time_basis: "unknown", close_at: null });
-  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", last_error_code: null, records: 97, last_run_skipped: 3 }); // fix round 4 (I-1)
+  // fix round 5 (review-fix4.md I-A, m-E): the three rows it could not store have their ids, so none counts; every stored row is marked seen by the run
+  const run = await source("ca_grants_portal");
+  expect(run).toMatchObject({ status: "available", last_error_code: null, records: 97, last_run_skipped: 0 });
+  expect(new Set(stored.map((r) => r.source_seen_at && Date.parse(r.source_seen_at)))).toEqual(new Set([Date.parse(run.last_run_started_at!)]));
   // a California record is a public record under the 72-hour rule: no verification row
   expect(ok(await admin.from("grant_program_verifications").select("id").in("opportunity_id", stored.map((r) => r.id)), "read the checks")).toEqual([]);
 });
@@ -447,8 +511,8 @@ it("California: a second run of the same page changes nothing", async () => {
   const before = await caRows();
   await caDay();
   const after = await caRows();
-  // every upsert moves these three; the details' updated_at is kept in the comparison: they were not written again
-  const same = (rows: typeof before) => rows.map((r) => ({ ...r, retrieved_at: null, detail_retrieved_at: null, updated_at: null }));
+  // every upsert moves these three, and every run marks a listing seen (fix round 5); the details' updated_at is kept in the comparison: they were not written again
+  const same = (rows: typeof before) => rows.map((r) => ({ ...r, retrieved_at: null, detail_retrieved_at: null, updated_at: null, source_seen_at: null }));
   expect(same(after)).toEqual(same(before));
   expect(ok(await admin.from("grant_opportunity_changes").select("id").in("opportunity_id", after.map((r) => r.id)).gte("detected_at", since), "read the changes")).toEqual([]);
   expect(await jobsSince("recheck", since)).toEqual([]);
@@ -465,14 +529,17 @@ it("California: a dataset over one page is read a page a job, the next a second 
   await caDay();
   expect((await caRows()).filter((r) => Number(r.source_id) >= 900_000)).toHaveLength(0);
   const next = (await jobsSince("sync_ca_portal", since)).find((j) => j.status === "queued");
-  expect(next).toMatchObject({ payload: { offset: 100 }, dedupe_key: `sync_ca_portal:${today()}:100` });
+  // fix round 5 (review-fix4.md I-A, m-A): the run's start and page 0's total travel with it
+  expect(next).toMatchObject({ payload: { offset: 100, skipped: 0, total: 120, started: expect.any(Number) }, dedupe_key: `sync_ca_portal:${today()}:100` });
   const due = ok(await admin.from("grant_jobs").select("run_after").eq("id", next!.id).single(), "read the next page's job").run_after;
   expect(Date.parse(due) - ca.requests[0]!.at).toBeGreaterThanOrEqual(1_000); // at most one request a second
   superuserExec(`update public.grant_jobs set run_after = now() where id = ${next!.id}`);
   await drain();
   expect(ca.requests.map((r) => `${r.query.offset} ${r.query.sort}`)).toEqual(["0 _id", "100 _id"]);
   expect((await caRows()).filter((r) => Number(r.source_id) >= 900_000)).toHaveLength(20);
-  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", records: 117, last_run_skipped: 3 }); // fix round 4 (I-1): the run's, over its pages
+  const run = await source("ca_grants_portal");
+  expect(run).toMatchObject({ status: "available", records: 117, last_run_skipped: 0 });
+  expect(Date.parse(run.last_run_started_at!)).toBe((next!.payload as { started: number }).started); // page 0's start, recorded by the last page
 });
 
 it("California: with the source not approved the job makes no call", async () => {
@@ -511,7 +578,8 @@ it("California: a dataset over the daily page cap keeps the pages read and stops
   ca.rows = Array.from({ length: CA_MAX_PAGES * 100 + 100 }, (_, i) => ({ ...page[i % 100], _id: i + 1, PortalID: 800_000 + i }));
   ca.requests.length = 0;
   const last = (CA_MAX_PAGES - 1) * 100; // the cap's last page, as the run reaches it
-  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: last }, dedupeKey: `sync_ca_portal:${today()}:${last}` });
+  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: last, skipped: 0, started: Date.now(), total: ca.rows.length },
+    dedupeKey: `sync_ca_portal:${today()}:${last}` });
   await drain();
   expect(ca.requests.map((r) => r.query.offset)).toEqual([String(last)]);
   expect((await caRows()).filter((r) => Number(r.source_id) >= 800_000 + last && Number(r.source_id) < 800_000 + last + 100)).toHaveLength(97); // the page was saved
@@ -521,4 +589,41 @@ it("California: a dataset over the daily page cap keeps the pages read and stops
   const state = await source("ca_grants_portal");
   expect(state).toMatchObject({ status: "failing", last_error_code: "too_many_pages" });
   expect(state.status_reason).toBe(`The California Grants Portal lists more than ${CA_MAX_PAGES} pages of grants; the daily sync reads ${CA_MAX_PAGES} (the grants on them are kept).`);
+});
+
+// fix round 5 (review-fix4.md m-A, m-F): a run that is not whole is no success: one that lists nothing while the portal's records are stored, and one whose
+// total changed after page 0; a later page's job carries page 0's start and total, so one queued without them is refused
+it("California: an empty dataset while its records are stored, or a total that changes mid-run, fails the run and records no success", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  caApprove(true);
+  ca.requests.length = 0;
+  const old = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 100 } });
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("id", old).single(), "read the job")).toEqual({ status: "failed", last_error_code: "bad_payload" });
+  expect(ca.requests).toEqual([]);
+
+  const before = await source("ca_grants_portal");
+  expect(before.records).toBeGreaterThan(0);
+  ca.rows = [];
+  const empty = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", empty).single(), "read the job"))
+    .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
+  expect(await source("ca_grants_portal")).toMatchObject({ status: "failing", last_error_code: "shape", last_success_at: before.last_success_at });
+
+  ca.rows = [...recordedCa().slice(0, 20).map((r, i) => ({ ...r, _id: 101 + i, PortalID: 900_000 + Number(r.PortalID) })), ...recordedCa()];
+  const since = new Date().toISOString();
+  await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+  await drain();
+  const next = (await jobsSince("sync_ca_portal", since)).find((j) => j.status === "queued")!;
+  expect(next.payload).toMatchObject({ offset: 100, total: 120 });
+  ca.rows.push({ ...recordedCa()[0], _id: 500, PortalID: 950_000 });
+  superuserExec(`update public.grant_jobs set run_after = now() where id = ${next.id}`);
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", next.id).single(), "read the job"))
+    .toEqual({ status: "failed", attempts: 1, last_error_code: "shape" });
+  const state = await source("ca_grants_portal");
+  expect(state).toMatchObject({ status: "failing", last_error_code: "shape", last_success_at: before.last_success_at, last_run_started_at: before.last_run_started_at });
+  expect(state.status_reason).toBe("The California Grants Portal changed while it was read (120 grants, then 121), so the run is not counted. The next daily sync reads it again.");
 });

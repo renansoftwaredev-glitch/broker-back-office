@@ -289,7 +289,7 @@ describe("page()", () => {
     });
     it("a page past the last one, which holds nothing, is not an error", async () => {
       const past = { totalRecords: 2300, pageSize: 1000, pageNumber: 4, totalPages: 3, assistanceListingsData: [] };
-      expect(await available(KEY, stub(past).fetchImpl).page(4)).toEqual({ records: [], totalPages: 3, skipped: 0 });
+      expect(await available(KEY, stub(past).fetchImpl).page(4)).toEqual({ records: [], totalPages: 3, skipped: 0, ids: [] });
     });
   });
 
@@ -302,6 +302,10 @@ describe("page()", () => {
     const result = await available(KEY, stub(b).fetchImpl).page(1);
     expect(result.records.map((r) => r.source_id)).toEqual(["10.080", "43.009"]);
     expect(result.skipped).toBe(2);
+    // fix round 5 (review-fix4.md I-A): each listing's number as the record stores it, read apart from the strict parse; null where it has none
+    expect(result.ids).toEqual(["10.080", "43.008", "43.009", null]);
+    b.assistanceListingsData = [{ ...listing(), assistanceListingId: " 43.010 " }, { ...listing(), assistanceListingId: 43.01 }, { ...listing(), assistanceListingId: " " }, null];
+    expect((await available(KEY, stub(b).fetchImpl).page(1)).ids).toEqual(["43.010", null, null, null]);
   });
 
   it("an envelope that does not parse is a shape error, not retried", async () => {

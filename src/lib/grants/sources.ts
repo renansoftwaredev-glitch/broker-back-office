@@ -26,11 +26,12 @@ export function originFor(envVar: OriginVar): Origin {
 }
 
 /** Records the source's state now: the attempt always, the success and the record count when given; the error code is cleared when none. Fix round 4
- *  (review-fix3.md I-1): with a success, `skipped`, the listings the run read but did not save (grant_record_reads says no longer listed only after none). */
+ *  (review-fix3.md I-1): with a success, `skipped`; fix round 5 (review-fix4.md I-A): that is the listings whose id the run could not read, and `started`
+ *  (epoch ms) when the run started, which grant_record_reads compares each record's last read and listing with. */
 export async function setSourceState(
   admin: Admin,
   key: SourceKey,
-  s: { status: "available" | "unavailable" | "failing"; reason?: string; errorCode?: string; success?: boolean; records?: number; skipped?: number },
+  s: { status: "available" | "unavailable" | "failing"; reason?: string; errorCode?: string; success?: boolean; records?: number; skipped?: number; started?: number },
 ): Promise<void> {
   const now = new Date().toISOString();
   const { error } = await admin
@@ -40,11 +41,33 @@ export async function setSourceState(
       status_reason: s.reason ?? null,
       last_error_code: s.errorCode ?? null,
       last_attempt_at: now,
-      ...(s.success ? { last_success_at: now, ...(s.skipped !== undefined ? { last_run_skipped: s.skipped } : {}) } : {}),
+      ...(s.success ? { last_success_at: now, ...(s.skipped !== undefined ? { last_run_skipped: s.skipped } : {}),
+        ...(s.started !== undefined ? { last_run_started_at: new Date(s.started).toISOString() } : {}) } : {}),
       ...(s.records !== undefined ? { records: s.records } : {}),
     })
     .eq("key", key);
   if (error) throw dbError("record a grant source's state", error);
+}
+
+/** Fix round 5 (review-fix4.md I-A): marks the source's records whose ids a page listed as seen by the run that started at `started` (epoch ms), one
+ *  update a page (grant_opportunities_seen, the service role's). */
+export async function markSeen(admin: Admin, key: SourceKey, ids: readonly (string | null)[], started: number): Promise<void> {
+  const listed = ids.filter((id): id is string => id !== null);
+  if (listed.length === 0) return;
+  const { error } = await admin.rpc("grant_opportunities_seen", { p_source_key: key, p_source_ids: listed, p_seen_at: new Date(started).toISOString() });
+  if (error) throw dbError("mark the listings seen", error);
+}
+
+/** A whole run's end (fix round 5, review-fix4.md m-A): a run that listed nothing while records of its origin are stored is not whole, so it fails (not
+ *  retried: the next daily sync reads it again) and no success is recorded; else the source is available with its count, its start and its listings with
+ *  no id (`unnamed`). */
+export async function runSucceeded(admin: Admin, key: SourceKey, origin: Origin, run: { listed: number; unnamed: number; started: number }): Promise<void> {
+  const records = await sourceRecords(admin, key, origin.data_origin);
+  if (run.listed === 0 && records > 0) {
+    const reason = `The last run listed nothing while ${plural(records, "record")} from this source ${records === 1 ? "is" : "are"} stored, so it is not counted. The next daily sync reads it again.`;
+    throw await sourceFailed(admin, key, new JobError("shape", false), reason);
+  }
+  await setSourceState(admin, key, { status: "available", success: true, skipped: run.unnamed, started: run.started, records });
 }
 
 /** The source's cited default closing time (grant_sources.default_close_*), null while it states none (F2, ruling T15-f). */

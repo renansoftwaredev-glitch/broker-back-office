@@ -15,10 +15,16 @@ import "server-only";
 //    too_many_pages (not retried) and the reason on the Sources page, as the SAM.gov sync does.
 //  * The last page records the source available with its record count of that origin. Rows the portal no longer lists stay as they were and
 //    show Unverified after 72 hours.
+//  * Fix round 5 (review-fix4.md I-A, m-A): page 0 sets the run's start and total, which every later page's job carries (payload `started`, epoch
+//    ms, and `total`); each page marks every row whose PortalID it can read seen by the run (markSeen, also one that is then skipped or refused),
+//    and `skipped` counts the rows with no PortalID it could read, any of which might be any record. A later page whose total differs from page
+//    0's fails the run (the offsets moved, so rows may have been passed over), as does a run that lists nothing while the portal's records are
+//    stored (runSucceeded); neither records a success. A later page's job without them (queued before this round) is a bad payload.
 // Safe to run twice: an upsert of the same record and the same details change nothing, and a queued page is deduped.
 import type { Json } from "@/lib/database.types";
+import { formatCount, plural } from "@/lib/format";
 import { CA_PAGE_SIZE, caPortal } from "../discovery/ca-portal";
-import { originFor, setSourceState, sourceFailed, sourceRecords } from "../sources";
+import { markSeen, originFor, runSucceeded, sourceFailed } from "../sources";
 import { enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 import { saveRecord } from "./sync-grants-gov";
 
@@ -26,13 +32,17 @@ const GAP_MS = 1_000; // the next page's request at least a second after this on
 /** The most pages one daily sync reads (fix round 1, M-7): 5,000 rows, about 2.5 times the 2,035 recorded [A]. */
 export const CA_MAX_PAGES = 50;
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
 export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) => {
   const offset = job.payload.offset ?? 0;
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset % CA_PAGE_SIZE !== 0) throw new JobError("bad_payload", false);
-  // fix round 4 (review-fix3.md I-1): the rows the run's earlier pages read but did not save, carried to its last page, which records them with the success
+  // fix round 4 (review-fix3.md I-1), round 5: the rows with no PortalID the run's earlier pages read, carried to its last page, which records them with
+  // the success; page 0's start and total
   const before = job.payload.skipped ?? 0;
-  if (typeof before !== "number" || !Number.isSafeInteger(before) || before < 0) throw new JobError("bad_payload", false);
+  const started = offset === 0 ? Date.now() : job.payload.started;
+  const total = offset === 0 ? null : job.payload.total;
+  if (!count(before) || !count(started) || (total !== null && !count(total))) throw new JobError("bad_payload", false);
   const { data: usable, error } = await admin.rpc("grant_source_usable", { p_key: "ca_grants_portal" });
   if (error) throw dbError("read a source's approval", error);
   if (usable !== true) throw new JobError("source_not_approved", false);
@@ -42,6 +52,10 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
     page = await caPortal().page(offset, deadline);
   } catch (failure) {
     throw await sourceFailed(admin, "ca_grants_portal", failure); // a test override in production fails here, as the client refuses it
+  }
+  if (total !== null && page.total !== total) {
+    const reason = `The California Grants Portal changed while it was read (${plural(total, "grant")}, then ${formatCount(page.total)}), so the run is not counted. The next daily sync reads it again.`;
+    throw await sourceFailed(admin, "ca_grants_portal", new JobError("shape", false), reason);
   }
   const origin = originFor("CA_GRANTS_BASE_URL");
   if (page.skipped > 0) console.error("grants sync: records skipped", { source: "ca_grants_portal", offset, skipped: page.skipped });
@@ -54,7 +68,8 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
     if (detailsError) throw dbError("save a grant's program details", detailsError);
   }
   if (page.rows.length > 0 && saved === 0) throw await sourceFailed(admin, "ca_grants_portal", new JobError("shape", true));
-  const skipped = before + page.skipped + page.rows.length - saved;
+  await markSeen(admin, "ca_grants_portal", page.ids, started); // after the saves, so a row stored for the first time is marked too
+  const skipped = before + page.ids.filter((id) => id === null).length;
 
   const next = offset + CA_PAGE_SIZE;
   if (next < page.total && next >= CA_MAX_PAGES * CA_PAGE_SIZE) {
@@ -63,9 +78,9 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
   }
   if (next < page.total) {
     await enqueueGrantJob(admin, {
-      kind: "sync_ca_portal", payload: { offset: next, skipped }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),
+      kind: "sync_ca_portal", payload: { offset: next, skipped, started, total: page.total }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),
     });
     return;
   }
-  await setSourceState(admin, "ca_grants_portal", { status: "available", success: true, skipped, records: await sourceRecords(admin, "ca_grants_portal", origin.data_origin) });
+  await runSucceeded(admin, "ca_grants_portal", origin, { listed: page.total, unnamed: skipped, started });
 };

@@ -9,9 +9,12 @@ import "server-only";
 //    a run that cannot finish within the quota shows failing on the Sources page (the fix is a SAM.gov role, Renan's step).
 //  * Each listing is a whole record (detail: true), upserted with originFor's origin; a changed one queues its re-check (saveRecord). A page
 //    whose every listing the database refuses is a shape change (shape, retried).
+//  * Fix round 5 (review-fix4.md I-A, m-A): each page marks every listing whose number it can read seen by this run (markSeen, also one that then
+//    fails to parse or that the database refuses), and the run records with its success when it started and how many listings had no number it
+//    could read (runSucceeded); a run that lists nothing while SAM.gov's records are stored is no success.
 // Its pages are large, so the job may run past the worker's 35 s budget, inside the route's 300 s (ruling T7-a), as the extraction does.
 import { samListings } from "../connectors/sam-listings";
-import { originFor, setSourceState, sourceFailed, sourceRecords } from "../sources";
+import { markSeen, originFor, runSucceeded, setSourceState, sourceFailed } from "../sources";
 import { type GrantJobHandler, JobError } from "./queue";
 import { savePage } from "./sync-grants-gov";
 
@@ -24,7 +27,9 @@ const SAM_ROOM_MS = 230_000;
 export const syncSam: GrantJobHandler = async (_job, { admin, deadline }) => {
   const sam = samListings(process.env.SAM_API_KEY ?? null);
   if (!sam.available) return setSourceState(admin, "sam_listings", { status: "unavailable", reason: "Key not set" });
-  let skipped = 0; // fix round 4 (review-fix3.md I-1): listings read but not saved, recorded with the success
+  const started = Date.now(); // fix round 5: the run's own time, which its pages mark their listings seen with
+  let listed = 0;
+  let unnamed = 0; // listings with no number it could read, any of which might be any record
   for (let n = 1, pages = 1; n <= pages; n++) {
     if (n > SAM_MAX_PAGES) {
       const reason = `SAM.gov lists more than ${SAM_MAX_PAGES} pages of programs; the daily sync reads ${SAM_MAX_PAGES} (the programs on them are kept).`;
@@ -39,10 +44,10 @@ export const syncSam: GrantJobHandler = async (_job, { admin, deadline }) => {
     pages = page.totalPages;
     const origin = originFor("SAM_BASE_URL"); // after the call: in production a test override is refused there, as a source failure
     if (page.skipped > 0) console.error("grants sync: records skipped", { source: "sam_listings", page: n, skipped: page.skipped });
-    const saved = await savePage(admin, page.records, origin, true);
-    if (!saved) throw await sourceFailed(admin, "sam_listings", new JobError("shape", true));
-    skipped += page.skipped + saved.refused;
+    if (!(await savePage(admin, page.records, origin, true))) throw await sourceFailed(admin, "sam_listings", new JobError("shape", true));
+    await markSeen(admin, "sam_listings", page.ids, started); // after the save, so a listing stored for the first time is marked too
+    listed += page.ids.length;
+    unnamed += page.ids.filter((id) => id === null).length;
   }
-  await setSourceState(admin, "sam_listings", { status: "available", success: true, skipped,
-    records: await sourceRecords(admin, "sam_listings", originFor("SAM_BASE_URL").data_origin) });
+  await runSucceeded(admin, "sam_listings", originFor("SAM_BASE_URL"), { listed, unnamed, started });
 };

@@ -88,6 +88,12 @@ const given = (s: string | null | undefined): s is string => s != null && s.trim
 const text = (s: string | null | undefined): string | null => (given(s) ? s : null);
 const https = (u: string | null | undefined): string | null => (/^https:\/\/\S+$/.test(u?.trim() ?? "") && u!.trim().length <= 2000 ? u!.trim() : null);
 
+/** Fix round 5 (review-fix4.md I-A): a listing's number as its record stores it, read apart from the strict parse; null when it has none. */
+const listingId = (data: unknown): string | null => {
+  const id = (data as { assistanceListingId?: unknown } | null)?.assistanceListingId;
+  return typeof id === "string" && id.trim() !== "" ? id.trim() : null;
+};
+
 /** One listing as the full normalized program record, or null when it does not parse. */
 export function mapListing(data: unknown): NormalizedOpportunity | null {
   const parsed = Listing.safeParse(data);
@@ -127,11 +133,12 @@ export function mapListing(data: unknown): NormalizedOpportunity | null {
 
 /**
  * The SAM.gov Assistance Listings source. Without a key (null, empty or blank) it is unavailable and no request is ever made. `page(n)` is
- * 1-based like the Grants.gov backends, and `deadline` (epoch ms) stops any call or retry past it.
+ * 1-based like the Grants.gov backends, and `deadline` (epoch ms) stops any call or retry past it. `ids`: every listing's number (listingId), one a
+ * listing in its order, also of those skipped (fix round 5).
  */
 export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fetch } = {}):
   { available: false; reason: "key_not_set" } |
-  { available: true; page(n: number, deadline?: number): Promise<{ records: NormalizedOpportunity[]; totalPages: number; skipped: number }> } {
+  { available: true; page(n: number, deadline?: number): Promise<{ records: NormalizedOpportunity[]; totalPages: number; skipped: number; ids: (string | null)[] }> } {
   const key = apiKey?.trim() ?? "";
   if (key === "") return { available: false, reason: "key_not_set" };
   // visible ASCII only, so the runtime never refuses it and a bad value never reads as a retryable network failure; the message never quotes it
@@ -179,7 +186,7 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
       const expected = Math.min(pageSize, Math.max(0, totalRecords - (n - 1) * pageSize));
       if (envelope.data.pageNumber !== n || pageSize !== PAGE_SIZE || (n <= totalPages && data.length !== expected)) throw new ProviderError("SAM_SHAPE", 200, true, null);
       const records = data.map(mapListing).filter((r) => r !== null);
-      return { records, totalPages, skipped: data.length - records.length };
+      return { records, totalPages, skipped: data.length - records.length, ids: data.map(listingId) };
     },
   };
 }
