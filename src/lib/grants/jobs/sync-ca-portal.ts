@@ -1,6 +1,6 @@
 import "server-only";
 // Grant intelligence Phase 3 Task 45 (spec §5.6, §4.9; F4; rulings T45-a, T45-b): the daily California Grants Portal sync, one page a job.
-// pg_cron grants-ca-portal-daily queues offset 0 at 09:30 UTC (dedupe key sync_ca_portal:<date>), and only while the source is approved;
+// pg_cron grants-ca-portal-daily queues offset 0 at 09:30 UTC (dedupe key sync_ca_portal:daily, Release 10.23), and only while the source is approved;
 // each page that has more queues the next a second later (sync_ca_portal:<date>:<offset>), so the portal gets at most one request a second.
 //  * A source the platform owner has not approved is never called: the job ends failed (source_not_approved, not retried), as the award and
 //    document jobs do, and grant_job_failed tells only the platform owner, as a setup step (fix round 1, M-1).

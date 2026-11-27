@@ -1,6 +1,6 @@
 import "server-only";
 // Grant intelligence Task 18 (spec §5.1, §6, §11; F4): the daily Grants.gov sync, one search page a job. pg_cron grants-sync-daily queues
-// page 1 at 07:00 UTC (dedupe key sync_grants_gov:<date>); each page that has more queues the next under the same day's prefix
+// page 1 at 07:00 UTC (dedupe key sync_grants_gov:daily, Release 10.23); each page that has more queues the next under the day's prefix
 // (sync_grants_gov:<date>:<n>), carrying the run's start (`since`). The backend is Simpler.Grants.gov when its key is set, else the legacy API
 // (decision D4), with the source's cited default closing time (null for Grants.gov: ruling T15-f).
 //  * Each record is upserted as search() returned it, never padded (a key it lacks keeps the stored value: rulings T13-b, T15-h), with

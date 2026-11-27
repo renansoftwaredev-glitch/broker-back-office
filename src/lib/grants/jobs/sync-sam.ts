@@ -1,6 +1,6 @@
 import "server-only";
 // Grant intelligence Task 18 (spec §5.2, §5.3, §11; F4): the daily SAM.gov Assistance Listings sync, every page in one job. pg_cron
-// grants-sam-daily queues it at 07:30 UTC (dedupe key sync_sam:<date>).
+// grants-sam-daily queues it at 07:30 UTC (dedupe key sync_sam:daily: queued once while one waits, Release 10.23).
 //  * No SAM_API_KEY: the source is unavailable ("Key not set") and no request is made (spec §5.3).
 //  * A key without a SAM.gov role allows 10 calls a day; at 1,000 listings a page the sync is about 3 calls, and one page() makes at most 4
 //    (1 and 3 retries on a 5xx, timeout or network error). Pages are read in order, at most SAM_MAX_PAGES (the brief's 3 calls); a sync that

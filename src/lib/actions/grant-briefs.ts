@@ -160,9 +160,14 @@ export async function addClaim(input: z.input<typeof claimSchema>): Promise<Acti
 const removeSchema = z.strictObject({ claim_id: recordId(), note: requiredText("Say why it is removed", 1000) });
 
 // "Remove": a statement of a ready brief comes off with why, and every statement built on it with it (the database's chain).
+// Release 10.23 gate finding 1: like every other grant action, the grant desk on the claim's client's plan first (the RPC checks reach only).
 export async function removeClaim(input: z.input<typeof removeSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(removeSchema, input);
+    const { data: claim, error: claimError } = await supabase.from("grant_brief_claims").select("client_id").eq("id", data.claim_id).maybeSingle();
+    if (claimError) throw dbFailure(claimError, "read the statement");
+    if (!claim) throw fail(BRIEF_NOT_FOUND);
+    await requireModule(claim.client_id, "grant_desk");
     const { error } = await supabase.rpc("grant_brief_claim_remove", { p_claim_id: data.claim_id, p_note: data.note });
     if (error?.code === "GR044") throw invalid({ note: CODE_MESSAGES.GR044! });
     if (error?.code === "42501") throw fail(BRIEF_NOT_FOUND);

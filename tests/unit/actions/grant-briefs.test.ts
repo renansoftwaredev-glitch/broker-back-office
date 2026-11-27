@@ -11,7 +11,8 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => void refreshed.n++ }));
 vi.mock("@/lib/actions/grant-research", () => ({ startFunderResearch: vi.fn(async () => ({ ok: true, data: { documents: true, listings: 0, awardsBlocked: false, incomplete: false, limitReached: false } })) }));
 
-import { addClaim, approveBrief, requestBrief, startStrategy, submitBrief } from "@/lib/actions/grant-briefs";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { addClaim, approveBrief, removeClaim, requestBrief, startStrategy, submitBrief } from "@/lib/actions/grant-briefs";
 import { startFunderResearch } from "@/lib/actions/grant-research";
 import { failure, fake } from "./fake-supabase";
 
@@ -63,6 +64,20 @@ test("addClaim: a statement asking for what is in hand, or resting on an older v
   expect(await add("document_already_held")).toMatchObject({ ok: false, fieldErrors: { needed_other: "This document is already in hand, so it is not missing. Say what is still missing instead." } });
   expect(await add("fact_not_usable", "verified_fact")).toMatchObject({ ok: false, fieldErrors: { refs: "This fact is not the customer's current confirmed value. Tick the newest confirmed fact instead." } });
   expect(await add("missing_cause")).toMatchObject({ ok: false, fieldErrors: { refs: expect.stringMatching(/^What it rests on does not fit this label\./) } });
+});
+
+// Release 10.23 gate finding 1: removing a statement checks the grant desk on the claim's client's plan before the database is asked
+test("removeClaim: without the grant desk on the plan, or with no statement in reach, nothing is removed", async () => {
+  fake.ok("grant_brief_claims.select", { client_id: 7 });
+  fake.ok("rpc.grant_brief_claim_remove", null);
+  expect(await removeClaim({ claim_id: 4, note: "Wrong source" })).toEqual({ ok: true, data: { id: 4 } });
+  expect(fake.all("rpc.grant_brief_claim_remove")).toHaveLength(1);
+
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: false, modules: [], usage: {} }]);
+  expect(await removeClaim({ claim_id: 4, note: "Wrong source" })).toEqual({ ok: false, error: CODE_MESSAGES.PL001 });
+  fake.ok("grant_brief_claims.select", null);
+  expect(await removeClaim({ claim_id: 4, note: "Wrong source" })).toEqual({ ok: false, error: "This strategy brief was not found. Open the Strategy page again." });
+  expect(fake.all("rpc.grant_brief_claim_remove")).toHaveLength(1);
 });
 
 test("startStrategy: a refused move moves nothing and reads nothing after it", async () => {
