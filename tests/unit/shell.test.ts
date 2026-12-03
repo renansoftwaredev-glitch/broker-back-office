@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { noEntitlements } from "@/lib/plans/setup";
-import { asksGrantPrograms, asksGrantReview, clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, switcherClients, toSidebarClients } from "@/lib/shell";
+import { clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, switcherClients, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false },
@@ -159,28 +159,4 @@ describe("clientNav", () => {
     expect(labels(clients[0])).toEqual(["Contacts", "Calendar", "Conversations"]);
     expect(labels(undefined)).toEqual(["Contacts", "Calendar", "Conversations"]);
   });
-});
-
-// Grant intelligence Task 22 fix round 1 (review 1, Minor 9): the grants Review count is asked for only where the Review item can show:
-// an owner or admin of a funding client whose plan has the grant desk
-test("asksGrantReview: an owner or admin of a funding client with the grant desk only", () => {
-  const funding = (over: Partial<SidebarClient>): SidebarClient => ({ ...clients[0]!, packKey: "funding", admin: true, entitlements: { ...noEntitlements(4), modules: ["grant_desk"] }, ...over });
-  expect(asksGrantReview(funding({}))).toBe(true);
-  expect(asksGrantReview(funding({ entitlements: { ...noEntitlements(4), all: true } }))).toBe(true);
-  expect(asksGrantReview(funding({ entitlements: noEntitlements(4) }))).toBe(false); // no grant desk on the plan
-  expect(asksGrantReview(funding({ entitlements: undefined }))).toBe(false); // the plan could not be read
-  expect(asksGrantReview(funding({ admin: false }))).toBe(false);
-  expect(asksGrantReview(funding({ packKey: "hvac" }))).toBe(false);
-  expect(asksGrantReview(undefined)).toBe(false);
-});
-
-// Phase 3 Task 44: the Programs to verify count is asked for every member, staff too, where its item shows: a funding client with the grant desk
-test("asksGrantPrograms: any member of a funding client with the grant desk", () => {
-  const funding = (over: Partial<SidebarClient>): SidebarClient => ({ ...clients[0]!, packKey: "funding", admin: false, entitlements: { ...noEntitlements(4), modules: ["grant_desk"] }, ...over });
-  expect(asksGrantPrograms(funding({}))).toBe(true); // staff
-  expect(asksGrantPrograms(funding({ admin: true }))).toBe(true);
-  expect(asksGrantPrograms(funding({ entitlements: noEntitlements(4) }))).toBe(false); // no grant desk on the plan
-  expect(asksGrantPrograms(funding({ entitlements: undefined }))).toBe(false); // the plan could not be read
-  expect(asksGrantPrograms(funding({ packKey: "hvac" }))).toBe(false);
-  expect(asksGrantPrograms(undefined)).toBe(false);
 });

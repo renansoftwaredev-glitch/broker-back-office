@@ -9,9 +9,9 @@ import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, hasAudits, menuHome, NAV_COOKIE, type NavItem, navCookie, readNavCookie } from "@/lib/nav";
-import { asksGrantPrograms, asksGrantReview, clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
+import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
-import { askAttention, askGrantPrograms, askGrantReview, askProspecting, askUnread } from "@/lib/shell-client";
+import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
@@ -52,8 +52,7 @@ let refreshedList: SidebarClient[] | null | undefined;
 // "conversations:changed" event). A failed read shows no count, never a wrong one.
 const asked = new Map<string, { key: string; count: Promise<number> }>();
 // Task R6b-4 (carry C231): the Prospecting count, asked only in Trifecta's own account (`on`)
-// grant Task 22: the grants Review count, asked only of owners and admins of a funding client; Task 44: the Programs to verify count, of every member
-const ASK = { attention: askAttention, unread: askUnread, prospecting: askProspecting, grantReview: askGrantReview, grantPrograms: askGrantPrograms } as const;
+const ASK = { attention: askAttention, unread: askUnread, prospecting: askProspecting } as const;
 function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname: string, on = true): number {
   const [count, setCount] = useState<{ id: number; n: number } | null>(null);
   const [changed, setChanged] = useState(0);
@@ -127,8 +126,6 @@ export function SidebarContent({ clients, rail, offer, owner, demoLine, navGroup
   const attentionCount = useShellCount("attention", id, pathname);
   const unreadCount = useShellCount("unread", id, pathname);
   const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
-  const grantReviewCount = useShellCount("grantReview", id, pathname, asksGrantReview(client));
-  const grantProgramsCount = useShellCount("grantPrograms", id, pathname, asksGrantPrograms(client));
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
   // brings the list, and with it the name in the switcher. A list already read for this address needs none, unless it could not be read.
@@ -145,10 +142,10 @@ export function SidebarContent({ clients, rail, offer, owner, demoLine, navGroup
   const menu =
     id === undefined
       ? agencyMenu({ offer, owner, demoLine })
-      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true, grants: client?.packKey === "funding", grantAdmin: client?.admin === true })
+      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true })
           .map((g) => ({ label: g.label, items: clientNav(g.items, client) }));
   const footer = id === undefined ? [] : clientFooter(id);
-  // only the page's menu home is marked, the most specific item (Task 21: Grant customers, not also the Grant Finder above it)
+  // only the page's menu home is marked, the most specific item (Task 21)
   const home = menuHome(pathname, [...menu.flatMap((g) => g.items), ...footer]);
   const draw = (item: NavItem): Item => ({
     href: item.href,
@@ -156,7 +153,7 @@ export function SidebarContent({ clients, rail, offer, owner, demoLine, navGroup
     icon: item.icon,
     current: item.href === home?.href ? currentOf(item, pathname) : undefined,
     count: item.count === "approvals" ? (client?.approvals ?? 0) : item.count === "attention" ? attentionCount : item.count === "unread" ? unreadCount
-      : item.count === "prospecting" ? prospectingCount : item.count === "grantReview" ? grantReviewCount : item.count === "grantPrograms" ? grantProgramsCount : 0,
+      : item.count === "prospecting" ? prospectingCount : 0,
     countWords: item.count === "attention" ? "need attention" : item.count === "unread" ? "unread" : "waiting",
   });
   const groups = menu.map((g) => ({ label: g.label, items: g.items.map(draw) })).filter((g) => g.items.length > 0);

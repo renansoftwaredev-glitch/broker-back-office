@@ -1,5 +1,5 @@
 import {
-  Archive, Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Kanban, Landmark, Library, ListChecks, ListTodo, type LucideIcon, MapPinned, MessageSquareText, Package, Receipt, ScanSearch, Search, SearchCheck, ScrollText,
+  Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -19,7 +19,7 @@ export type NavItem = {
   below?: boolean;
   also?: string[];
   module?: ModuleKey;
-  count?: "approvals" | "attention" | "unread" | "prospecting" | "grantReview" | "grantPrograms";
+  count?: "approvals" | "attention" | "unread" | "prospecting";
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
@@ -27,9 +27,8 @@ export type NavGroup = { label: string | null; items: NavItem[] };
 export const hasAudits = (packKey: string | null | undefined, access: ModuleAccess | undefined): boolean => packKey === "ai-agency" && access?.all === true;
 
 /** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits.
- *  `grants`: show the Grants group (funding clients; the plan's grant_desk gates each item); `grantAdmin`: owners and admins, who also get Review, Sources and Retention
- *  (grant spec §3.3). `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
-export function clientMenu(clientId: number, { funding, audits = false, prospecting = false, grants = false, grantAdmin = false }: { funding: boolean; audits?: boolean; prospecting?: boolean; grants?: boolean; grantAdmin?: boolean }): NavGroup[] {
+ *  `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
+export function clientMenu(clientId: number, { funding, audits = false, prospecting = false }: { funding: boolean; audits?: boolean; prospecting?: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
     {
@@ -52,39 +51,6 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
               { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, below: true, module: "lender_hub" as const },
               // the partner portal's staff side (Task 94a): partners who refer businesses; not part of the lender hub's plan
               { href: `${base}/funding/partners`, label: "Partners", icon: Handshake, below: true },
-            ],
-          },
-        ]
-      : []),
-    // grant research and eligibility (grant spec §3.3): Review, Sources and Retention are for owners and admins; the database refuses everyone else
-    ...(funding && grants
-      ? [
-          {
-            label: "Grants",
-            items: [
-              { href: `${base}/grants`, label: "Grant Finder", icon: Search, below: true, module: "grant_desk" as const }, // a grant's page is under it (Task 21)
-              { href: `${base}/grants/customers`, label: "Grant customers", icon: Briefcase, below: true, module: "grant_desk" as const },
-              // Phase 5 (spec §4.4, Tasks 12 and 13): the agency board with its Deadlines tab, each person's own grant work, and Grant analytics
-              // (owners and admins only)
-              { href: `${base}/grants/board`, label: "Applications", icon: Kanban, below: true, module: "grant_desk" as const },
-              { href: `${base}/grants/my-work`, label: "My grant work", icon: ListTodo, module: "grant_desk" as const },
-              ...(grantAdmin ? [{ href: `${base}/grants/analytics`, label: "Grant analytics", icon: ChartNoAxesColumn, module: "grant_desk" as const }] : []),
-              // Phase 3 Task 44 (spec §12.2, §16.1): program leads and changed programs, checked against their official page by any staff member;
-              // its count is what waits there (grant_program_queue_count)
-              { href: `${base}/grants/programs`, label: "Programs to verify", icon: SearchCheck, below: true, module: "grant_desk" as const, count: "grantPrograms" as const },
-              // Phase 3 Task 8 (spec §16.1): the official documents and playbooks, searched; every member reads it, owners and admins add and review
-              { href: `${base}/grants/knowledge`, label: "Knowledge", icon: Library, module: "grant_desk" as const },
-              // Phase 3 Task 46 (spec §12.5): what we cover, by state and kind of program; every member reads it
-              { href: `${base}/grants/coverage`, label: "Coverage", icon: MapPinned, module: "grant_desk" as const },
-              ...(grantAdmin
-                ? [
-                    // Task 22: its count is what waits there for an owner or admin
-                    { href: `${base}/grants/review`, label: "Review", icon: ClipboardCheck, below: true, module: "grant_desk" as const, count: "grantReview" as const },
-                    { href: `${base}/grants/sources`, label: "Sources", icon: Database, below: true, module: "grant_desk" as const },
-                    // grant spec §10 (Task 12): owners and admins only, as Review and Sources
-                    { href: `${base}/grants/retention`, label: "Retention", icon: Archive, module: "grant_desk" as const },
-                  ]
-                : []),
             ],
           },
         ]

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import { documentScanStatuses } from "@/lib/actions/vault";
-import { SCAN } from "@/lib/grants/documents";
 
 // Grant intelligence fix wave B (carry, Task 11; spec §11 "wherever it appears"): a document a grant workspace links shows its malware check
 // in the vault's lists, the application packs and the contract file views, in the Documents tab's own words ("Not scanned for malware" until a
@@ -24,6 +23,13 @@ export function useScanStatuses(ids: number[]): Record<number, string> {
   }, [key]);
   return scans;
 }
+
+// The malware check in the Documents tab's words (copied from the grants code the broker product removed).
+const SCAN = {
+  unscanned: { words: "Not scanned for malware", tone: "warning" },
+  infected: { words: "Did not pass the malware check", tone: "danger" },
+  scan_failed: { words: "The malware check could not finish", tone: "danger" },
+} as const;
 
 export function ScanChip({ scan }: { scan: string | undefined }) {
   const words = scan && scan !== "clean" ? SCAN[scan as keyof typeof SCAN] : undefined;

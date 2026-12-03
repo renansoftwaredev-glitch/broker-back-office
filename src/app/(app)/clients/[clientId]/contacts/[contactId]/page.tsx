@@ -16,10 +16,6 @@ import { ContactScore } from "@/components/contact-score";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { EditContactForm } from "@/components/edit-contact";
-import { GrantsCard } from "@/components/grants/grants-card";
-import { type StartStep, startStep } from "@/components/grants/next-step-card";
-import { grantsCardState } from "@/components/grants/grants-card-state";
-import { moduleOn } from "@/lib/plans/entitlements";
 import { ConsentCard } from "@/components/funding/consent-card";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard, type ReadinessFixes } from "@/components/funding/readiness-card";
@@ -36,7 +32,7 @@ import { loadContactRuns } from "@/lib/automation/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, param, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getDemoClient, getUserId, one, param, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { FUNDING_PACK } from "@/lib/funding/footer";
@@ -48,12 +44,9 @@ import { DEMO_WORDS } from "@/lib/demo/words";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
 import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
-import { loadFacts, loadNextSteps, type NextStep } from "@/lib/grants/data";
-import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
-import { buildProfile, completeness } from "@/lib/grants/profile";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
-import { CONTACT_ZONES, localDate, NO_CONTACT_ZONE } from "@/lib/time";
+import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
 import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 
 export const metadata = { title: "Contact" };
@@ -107,43 +100,6 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     return { ledger, texts: new Map(shown.map((t) => [t.id, { title: t.title, body: t.body }])), lenders: new Map(named.map((l) => [l.id, l.name])) };
   });
 
-  // Task 38 (rulings T38-d, T38-i): the step the workspace's Overview names, for the Grants card: its open application's guide step, else
-  // startStep (onboarding while the profile is incomplete, then Find). An archived workspace changes no more, so it gets none. Fix round 1
-  // (M-1): optional, so a failed read is logged by code and leaves the card's link. Task 42c (carry T38): the step names the company, as the
-  // Overview's does.
-  const grantsNextStep = async (workspaceId: number, company: string, timeZone: string): Promise<{ step?: NextStep; start?: StartStep }> => {
-    try {
-      const step = (await loadNextSteps(supabase, clientId, [workspaceId])).get(workspaceId);
-      if (step) return { step };
-      const facts = await loadFacts(supabase, workspaceId);
-      const { missing, unconfirmed } = completeness(buildProfile(facts, localDate(new Date(), timeZone)), ELIGIBILITY_KEYS);
-      return { start: startStep({ base: `/clients/${clientId}/grants/customers/${workspaceId}`, company, started: facts.length > 0, missing, unconfirmed: unconfirmed.length }) };
-    } catch (error) {
-      console.error("could not read the grant next step", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-      return {};
-    }
-  };
-
-  // The Grants card (grant spec §3.3): a funding client's contact at a company. The workspace is read with the member's own session, so
-  // row-level security shows only workspaces they reach; one they do not reach reads as none.
-  const grantRead = Promise.all([getClient(clientId), contactRead]).then(async ([c, found]) => {
-    const companyId = found.data?.company_id ?? null;
-    if (c.pack_key !== FUNDING_PACK || found.error || companyId === null) return null;
-    // a failed read leaves the card out and the rest of the page working (logged by code only)
-    try {
-      if (!(await moduleOn(clientId, "grant_desk"))) return null;
-      const { data, error } = await supabase.from("grant_workspaces").select("id, status, companies(name)").match({ ...mine, company_id: companyId }).maybeSingle();
-      if (error) throw error;
-      const canStart = canManageBilling(await getMemberRoles(), c.agency_id);
-      const workspaceId = data?.id ?? null;
-      const next = data?.status === "active" ? await grantsNextStep(data.id, one(data.companies)?.name ?? "this company", c.timezone) : {};
-      return grantsCardState({ companyId, funding: true, hasModule: true, canStart, workspaceId }) === "none" ? null : { companyId, workspaceId, canStart, ...next };
-    } catch (error) {
-      console.error("could not read the grant workspace", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-      return null;
-    }
-  });
-
   // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
   // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
   // (Task 85a), own the contact or take a task (Task 86); the contracts the send form offers.
@@ -156,7 +112,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, grantPart, demo] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, demo] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -187,7 +143,6 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     consentRead,
-    grantRead,
     // DS-7 (C537): a demo prospect's client (its typed demo's contacts hold 555-01xx numbers); DS-9 (C541): for every member who reaches it
     getDemoClient(clientId),
   ]);
@@ -417,11 +372,6 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             </Section>
           )}
 
-          {grantPart && (
-            <Section id="grants" title="Grants">
-              <GrantsCard clientId={clientId} {...grantPart} />
-            </Section>
-          )}
 
           {readinessCard && (
             <Section id="readiness" title={READINESS_WORDS.title}>

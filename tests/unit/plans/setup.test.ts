@@ -283,7 +283,7 @@ test("visibleNav drops items whose module is off and keeps items with no module"
 test("sellableAddons leaves out core, included, AI-tier and planned modules", () => {
   const registry: ModuleRegistry = live("crm", "automations", "courses", "lender_hub", "ai_agents");
   expect(sellableAddons(registry, DEFAULT_SETUP, "starter")).toEqual(["lender_hub"]);
-  expect(sellableAddons(MODULES, DEFAULT_SETUP, "growth")).toEqual(["lender_hub", "grant_desk"]); // the real registry: the lender hub and the grant desk (grant Task 21) are the live extras
+  expect(sellableAddons(MODULES, DEFAULT_SETUP, "growth")).toEqual(["lender_hub"]); // the real registry: the lender hub is the live extra (broker P0: no grant desk)
   // A plan that leaves Courses out can sell it on its own; a tier that leaves the AI receptionist out still keeps it in the other tier.
   const setup = { ...DEFAULT_SETUP, plans: { ...DEFAULT_SETUP.plans, starter: { ...DEFAULT_SETUP.plans.starter, includes: [] } }, ai: { ...DEFAULT_SETUP.ai, growth: { ...DEFAULT_SETUP.ai.growth, includes: [] } } };
   expect(sellableAddons(registry, setup, "starter")).toEqual(["courses", "lender_hub"]);

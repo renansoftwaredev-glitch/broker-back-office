@@ -16,8 +16,6 @@ export const shellRequest = z.discriminatedUnion("what", [
   z.object({ what: z.literal("attention"), clientId: recordId() }),
   z.object({ what: z.literal("unread"), clientId: recordId() }),
   z.object({ what: z.literal("prospecting"), clientId: recordId() }),
-  z.object({ what: z.literal("grantReview"), clientId: recordId() }),
-  z.object({ what: z.literal("grantPrograms"), clientId: recordId() }),
   z.object({ what: z.literal("workflows"), clientId: recordId() }),
   z.object({ what: z.literal("search"), clientId: recordId().nullable(), q: z.string().trim().min(2).max(100) }),
 ]);
@@ -55,29 +53,6 @@ async function prospecting(clientId: number): Promise<number> {
   if (ready.error) throw dbFailure({ code: ready.error.code }, "count the leads waiting");
   if (queue.error) throw dbFailure({ code: queue.error.code }, "count To review");
   return (ready.count ?? 0) + ((queue.data as { followups?: number } | null)?.followups ?? 0);
-}
-
-/**
- * Grant intelligence Task 22 (spec §3.3; carried from Task 8): what waits on the grants Review page (staff-entered grants, staff rules,
- * requirement reviews, re-checks due and documents due for disposal), counted by the database in one read. Owners and admins only: the
- * sidebar asks only for them, and the database refuses anyone else (GR004).
- */
-async function grantReview(clientId: number): Promise<number> {
-  const { supabase } = await begin(z.object({}), {});
-  const { data, error } = await supabase.rpc("grant_review_counts", { p_client_id: clientId });
-  if (error) throw dbFailure({ code: error.code }, "count the grant reviews waiting");
-  return Object.values((data ?? {}) as Record<string, unknown>).reduce<number>((sum, n) => sum + (typeof n === "number" ? n : 0), 0);
-}
-
-/**
- * Phase 3 Task 44 (spec §16.1): what waits on Programs to verify (the agency's leads new or in review and its flagged programs), counted by the
- * database in one read. Any staff member of the client's agency who reaches the client; anyone else gets 0.
- */
-async function grantPrograms(clientId: number): Promise<number> {
-  const { supabase } = await begin(z.object({}), {});
-  const { data, error } = await supabase.rpc("grant_program_queue_count", { p_client_id: clientId });
-  if (error) throw dbFailure({ code: error.code }, "count the programs to verify");
-  return data ?? 0;
 }
 
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */
@@ -123,8 +98,6 @@ export async function readShell(request: z.output<typeof shellRequest>) {
   if (request.what === "attention") return { count: await attention(request.clientId) };
   if (request.what === "unread") return { count: await unread(request.clientId) };
   if (request.what === "prospecting") return { count: await prospecting(request.clientId) };
-  if (request.what === "grantReview") return { count: await grantReview(request.clientId) };
-  if (request.what === "grantPrograms") return { count: await grantPrograms(request.clientId) };
   if (request.what === "workflows") return { workflows: await workflows(request.clientId) };
   return { entries: await search(request.clientId, request.q) };
 }

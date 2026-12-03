@@ -33,8 +33,8 @@ test("each module's GoHighLevel mapping (spec §4.1)", () =>
     lender_hub: "extra", grant_desk: "extra", white_label: "extra",
   }));
 
-test("the grant desk is live once the Grant Finder ships, delivered by Trifecta with the Finder as evidence (grant Task 21, ruling T8-b)", () => {
-  expect(MODULES.grant_desk).toEqual({ name: "Grant research and eligibility", roadmap: "grant research", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/grants/page.tsx", ghl: "extra" });
+test("the grant desk stays in the registry after the lender hub, planned: not part of the broker product (broker P0 Task 2)", () => {
+  expect(MODULES.grant_desk).toMatchObject({ status: "planned", delivered_on: null, evidence: null });
   expect(MODULE_KEYS.indexOf("grant_desk")).toBe(MODULE_KEYS.indexOf("lender_hub") + 1);
 });
 
@@ -44,8 +44,8 @@ test("the lender hub is live once lender matching ships (Funding Task 25), deliv
 });
 
 // Ruling EN366 (Audit Task 0): Workflows (the engine), the Conversations inbox and Payments (invoices, payment links, subscriptions) are built.
-test("crm, workflows, the inbox, the calendar (Task R5a-3), billing, the lender hub and the grant desk (grant Task 21) are live, delivered by Trifecta", () => {
-  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "automations", "inbox", "calendar", "billing", "lender_hub", "grant_desk"]);
+test("crm, workflows, the inbox, the calendar (Task R5a-3), billing, and the lender hub are live, delivered by Trifecta (broker P0: the grant desk is not in this product)", () => {
+  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "automations", "inbox", "calendar", "billing", "lender_hub"]);
   for (const key of MODULE_KEYS.filter((k) => MODULES[k].status === "live")) expect(MODULES[key].delivered_on, key).toBe("trifecta");
   expect(MODULES.inbox).toEqual({ name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" });
   expect(MODULES.billing).toEqual({ name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" });

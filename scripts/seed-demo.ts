@@ -90,7 +90,6 @@ import {
   walkThroughPlan,
   withChanges,
 } from "./demo-data";
-import { removeOpsFixture } from "./seed-grants-ops";
 import { findUserByEmail, localServiceClient, parseAppUrl, portOf } from "./shared";
 
 const OWNER_EMAIL = "demo-owner@trifecta.test";
@@ -1936,7 +1935,6 @@ async function main() {
     return;
   }
   if (reset && existing.length) {
-    await removeOpsFixture(db); // the grant operations fixture's documents are protected (GR003) and would stop the delete below
     // Only agencies flagged is_demo; their clients and everything under them go with them (on delete cascade). A deleted vault row does not
     // delete its object in Storage, so the demo's files are found first and removed once the rows are gone.
     const files = must(

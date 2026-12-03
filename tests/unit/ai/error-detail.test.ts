@@ -7,11 +7,11 @@ import {
 } from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { errorDetailOf, ERROR_MESSAGE_MAX } from "@/lib/ai/error-detail";
-import { PLAN_SYSTEM } from "@/lib/grants/writer/plan/prompt";
 
 const apiError = (status: number, type: unknown, message: unknown) =>
   APIError.generate(status, { type: "error", error: { type, message }, request_id: "req_011" }, undefined, new Headers({ "request-id": "req_011" }));
-const SYSTEM = PLAN_SYSTEM;
+// a system prompt as a writer call sent one (the grant writer's first lines; the broker product removed the writer itself)
+const SYSTEM = "You plan one section of a grant application for a grant consultant. You say what the section must show the funder's reviewers. You do not write the section.";
 // the data as a job builds it: JSON with every "<" escaped (final merge: JSON alone, no packet tags)
 const INPUT = JSON.stringify({ grant: { title: "Brownfields Cleanup Grants" }, sources: [
   { key: "fact:1", text: "Mill Co LLC owns the Riverside Mill parcel since 2019." }, { key: "fact:2", text: "EIN 12-3456789" },

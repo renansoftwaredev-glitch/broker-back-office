@@ -21,10 +21,6 @@ import * as stepModule from "@/lib/ai/step";
 import { statementReaderBlocked } from "@/lib/ai/statement";
 import { mask } from "@/lib/calls/transcript-text";
 import { replyInput } from "@/lib/conversations/suggest";
-import { BUDGET_SYSTEM } from "@/lib/grants/writer/budget/prompt";
-import { WRITE_SYSTEM } from "@/lib/grants/writer/draft/prompts/write";
-import { PLAN_SYSTEM } from "@/lib/grants/writer/plan/prompt";
-import { REVIEW_SYSTEM } from "@/lib/grants/writer/review/prompt";
 import { fakeClaude } from "../receptionist/fixtures";
 import { TEST_RUN } from "./run-fixture";
 
@@ -325,10 +321,6 @@ describe("grantSafe, the grant strip", () => {
     expect(grantSafe(`<packet>\n${input}\n</packet>`)).toBe("<packet>\n[removed]\n</packet>"); // why the tags went
     expect(fundingSafeJson({ amountCents: 25_000_000 }, grantSafe)).toEqual({ amountCents: "[removed]" }); // why the amounts are dollars
   });
-  it("the writer's prompts say what the strip's [removed] is, as Phase 3's do", () => {
-    for (const system of [PLAN_SYSTEM, WRITE_SYSTEM, BUDGET_SYSTEM, REVIEW_SYSTEM])
-      expect(system).toContain("Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.");
-  });
 });
 
 // review I3: the other doors take the flag too
@@ -385,11 +377,6 @@ const FUNDING_FALSE: Record<string, string> = {
   "src/lib/demo/prefill.ts": "a demo prospect's own website pages, before any client record exists",
   // fix round 2 (m5): receptionistSystem takes the flag too; a typed demo is never a funding client's (aiBlocked refuses status-only lines first)
   "src/lib/demo/context.ts": "a typed demo's system prompt: a demo prospect's line, never a funding client's",
-  // the merge with the grant desk (Phase 3): a funder's research is read word for word, so its quotes match the official page; a customer's
-  // own documents and the strategy brief (its customer facts) pass funding: true, and get the grant strip, which keeps dates (GRANT_STRIP)
-  // FR-5 (merge review M-3): any knowledge version whose license allows model reading, agency playbooks too, not only public documents
-  "src/lib/grants/jobs/extract-section.ts": "the knowledge store's official, licensed or agency-written text, which never holds customer material (spec §4.8)",
-  "src/lib/grants/jobs/infer-profile.ts": "a funder's profile from its research statements only (public official documents), never a client's or a customer's data",
 };
 // Ruling FR-aw (merge review I-1): the kinds whose funding strip is grantSafe, each with its reason; every other kind gets fundingSafe
 const GRANT_STRIP: Record<string, string> = {
@@ -784,7 +771,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect([...SRC, ...SCRIPTS].filter((s) => loads(s).some((l) => l.from === BRAND)).map((s) => s.file).sort()).toEqual([RUN, STEP]);
     expect(text(STEP)).toMatch(/export type AiRun = \{ readonly \[AI_RUN\]: true; readonly begin: \(model: string\) => /);
     for (const check of [brandTaken, scriptRunInSrc, runCasts, beginMembers]) expect([...SRC, ...SCRIPTS].flatMap(check), check.name).toEqual([]);
-    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/grants-eval-live.ts", "scripts/grants-writer-eval-live.ts", "scripts/statement-eval.ts"]);
+    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/statement-eval.ts"]);
   });
   it("every call of runAiStep names the client's time zone, and the audit's answers take the run last", () => {
     expect(SRC.flatMap((s) => callsOf(s.text, "runAiStep").filter((args) => !/\btimeZone\s*[:,}]/.test(args)).map(() => s.file))).toEqual([]);

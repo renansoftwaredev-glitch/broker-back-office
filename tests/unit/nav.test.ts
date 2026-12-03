@@ -26,35 +26,10 @@ describe("clientMenu", () => {
       ["Partners", null], // Task 94a: the partner portal's staff side, not on the lender hub's plan
     ]);
   });
-  it("adds the Grants group after Funding: Review, Sources and Retention (Task 12) for owners and admins only, none off the funding pack (grant desk Task 8)", () => {
-    const hrefs = (o: Parameters<typeof clientMenu>[1]) => clientMenu(7, o).flatMap((g) => g.items.map((i) => i.href));
-    const staff = hrefs({ funding: true, grants: true, grantAdmin: false });
-    expect(staff).toContain("/clients/7/grants");
-    expect(staff).toContain("/clients/7/grants/customers");
-    expect(staff).toContain("/clients/7/grants/knowledge"); // Phase 3 Task 8: every member searches the knowledge
-    expect(staff).toContain("/clients/7/grants/programs"); // Phase 3 Task 44: every member checks programs, with its count
-    expect(clientMenu(7, { funding: true, grants: true }).flatMap((g) => g.items).find((i) => i.href === "/clients/7/grants/programs")).toMatchObject({ label: "Programs to verify", count: "grantPrograms" });
-    expect(staff).toContain("/clients/7/grants/coverage"); // Phase 3 Task 46: every member reads the coverage report
-    expect(staff).not.toContain("/clients/7/grants/review");
-    expect(staff).not.toContain("/clients/7/grants/sources");
-    expect(staff).not.toContain("/clients/7/grants/retention");
-    const admin = clientMenu(7, { funding: true, grants: true, grantAdmin: true });
-    expect(hrefs({ funding: true, grants: true, grantAdmin: true })).toEqual(expect.arrayContaining(["/clients/7/grants/review", "/clients/7/grants/sources", "/clients/7/grants/retention"]));
-    expect(admin.map((g) => g.label).slice(0, 3)).toEqual([null, "Funding", "Grants"]);
-    expect(admin[2]!.items.every((i) => i.module === "grant_desk")).toBe(true);
-    expect(clientMenu(7, { funding: false, grants: true, grantAdmin: true }).map((g) => g.label)).not.toContain("Grants");
-    expect(clientMenu(7, { funding: true }).map((g) => g.label)).not.toContain("Grants");
-  });
-  it("Phase 5 Task 12: Applications (the board, with Deadlines under it) and My grant work, for staff and admins alike", () => {
-    const grantItems = (grantAdmin: boolean) => clientMenu(7, { funding: true, grants: true, grantAdmin }).find((g) => g.label === "Grants")!.items.map((i) => [i.label, i.href]);
-    for (const admin of [false, true]) {
-      expect(grantItems(admin)).toEqual(expect.arrayContaining([["Applications", "/clients/7/grants/board"], ["My grant work", "/clients/7/grants/my-work"]]));
-    }
-    // after the Phase 3 merge staff also see Phase 3's Programs to verify, Knowledge and Coverage
-    expect(grantItems(false).map(([label]) => label)).toEqual(["Grant Finder", "Grant customers", "Applications", "My grant work", "Programs to verify", "Knowledge", "Coverage"]);
-    // Task 13 (spec §7, §8): Grant analytics for owners and admins only, after My grant work
-    expect(grantItems(true).map(([label]) => label).slice(0, 5)).toEqual(["Grant Finder", "Grant customers", "Applications", "My grant work", "Grant analytics"]);
-    expect(grantItems(true)).toContainEqual(["Grant analytics", "/clients/7/grants/analytics"]);
+  it("links nowhere under /grants, even with the old grant options (broker P0 Task 2)", () => {
+    const legacy = { funding: true, audits: true, prospecting: true, grants: true, grantAdmin: true };
+    const hrefs = [...clientMenu(7, legacy).flatMap((g) => g.items), ...clientFooter(7), ...agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items)].map((i) => i.href);
+    expect(hrefs.filter((href) => href.includes("/grants"))).toEqual([]);
   });
   it("never carries an agency admin item", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
@@ -150,7 +125,7 @@ describe("menuHome", () => {
     }
   };
   walk(root);
-  const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true, grants: true, grantAdmin: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
   const agencyItems = agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
@@ -163,14 +138,6 @@ describe("menuHome", () => {
   it("picks the most specific item", () => {
     expect(menuHome("/clients/1/funding/lenders/4", clientItems)?.label).toBe("Lenders");
     expect(menuHome("/clients/1/funding", clientItems)?.label).toBe("Funding HQ");
-    // grant Task 21: a grant's page is under the Grant Finder; the pages under Grant customers and Retention are theirs alone
-    expect(menuHome("/clients/1/grants/2", clientItems)?.label).toBe("Grant Finder");
-    expect(menuHome("/clients/1/grants/customers/2/evidence", clientItems)?.label).toBe("Grant customers");
-    expect(menuHome("/clients/1/grants/retention", clientItems)?.label).toBe("Retention");
-    expect(menuHome("/clients/1/grants/board/deadlines", clientItems)?.label).toBe("Applications"); // Phase 5 Task 12
-    expect(menuHome("/clients/1/grants/my-work", clientItems)?.label).toBe("My grant work");
-    expect(menuHome("/clients/1/grants/analytics", clientItems)?.label).toBe("Grant analytics"); // Phase 5 Task 13
-    expect(menuHome("/clients/1/grants/programs/grant/2", clientItems)?.label).toBe("Programs to verify"); // Task 44: a program's check is the queue's
     expect(menuHome("/clients/1/settings/tags", clientItems)?.label).toBe("Settings");
     expect(menuHome("/alerts", agencyItems)?.label).toBe("HQ");
   });

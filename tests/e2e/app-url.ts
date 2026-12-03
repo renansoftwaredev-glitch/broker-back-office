@@ -71,9 +71,3 @@ export const PLACES_MOCK_URL = `http://127.0.0.1:${PLACES_MOCK_PORT}`;
 // run never looks up a real domain's records. Clear of 3100, 4690-4699, 553xx and 543xx.
 export const DNS_MOCK_PORT = parsePort(process.env.DNS_MOCK_PORT, 4689, "DNS_MOCK_PORT");
 export const DNS_MOCK_URL = `http://127.0.0.1:${DNS_MOCK_PORT}`;
-
-// The port of the official-docs mock (tests/integration/mocks/official-docs.ts, grants Phase 3 Task 16): global setup starts it and serves the
-// grant fixture seed's attachment there; the app is started with GRANT_DOCS_BASE_URL pointing at it, so an e2e run never fetches a real
-// official document. Clear of 3100, 4689-4699, 553xx and 543xx.
-export const OFFICIAL_DOCS_MOCK_PORT = parsePort(process.env.OFFICIAL_DOCS_MOCK_PORT, 4688, "OFFICIAL_DOCS_MOCK_PORT");
-export const OFFICIAL_DOCS_MOCK_URL = `http://127.0.0.1:${OFFICIAL_DOCS_MOCK_PORT}`;

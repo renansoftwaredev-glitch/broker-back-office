@@ -54,7 +54,7 @@ export function pageEntries(ctx: PageContext): PaletteEntry[] {
     return [...agency, ...(ctx.offer ? [{ id: "do:new-client", group: "Do something" as const, label: "New client", href: "/clients/new", icon: "plus" as const }] : [])];
   }
   const base = `/clients/${ctx.clientId}`;
-  const menu = clientMenu(ctx.clientId, { funding: ctx.funding, audits: hasAudits(ctx.packKey, ctx.access), prospecting: ctx.own === true, grants: ctx.funding, grantAdmin: ctx.admin }).flatMap((g) => visibleNav(g.items, ctx.access).map((item) => fromItem(item, g.label ?? "Page")));
+  const menu = clientMenu(ctx.clientId, { funding: ctx.funding, audits: hasAudits(ctx.packKey, ctx.access), prospecting: ctx.own === true }).flatMap((g) => visibleNav(g.items, ctx.access).map((item) => fromItem(item, g.label ?? "Page")));
   const settings = settingsFor({ admin: ctx.admin, packKey: ctx.packKey, own: ctx.own === true }).flatMap((group) =>
     group.pages.map(
       (page): PaletteEntry => ({
