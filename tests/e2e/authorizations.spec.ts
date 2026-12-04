@@ -85,7 +85,7 @@ test.describe.serial("authorization texts", () => {
     const fee = page.getByRole("region", { name: "Fee terms" });
     await expect(fee).toContainText("A text published here is for Another fee. The fee agreement has its own text, below.");
     const agreement = fee.getByRole("article", { name: "Fee agreement 2026" });
-    await expect(agreement).toContainText("Trifecta's agreement, word for word. It cannot be edited here.");
+    await expect(agreement).toContainText("The fee agreement, word for word. It cannot be edited here.");
     await expect(agreement.getByRole("textbox")).toHaveCount(0);
     await expect(fee).toContainText("Not published yet"); // no other fee text: the agreement is not one of its versions
     const form = page.getByRole("form", { name: "Publish a new version" });

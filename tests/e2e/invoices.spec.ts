@@ -287,10 +287,10 @@ test.describe.serial("invoices", () => {
     await expect(money.getByRole("button", { name: "Invoice this fee" })).toHaveCount(0);
     await expect(money).not.toContainText("Change the fee line");
     await money.getByText("Record the bill you sent", { exact: true }).click();
-    await money.getByLabel("FastAppPros reference (optional)").fill("FA-2500");
+    await money.getByLabel("Reference in your invoicing tool (optional)").fill("FA-2500");
     await money.getByRole("button", { name: "Save", exact: true }).click();
     await expect(money.getByRole("status")).toHaveText("Bill recorded. Mark paid when the client pays.");
-    await expect(money).toContainText("FastAppPros reference: FA-2500");
+    await expect(money).toContainText("Reference in your invoicing tool: FA-2500");
     expect(localQuery<{ status: string; invoice_ref: string; invoices: number }>(
       `select f.status, f.invoice_ref, (select count(*)::int from public.invoices i where i.deal_fee_id = f.id) as invoices from public.deal_fees f where f.opportunity_id = ${dealId}`,
     )).toEqual([{ status: "invoiced", invoice_ref: "FA-2500", invoices: 0 }]);

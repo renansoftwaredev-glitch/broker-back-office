@@ -327,13 +327,13 @@ test("payload_key mode accepts the right key and refuses another", async () => {
 });
 
 test("header_key mode accepts the right header and refuses another", async () => {
-  const h = await hook("Header key", { auth_mode: "header_key", header_name: "x-trifecta-key" });
+  const h = await hook("Header key", { auth_mode: "header_key", header_name: "x-webhook-key" });
   const body = lead({ email: "header.lead@example.com" });
-  expect(await deliver(h.publicId, body, { "x-trifecta-key": "nope" })).toEqual({ status: 401, json: { error: "Unauthorized" } });
+  expect(await deliver(h.publicId, body, { "x-webhook-key": "nope" })).toEqual({ status: 401, json: { error: "Unauthorized" } });
   expect(await deliver(h.publicId, body)).toEqual({ status: 401, json: { error: "Unauthorized" } });
-  expect(await deliver(h.publicId, body, { "x-trifecta-key": h.secret })).toEqual({ status: 200, json: { ok: true } });
+  expect(await deliver(h.publicId, body, { "x-webhook-key": h.secret })).toEqual({ status: 200, json: { ok: true } });
   // no webhook-id and no id path: the body's SHA-256 is the delivery's id, so the same body again is a duplicate
-  expect(await deliver(h.publicId, body, { "x-trifecta-key": h.secret })).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+  expect(await deliver(h.publicId, body, { "x-webhook-key": h.secret })).toEqual({ status: 200, json: { ok: true, duplicate: true } });
 });
 
 test("a contact made by intake counts as a lead", async () => {

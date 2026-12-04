@@ -214,7 +214,7 @@ export const visibleNav = <T extends { module?: ModuleKey }>(items: T[], ent: Mo
 // plan (a failed call) or marked it as Trifecta's own account (a client on an internal pack, made by an admin: only an owner may).
 export const NEW_CLIENT_NOTICES = {
   plan: "The client was created, but its plan could not be set. Set it here.",
-  own: "The client was created. An owner must mark it as Trifecta's own account here.",
+  own: "The client was created. An owner must mark it as the platform's own account here.",
 } as const;
 
 // The notice for `?notice=<asked>`, only while it is still true of the client: "plan" while it has no plan and is not an own account (which

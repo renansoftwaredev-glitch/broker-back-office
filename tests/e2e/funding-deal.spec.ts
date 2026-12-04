@@ -359,7 +359,7 @@ test.describe.serial("the funding deal page as a route", () => {
     const page = await open("owner", deals.funded);
     const funded = `Funded ${dayWords(today)}.`;
     // F2-A (spec §5.3): the fee's next step; this line rests on no consent with a due date, so none is named
-    await expect(page.getByRole("heading", { level: 2, name: `${funded} Bill the $1,500 fee in FastAppPros next.` })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: `${funded} Bill the $1,500 fee in your invoicing tool next.` })).toBeVisible();
     await expect(page.getByRole("link", { name: "Record the bill you sent" }).first()).toHaveAttribute("href", "#phase-funded");
     expect(await states(page)).toEqual(["passed", "passed", "passed", "passed", "passed", "done"]); // a direct deal: only Funded on record
     await expect(phase(page, "Funded")).toHaveAccessibleName("Phase 6 of 6, Funded, done"); // F2-L fix 1 (EN953 5): Funded once Mark funded is done

@@ -9,7 +9,15 @@ export type Brand = { name: string; logoUrl: string | null; supportEmail: string
 export const BRAND_FALLBACK: Brand = { name: "Funding desk", logoUrl: null, supportEmail: null, supportPhone: null };
 
 export const getBrand = cache(async (): Promise<Brand> => {
-  const { data, error } = await createAnonSupabase().rpc("platform_brand");
+  let read;
+  try {
+    read = await createAnonSupabase().rpc("platform_brand");
+  } catch (caught) {
+    // no Supabase address (a script or a test without one): the fallback, never a thrown page
+    console.error("brand not read", { message: caught instanceof Error ? caught.message : "UNEXPECTED" });
+    return BRAND_FALLBACK;
+  }
+  const { data, error } = read;
   if (error) {
     console.error("brand not read", { code: error.code });
     return BRAND_FALLBACK;

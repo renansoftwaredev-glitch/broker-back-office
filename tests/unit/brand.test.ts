@@ -4,13 +4,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Broker P0 Task 9: the brand each copy shows, read through the anon client, with a fallback that never breaks a page.
 const rpc = vi.fn();
-vi.mock("@/lib/supabase/anon", () => ({ createAnonSupabase: () => ({ rpc }) }));
+const anon = vi.hoisted(() => ({ missing: false }));
+vi.mock("@/lib/supabase/anon", () => ({
+  createAnonSupabase: () => {
+    if (anon.missing) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
+    return { rpc };
+  },
+}));
 
 const { BRAND_FALLBACK, getBrand } = await import("@/lib/brand");
 const { BrandLogo } = await import("@/components/brand-logo");
 
 describe("getBrand", () => {
-  beforeEach(() => rpc.mockReset());
+  beforeEach(() => {
+    rpc.mockReset();
+    anon.missing = false;
+  });
 
   it("falls back when no brand is set", async () => {
     rpc.mockResolvedValue({ data: [], error: null });
@@ -26,6 +35,14 @@ describe("getBrand", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     rpc.mockResolvedValue({ data: null, error: { code: "PGRST202", message: "not found" } });
     expect((await getBrand()).name).toBe("Funding desk");
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("falls back when the client cannot be made (no Supabase address)", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    anon.missing = true;
+    expect(await getBrand()).toEqual(BRAND_FALLBACK);
     expect(log).toHaveBeenCalled();
     log.mockRestore();
   });

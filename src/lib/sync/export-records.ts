@@ -94,7 +94,7 @@ export function contactsPhase({ ghl, store }: ExportCtx) {
       // each other in it on every run. Such contacts wait until they are merged here.
       const other = await store.findSharedContact(c.id, c.email, c.phone);
       if (other !== null) {
-        await store.logError("contact", String(c.id), `Shares email or phone with contact #${other}; merge them in Trifecta first`);
+        await store.logError("contact", String(c.id), `Shares email or phone with contact #${other}; merge them here first`);
         return "skipped";
       }
       const company = c.company_id === null ? undefined : companyNames.get(c.company_id);

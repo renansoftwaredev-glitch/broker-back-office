@@ -130,7 +130,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page).toHaveURL(new RegExp(`/clients/${client}/settings/plan$`));
     await hydrated(page);
     await expect(page.getByText("No plan yet: only the CRM and automations are on.")).toBeVisible();
-    await expect(page.getByLabel("Trifecta's own business: everything on, no caps.")).toHaveCount(0); // owners only
+    await expect(page.getByLabel("The platform's own business: everything on, no caps.")).toHaveCount(0); // owners only
 
     // Nothing is chosen at first: saving without a plan says so.
     await page.getByRole("button", { name: "Save the plan" }).click();
@@ -277,7 +277,7 @@ test.describe.serial("plans and entitlements", () => {
 
   test("only an owner sees the own-account switch, and marking one turns everything on with no caps", async ({ page }) => {
     const client = await createPackClient(owner, "E2E Plans own", "hvac");
-    const own = page.getByLabel("Trifecta's own business: everything on, no caps.");
+    const own = page.getByLabel("The platform's own business: everything on, no caps.");
     await loginWithMfa(page, admin);
     await page.goto(planTab(client));
     await hydrated(page);
@@ -303,7 +303,7 @@ test.describe.serial("plans and entitlements", () => {
   // ---- New clients on a plan (Task 7). Each test reads the offer it names (seedOffer starts from the launch plans and prices), so none
   // depends on what the tests above saved.
   const PLAN_SELECT = "Plan (required)";
-  const OWN_LINE = "Trifecta's own account: every module, no plan fee.";
+  const OWN_LINE = "The platform's own account: every module, no plan fee.";
   const INTERNAL_PACK = "Funding brokerage (internal)";
   // The New client form, filled and sent; the plan is left as it stands. Each test says where the form should lead.
   const createClient = (page: Page, name: string, pack: string) => fillNewClient(page, name, { zone: "America/Chicago", pack });
@@ -365,9 +365,9 @@ test.describe.serial("plans and entitlements", () => {
     await createClient(page, "E2E Plans own by admin", INTERNAL_PACK);
     await expect(page).toHaveURL(/\/clients\/\d+\/settings\/plan\?notice=own$/); // an admin may not mark an own account (PL003)
     const client = idFromUrl(page);
-    await expect(page.getByRole("status").filter({ hasText: "The client was created. An owner must mark it as Trifecta's own account here." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "The client was created. An owner must mark it as the platform's own account here." })).toBeVisible();
     await expect(page.getByText("No plan yet: only the CRM and automations are on.")).toBeVisible(); // no plan, so no plan fee either
-    await expect(page.getByLabel("Trifecta's own business: everything on, no caps.")).toHaveCount(0); // owners only
+    await expect(page.getByLabel("The platform's own business: everything on, no caps.")).toHaveCount(0); // owners only
     await page.goto(`/clients/${client}/settings/billing`);
     await expect(page.getByLabel(MONEY)).toHaveValue("0.00");
   });
@@ -380,7 +380,7 @@ test.describe.serial("plans and entitlements", () => {
     await loginWithMfa(page, owner);
     const notice = page.getByRole("status").filter({ hasText: "The client was created" });
     const PLAN_NOTICE = "The client was created, but its plan could not be set. Set it here.";
-    const OWN_NOTICE = "The client was created. An owner must mark it as Trifecta's own account here.";
+    const OWN_NOTICE = "The client was created. An owner must mark it as the platform's own account here.";
     // A client with no plan that is not an own account: both are true
     await page.goto(`${planTab(noPlan)}?notice=plan`);
     await expect(notice).toHaveText(PLAN_NOTICE);

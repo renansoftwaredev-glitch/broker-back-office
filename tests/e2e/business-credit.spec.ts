@@ -133,7 +133,7 @@ test.describe.serial("business credit tradelines", () => {
   // Funding Task 15 (spec §8): counts and words, never a score; Uline is the deal's one verified tradeline after the tests above.
   test("the readiness card shows the label, Personal: N of M ready and the blockers in words", async ({ page }) => {
     const label =
-      "Trifecta readiness checklist. An internal Trifecta convention. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.";
+      "Readiness checklist. An internal convention of this app. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.";
     await loginWithMfa(page, owner);
     await openDeal(page);
     const card = page.getByRole("region", { name: "Readiness checklist" });

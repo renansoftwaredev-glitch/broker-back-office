@@ -854,7 +854,7 @@ describe("words (§11, I1)", () => {
       no_quick_win_alone: "No quick win yet.",
     });
     expect(READINESS_WORDS.label("Nov 5, 2026")).toBe(
-      "A Trifecta checklist of your answers and what we saw on Nov 5, 2026. It is not a score of your business and not a prediction of results.",
+      "A checklist of your answers and what we saw on Nov 5, 2026. It is not a score of your business and not a prediction of results.",
     );
   });
 

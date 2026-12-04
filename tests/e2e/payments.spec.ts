@@ -292,7 +292,7 @@ test.describe.serial("payments", () => {
     await card.getByRole("button", { name: "Yes, disconnect Stripe" }).click();
     // the row goes with the connection once the page is read again; the list's own line says what happened and keeps focus (fix round 1, I3)
     await expect(cards.getByRole("heading", { name: "Stripe", exact: true })).toHaveCount(0);
-    const said = page.getByRole("status").filter({ hasText: "Disconnected Stripe. To remove Trifecta completely, check the connected apps in your Stripe dashboard." });
+    const said = page.getByRole("status").filter({ hasText: "Disconnected Stripe. To remove this app completely, check the connected apps in your Stripe dashboard." });
     await expect(said).toBeFocused();
     expect(await connectionOf(moved, "stripe")).toBeNull();
     expect(stripe.connected.has(account)).toBe(false); // Stripe was told
@@ -311,7 +311,7 @@ test.describe.serial("payments", () => {
       await open(page, `/clients/${funding}/settings/connections`);
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Authorize.net", exact: true }) });
       await openConnection(card); // the forms open on demand (Task 96f; one row per account, Task 98-4e)
-      await expect(card).toContainText("Card fees are charged by Authorize.net to your merchant account. Trifecta takes no fee.");
+      await expect(card).toContainText("Card fees are charged by Authorize.net to your merchant account. This app takes no fee.");
       await card.getByLabel("API Login ID").fill(account.loginId);
       await card.getByLabel("Transaction Key").fill(account.transactionKey);
       await card.getByLabel("Signature Key").fill(account.signatureKey);
@@ -408,7 +408,7 @@ test.describe.serial("payments", () => {
       await expect(yes).toBeFocused();
       await yes.click();
       const said = card.getByRole("status").filter({ hasText: "Disconnected. We deleted the saved Google access." });
-      await expect(said).toContainText("To remove Trifecta completely, check third-party access in your Google account.");
+      await expect(said).toContainText("To remove this app completely, check third-party access in your Google account.");
       await expect(said).toBeFocused();
       await expect(card).toContainText("Not connected");
       await expect(card.getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);

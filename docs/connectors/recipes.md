@@ -10,7 +10,7 @@ presets in `src/lib/automation/webhooks.ts` cannot drift apart.
 ## The rules for every tool
 
 - **The key goes in a header, never in the address.** Each lead source has its own key, shown once when it is made. The tool sends it in
-  the header `x-trifecta-key`. A wrong or missing key is answered `401` and nothing is saved.
+  the header `x-webhook-key`. A wrong or missing key is answered `401` and nothing is saved.
 - **Why a header key and not a signature.** Zapier's webhooks can set headers but cannot compute a signature. Make (its Hash functions
   module) and n8n (its Crypto node) can compute an HMAC, but a Standard Webhooks signature also needs an id and a timestamp built the same
   way on every run, which is easy to get wrong. So all three use the header key. Any form or tool that can sign uses the generic preset.
@@ -43,7 +43,7 @@ Webhooks by Zapier needs a paid Zapier plan (Professional or above).
 2. In your Zap, after the trigger (a form, an ad, a sheet), add an action: **Webhooks by Zapier**, event **POST**.
 3. Paste the address into **URL**. Set **Payload Type** to **JSON**.
 4. Under **Data**, add the names below and map each to your trigger's answer.
-5. Under **Headers**, add `x-trifecta-key` with the key as its value.
+5. Under **Headers**, add `x-webhook-key` with the key as its value.
 6. Press **Test step** (it sends a real lead; see above). Trifecta's card shows "Lead received" with the time within a few seconds.
 
 ```json lead
@@ -86,7 +86,7 @@ Check Make's own plan page for what your plan includes; Make bills you for it, n
 1. In Trifecta, press **Set up** on Make and copy the address and the key.
 2. In your scenario, add **HTTP → Make a request**.
 3. **URL**: the address. **Method**: POST.
-4. **Headers**: add `x-trifecta-key` with the key as its value.
+4. **Headers**: add `x-webhook-key` with the key as its value.
 5. **Body content type**: application/json. **Body input method**: JSON string, then the names below mapped to your earlier modules.
 6. In the scenario settings, turn on **Store incomplete executions**, then add a **Break** error handler to the HTTP module. Make switches a
    scenario started by an instant trigger off at its first error (Make's scenario settings, checked 2026-10-15); with these, a refused
@@ -129,7 +129,7 @@ The HTTP Request node is one of n8n's core nodes. Trifecta does not run n8n for 
 
 1. In Trifecta, press **Set up** on n8n and copy the address and the key.
 2. In your workflow, add an **HTTP Request** node. **Method**: POST. **URL**: the address.
-3. Turn on **Send Headers**: name `x-trifecta-key`, value the key (or save it as a **Header Auth** credential with that name).
+3. Turn on **Send Headers**: name `x-webhook-key`, value the key (or save it as a **Header Auth** credential with that name).
 4. Turn on **Send Body**: **Body Content Type** JSON, then the names below.
 5. Press **Execute step** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
 
@@ -188,7 +188,7 @@ How Trifecta reads Google's post (Google's webhook guide, checked 2026-10-14):
   "api_version": "1.0",
   "form_id": 40000000001,
   "campaign_id": 12345678901,
-  "google_key": "the key from Trifecta",
+  "google_key": "the key from this app",
   "is_test": false,
   "gcl_id": "EAIaIQobChMI-sample",
   "user_column_data": [

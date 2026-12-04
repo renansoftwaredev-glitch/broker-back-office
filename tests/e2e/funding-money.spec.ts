@@ -371,7 +371,7 @@ test.describe.serial("money on the deal", () => {
     // not billed, and late: the headline says to bill it; the Money section says how late and the late fee so far
     await page.reload();
     await hydrated(page);
-    await expect(page.getByRole("heading", { level: 2, name: `The $6,000 fee is ${days(late)} late. Bill it in FastAppPros next.` })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: `The $6,000 fee is ${days(late)} late. Bill it in your invoicing tool next.` })).toBeVisible();
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
     await expect(money).toContainText("10% of the $60,000 funded, as the fee agreement says. Due 2 business days after the money arrived.");
     await expect(money).toContainText(`Not billed · late ${days(late)}`);

@@ -106,7 +106,7 @@ test("a wrong google_key is refused with a 4xx (not retried by Google)", async (
     expect(answer, String(key?.length)).toEqual({ status: 401, json: { error: "Unauthorized" } });
   }
   // only google_key in the body counts: the key in a header does not
-  expect((await post(h.publicId, lead(undefined), { "x-trifecta-key": h.secret })).status).toBe(401);
+  expect((await post(h.publicId, lead(undefined), { "x-webhook-key": h.secret })).status).toBe(401);
   expect(await contactsOf(h.clientId)).toEqual([]);
   expect(kickEngine).not.toHaveBeenCalled();
 });

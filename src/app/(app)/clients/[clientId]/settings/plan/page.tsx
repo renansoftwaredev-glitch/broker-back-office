@@ -55,7 +55,7 @@ export default async function PlanSettingsPage({ params, searchParams }: PagePro
       {notice && <p role="status" className="card max-w-3xl p-4 text-sm font-medium">{notice}</p>}
       {unreadable && <p className="card max-w-3xl p-4 text-sm font-medium">{UNREADABLE_OFFER}</p>}
       {held.internal ? (
-        <p className="max-w-3xl text-sm">{"This is Trifecta's own business account: every module is on and nothing is capped."}</p>
+        <p className="max-w-3xl text-sm">{"This is the platform's own business account: every module is on and nothing is capped."}</p>
       ) : (
         saved.plan_key === null && <p className="max-w-3xl text-sm">No plan yet: only the CRM and automations are on.</p>
       )}

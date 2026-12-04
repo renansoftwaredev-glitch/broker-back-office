@@ -18,7 +18,7 @@ export const authorizeNetCard: ConnectorCard = {
     "Takes card payments for this client's invoices and payment links on the client's own Authorize.net account, through Authorize.net's secure payment page. Disputes are not tracked here: Authorize.net does not report them, so check for them in Authorize.net.",
   outsideWait:
     "First: in Authorize.net, under Account, API Credentials and Keys, copy the API Login ID and make a Transaction Key and a Signature Key. Leave Authorized API IP Addresses off. If your account has a Transaction Details API switch, turn it on. A new Transaction Key stops the old one after 24 hours, so give it to any other tool that uses Authorize.net the same day.",
-  billedBy: "Card fees are charged by Authorize.net to your merchant account. Trifecta takes no fee.",
+  billedBy: "Card fees are charged by Authorize.net to your merchant account. This app takes no fee.",
   afterDisconnect: "Disconnected. We deleted the saved keys. To be sure, make a new Transaction Key and Signature Key in Authorize.net.",
 };
 
@@ -34,7 +34,7 @@ export const ANET_INVALID_WORDS: Readonly<Record<string, string>> = {
 export const ANET_WEBHOOK_INACTIVE = "ANET_WEBHOOK_INACTIVE";
 export const ANET_WEBHOOK_INACTIVE_STATUS = "Webhook inactive";
 export const ANET_WEBHOOK_INACTIVE_WORDS =
-  "Authorize.net has the webhook to this app switched off, or the app could not check it, so payments show here up to a day late, when the daily check finds them. In Authorize.net, under Account, Webhooks, set Trifecta payments to Active, or press Connect again.";
+  "Authorize.net has the webhook to this app switched off, or the app could not check it, so payments show here up to a day late, when the daily check finds them. In Authorize.net, under Account, Webhooks, set the payments webhook for this app to Active, or press Connect again.";
 
 // The events the app's webhook in the client's account asks for (row 31): payments, refunds, voids and the review of held payments.
 export const ANET_EVENTS = [

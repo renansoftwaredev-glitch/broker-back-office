@@ -139,7 +139,7 @@ test("a robots.txt that answers 5xx closes the site; one that answers 404 opens 
 test("robots.txt follows up to five redirects, even to another host", async () => {
   const { reader } = setup({
     "https://lumen.example/robots.txt": { status: 301, headers: { location: "https://cdn.example/lumen/robots.txt" } },
-    "https://cdn.example/lumen/robots.txt": { status: 200, body: "User-agent: TrifectaAuditBot\nDisallow: /\n", headers: { "content-type": "text/plain" } },
+    "https://cdn.example/lumen/robots.txt": { status: 200, body: "User-agent: SiteCheckBot\nDisallow: /\n", headers: { "content-type": "text/plain" } },
   });
   expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED" });
 });
@@ -158,19 +158,19 @@ test("two requests to one host are at least the crawl delay apart, and at least 
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(1_000);
 });
 
-test("the agent string names TrifectaAuditBot and its info page, and no cookie or auth header is sent", async () => {
+test("the agent string names SiteCheckBot and its info page, and no cookie or auth header is sent", async () => {
   vi.stubEnv("AUDIT_BOT_INFO_URL", "https://trifecta.example/bot");
   const { reader, calls } = setup({ "https://lumen.example/": { status: 200, body: "<p>x</p>" } });
   await reader.page("https://lumen.example/");
   for (const call of calls) {
-    expect(call.headers["user-agent"]).toBe("TrifectaAuditBot/1.0 (+https://trifecta.example/bot)");
+    expect(call.headers["user-agent"]).toBe("SiteCheckBot/1.0 (+https://trifecta.example/bot)");
     expect(Object.keys(call.headers).map((h) => h.toLowerCase())).not.toEqual(expect.arrayContaining(["cookie"]));
     expect(Object.keys(call.headers).map((h) => h.toLowerCase())).not.toContain("authorization");
   }
   vi.stubEnv("AUDIT_BOT_INFO_URL", "");
   const bare = setup({});
   await bare.reader.page("https://lumen.example/");
-  expect(bare.calls[0]!.headers["user-agent"]).toBe("TrifectaAuditBot/1.0");
+  expect(bare.calls[0]!.headers["user-agent"]).toBe("SiteCheckBot/1.0");
 });
 
 test("a query string is never sent, and a page that is not HTML keeps no body", async () => {

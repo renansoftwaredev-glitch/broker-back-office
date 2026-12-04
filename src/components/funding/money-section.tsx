@@ -179,7 +179,7 @@ function OurFee({ fee, today, business, admin, done }: { fee: FeeFigures; today:
           ))}
         </ul>
       )}
-      {fee.invoice_ref && <p className="meta break-words">FastAppPros reference: {fee.invoice_ref}</p>}
+      {fee.invoice_ref && <p className="meta break-words">Reference in your invoicing tool: {fee.invoice_ref}</p>}
       {fee.status === "invoiced" && <p className="meta">{FEE_WORDS.owedMeaning}</p>}
       {view.actions.includes("record_bill") && (
         <Collapsible flat title={FEE_WORDS.recordBill}>

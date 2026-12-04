@@ -77,8 +77,8 @@ test("two contacts with the same email wait for a merge; neither is sent", async
   expect(ghl.count("upsertContact")).toBe(2); // only b and c
   expect(ghl.contacts.size).toBe(2);
   expect(store.errors).toEqual([
-    { type: "contact", recordId: "10", message: "Shares email or phone with contact #13; merge them in Trifecta first" },
-    { type: "contact", recordId: "13", message: "Shares email or phone with contact #10; merge them in Trifecta first" },
+    { type: "contact", recordId: "10", message: "Shares email or phone with contact #13; merge them here first" },
+    { type: "contact", recordId: "13", message: "Shares email or phone with contact #10; merge them here first" },
   ]);
   expect(counts.contacts).toEqual(n({ created: 2, skipped: 2 }));
   expect([store.map.has("contact:10"), store.map.has("contact:13")]).toEqual([false, false]);
@@ -103,7 +103,7 @@ test("a contact added later with the same email never overwrites the one already
   expect(ghl.contacts.size).toBe(3);
   expect(JSON.stringify([ghl.argsOf("upsertContact"), ghl.argsOf("updateContact")])).not.toContain("Imposter"); // never sent
   expect(store.map.has("contact:13")).toBe(false);
-  expect(store.errors).toEqual(Array(3).fill({ type: "contact", recordId: "13", message: "Shares email or phone with contact #10; merge them in Trifecta first" }));
+  expect(store.errors).toEqual(Array(3).fill({ type: "contact", recordId: "13", message: "Shares email or phone with contact #10; merge them here first" }));
 });
 
 // Ruling 39: a contact that was exported is updated by its GHL id.

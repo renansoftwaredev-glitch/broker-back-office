@@ -255,7 +255,7 @@ describe("words", () => {
     // PL16: without the lender hub no commission is kept, so nothing is said of one
     expect(markFundedWords({ fee: "created", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
     // F2-A fix round 1 (EN894, minor 1): the next step after a fee line is made, and a deal whose fee line is void gets no new one
-    expect(MONEY_WORDS.feeMade).toBe("A fee line was made. Bill it in FastAppPros, then Record the bill you sent.");
+    expect(MONEY_WORDS.feeMade).toBe("A fee line was made. Bill it in your invoicing tool, then Record the bill you sent.");
     expect(markFundedWords({ fee: "fee_void", commission: "off" })).toBe(`${MONEY_WORDS.marked} No new fee line: this deal's fee line is void.`);
     expect(markFundedWords({ fee: "card_product", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.card_product}`);
     expect(markFundedWords({ fee: "exists", commission: "off" })).toBe(MONEY_WORDS.already);
@@ -302,7 +302,7 @@ describe("MoneySection", () => {
     const late = section({ fee: { ...billed, late: { days: 3, so_far_cents: 7500 } } });
     for (const words of [
       "Late · 3 business days", "Late fee so far: $75 · $25 for each business day late, up to 100 days ($2,500). Not added yet.", "Owed $6,000", "Add the $75 late fee",
-      FEE_WORDS.markPaid, "FastAppPros reference: FA-1042", FEE_WORDS.addLateQuestion(7500, "Brightline"),
+      FEE_WORDS.markPaid, "Reference in your invoicing tool: FA-1042", FEE_WORDS.addLateQuestion(7500, "Brightline"),
     ]) {
       expect(late).toContain(words);
     }

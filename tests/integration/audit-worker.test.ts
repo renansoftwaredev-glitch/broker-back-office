@@ -93,7 +93,7 @@ test("the worker runs every automated check of an audit, reads the site once, an
     "http://lumen.example/", "http://lumen.example/robots.txt", "https://lumen.example/", "https://lumen.example/", "https://lumen.example/",
     "https://lumen.example/about", "https://lumen.example/book", "https://lumen.example/robots.txt", "https://lumen.example/robots.txt",
   ]);
-  expect(new Set(site.asked.map((a) => a.agent.split(" ")[0]))).toEqual(new Set(["TrifectaAuditBot/1.0"]));
+  expect(new Set(site.asked.map((a) => a.agent.split(" ")[0]))).toEqual(new Set(["SiteCheckBot/1.0"]));
   expect(speed).toHaveBeenCalledExactlyOnceWith("https://lumen.example/");
   // the profiles the site links to, for the person's newest-post check (Audit Task 10)
   expect(ok(await admin.from("business_audit_checks").select("result").eq("audit_id", id).eq("check_key", "social").single(), "read social").result)
@@ -138,7 +138,7 @@ test("a plain address that never answers gives no 'did not send visitors' findin
 
 test("a robots-closed home page gets no page fetch and no speed call", { timeout: 60_000 }, async () => {
   lumen();
-  site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: TrifectaAuditBot\nDisallow: /\n" });
+  site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: SiteCheckBot\nDisallow: /\n" });
   const id = await audit("https://lumen.example/");
   const speed = vi.fn(async () => parseSpeed(PSI));
   const services = { ...auditServices(), speed };

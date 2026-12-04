@@ -243,7 +243,7 @@ test("guided mode shows copy values for console-only steps and the poll complete
   brand.status = "APPROVED";
   await poll(c);
   expect((await registration(c))!.brand_status).toBe("APPROVED");
-  expect(await mark(c, "service_link", `MG${"0".repeat(32)}`)).toMatchObject({ ok: false, fieldErrors: { sid: expect.stringContaining(`Trifecta ${c}`) } });
+  expect(await mark(c, "service_link", `MG${"0".repeat(32)}`)).toMatchObject({ ok: false, fieldErrors: { sid: expect.stringContaining(`Funding desk ${c}`) } });
   expect(await mark(c, "service_link", service)).toMatchObject({ ok: true });
   const campaign = twilio.addCampaign(account, service);
   expect(await mark(c, "campaign", CAMPAIGN_SID)).toEqual({ ok: true, data: { status: "submitted", read: true } });

@@ -188,7 +188,7 @@ describe("the provider and its card", () => {
     expect(CONNECTOR_CARDS.find((c) => c.key === "authorize_net")?.hiddenForPacks).toBeUndefined();
     const html = card(panel([]));
     expect(html).toContain("Not connected");
-    expect(html).toContain("Card fees are charged by Authorize.net to your merchant account. Trifecta takes no fee.");
+    expect(html).toContain("Card fees are charged by Authorize.net to your merchant account. This app takes no fee.");
     expect(html).toContain("Disputes are not tracked here");
     expect(html).toContain("Authorized API IP Addresses");
     expect(html).toMatch(/<form[^>]*method="post"/);
@@ -214,7 +214,7 @@ describe("the provider and its card", () => {
     const off = card(panel([{ provider: "authorize_net", status: "connected", last_error_code: "ANET_WEBHOOK_INACTIVE" }]));
     expect(off).toContain(">Webhook inactive<");
     expect(off).toContain("payments show here up to a day late");
-    expect(off).toContain("under Account, Webhooks, set Trifecta payments to Active, or press Connect again.");
+    expect(off).toContain("under Account, Webhooks, set the payments webhook for this app to Active, or press Connect again.");
     expect(off).toMatch(/<button[^>]*>Disconnect<\/button>/);
     const slow = card(panel([{ provider: "authorize_net", status: "connected", last_error_code: "ANET_TIMEOUT" }]));
     expect(slow).toContain(">Connected<");

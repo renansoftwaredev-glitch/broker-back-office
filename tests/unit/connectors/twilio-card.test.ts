@@ -36,7 +36,7 @@ describe("the Twilio card", () => {
   test("staff read it in words: the state, the bill, the numbers; no field and no button", () => {
     const html = card(panel([{ provider: "twilio", status: "connected", last_error_code: null }], { admin: false, numbers: ["+13125550100"] }));
     expect(html).toContain("Connected");
-    expect(html).toContain("Numbers texting through Trifecta: +13125550100");
+    expect(html).toContain("Numbers texting through this app: +13125550100");
     expect(html).not.toContain("<input");
     expect(html).not.toMatch(/<button[^>]*>(?!Details<)/);
   });
@@ -121,7 +121,7 @@ describe("calls", () => {
     expect(html).toContain("Callers hear &quot;This call may be recorded.&quot; first");
     expect(html.match(/<label[^>]*>What callers hear first<\/label>/g)).toHaveLength(2);
     expect(html.match(/<legend[^>]*>Calls to \+1312555018[89]<\/legend>/g)).toHaveLength(2);
-    expect(html.match(/Calls to this number will come to Trifecta\. Whatever answered them before stops\./g)).toHaveLength(1); // only the one not on yet
+    expect(html.match(/Calls to this number will come to this app\. Whatever answered them before stops\./g)).toHaveLength(1); // only the one not on yet
     expect(html).toMatch(/<label[^>]*>Forward to, number 3<\/label>/);
     expect(html).toContain('value="+13125550101"');
     expect(html).toContain("You&#x27;ve reached Northside.");
@@ -200,7 +200,7 @@ describe("calls", () => {
 test("a connected Twilio on a credit-repair client offers Disconnect only; on a funding client, the whole card (EN962)", () => {
   const connected = [{ provider: "twilio", status: "connected", last_error_code: null }];
   const funding = card(panel(connected, { packKey: "funding", numbers: ["+13125550188"], a2p: "approved" }));
-  for (const control of ["Check again", "Texting registration (A2P): Approved", "Numbers texting through Trifecta: +13125550188", "Manage phone numbers"])
+  for (const control of ["Check again", "Texting registration (A2P): Approved", "Numbers texting through this app: +13125550188", "Manage phone numbers"])
     expect(funding, control).toContain(control);
   expect(funding).not.toContain("does not use Twilio texting");
   for (const packKey of ["credit-repair"]) {

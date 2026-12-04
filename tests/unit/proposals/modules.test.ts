@@ -21,7 +21,7 @@ test("the FR79 keys are planned and GoHighLevel-included", () => {
 
 test("automations is core and comes right after crm; white-label is a planned extra at the end", () => {
   expect(MODULE_KEYS.slice(0, 2)).toEqual(["crm", "automations"]);
-  expect(MODULES.automations).toEqual({ name: "Workflows and automations", roadmap: "the automation engine", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx", ghl: "included" });
+  expect(MODULES.automations).toEqual({ name: "Workflows and automations", roadmap: "the automation engine", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx", ghl: "included" });
   expect(MODULE_KEYS.at(-1)).toBe("white_label");
   expect(MODULES.white_label).toEqual({ name: "White-label: your brand and web address in the app", roadmap: "white-label per client", status: "planned", delivered_on: null, evidence: null, ghl: "extra" });
 });
@@ -39,17 +39,17 @@ test("the grant desk stays in the registry after the lender hub, planned: not pa
 });
 
 test("the lender hub is live once lender matching ships (Funding Task 25), delivered by Trifecta with the matcher as evidence", () => {
-  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts", ghl: "extra" });
+  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "platform", evidence: "src/lib/funding/match.ts", ghl: "extra" });
   expect(moduleStatusText(MODULES.lender_hub)).toBe("Live");
 });
 
 // Ruling EN366 (Audit Task 0): Workflows (the engine), the Conversations inbox and Payments (invoices, payment links, subscriptions) are built.
 test("crm, workflows, the inbox, the calendar (Task R5a-3), billing, and the lender hub are live, delivered by Trifecta (broker P0: the grant desk is not in this product)", () => {
   expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "automations", "inbox", "calendar", "billing", "lender_hub"]);
-  for (const key of MODULE_KEYS.filter((k) => MODULES[k].status === "live")) expect(MODULES[key].delivered_on, key).toBe("trifecta");
-  expect(MODULES.inbox).toEqual({ name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" });
-  expect(MODULES.billing).toEqual({ name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" });
-  expect(MODULES.calendar).toEqual({ name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" });
+  for (const key of MODULE_KEYS.filter((k) => MODULES[k].status === "live")) expect(MODULES[key].delivered_on, key).toBe("platform");
+  expect(MODULES.inbox).toEqual({ name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" });
+  expect(MODULES.billing).toEqual({ name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" });
+  expect(MODULES.calendar).toEqual({ name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" });
 });
 
 test("the registry, its key list and the text-back matcher are frozen", () => {
@@ -96,18 +96,18 @@ const problem = (entry: ModuleEntry, at = root) => evidenceProblem(entry, at);
 test("evidenceProblem: a planned entry has no delivered_on and no evidence", () => {
   expect(problem(PLANNED)).toBeNull();
   expect(problem({ ...PLANNED, evidence: "src/lib/thing.ts" })).toMatch(/planned/);
-  expect(problem({ ...PLANNED, delivered_on: "trifecta" })).toMatch(/planned/);
+  expect(problem({ ...PLANNED, delivered_on: "platform" })).toMatch(/planned/);
 });
 
 test("evidenceProblem: a live entry says who delivers it and has evidence, and a missing one is a message, not a TypeError", () => {
   expect(problem(live(null, "src/lib/thing.ts"))).toMatch(/who delivers/);
-  for (const by of ["trifecta", "managed_stack"] as const) {
+  for (const by of ["platform", "managed_stack"] as const) {
     for (const missing of [null, "", "   "]) expect(problem(live(by, missing)), `${by} ${JSON.stringify(missing)}`).toMatch(/needs evidence/);
   }
 });
 
 test("evidenceProblem: an unknown delivered_on or status is a problem", () => {
-  const odd = (patch: object) => ({ ...live("trifecta", "src/lib/thing.ts"), ...patch }) as unknown as ModuleEntry;
+  const odd = (patch: object) => ({ ...live("platform", "src/lib/thing.ts"), ...patch }) as unknown as ModuleEntry;
   expect(problem(odd({ delivered_on: "carrier pigeon" }))).toMatch(/delivered_on must be/);
   expect(problem(odd({ delivered_on: "" }))).toMatch(/delivered_on must be/);
   expect(problem(odd({ delivered_on: undefined }))).toMatch(/delivered_on must be/);
@@ -116,16 +116,16 @@ test("evidenceProblem: an unknown delivered_on or status is a problem", () => {
 });
 
 test("evidenceProblem: Trifecta evidence is an existing file under src/", () => {
-  expect(problem(live("trifecta", "src/lib/thing.ts"))).toBeNull();
-  expect(problem(live("trifecta", "docs/offers/starter/delivery-stack.md"))).toMatch(/under src\//);
-  expect(problem(live("trifecta", "src/lib/missing.ts"))).toMatch(/not an existing file/);
-  expect(problem(live("trifecta", "src/lib/folder"))).toMatch(/not an existing file/); // a directory is not evidence
-  expect(problem(live("trifecta", "src/../package.json"))).toMatch(/\.\./); // exists, but leaves src/
+  expect(problem(live("platform", "src/lib/thing.ts"))).toBeNull();
+  expect(problem(live("platform", "docs/offers/starter/delivery-stack.md"))).toMatch(/under src\//);
+  expect(problem(live("platform", "src/lib/missing.ts"))).toMatch(/not an existing file/);
+  expect(problem(live("platform", "src/lib/folder"))).toMatch(/not an existing file/); // a directory is not evidence
+  expect(problem(live("platform", "src/../package.json"))).toMatch(/\.\./); // exists, but leaves src/
 });
 
 test("evidenceProblem: a path the file system refuses is a problem, not a throw", () => {
-  expect(problem(live("trifecta", "src/lib/thing.ts/inside.ts"))).toMatch(/not an existing file/); // a file in the middle: ENOTDIR
-  expect(problem(live("trifecta", "src/lib/th\u0000ing.ts"))).toMatch(/not an existing file/); // a NUL byte
+  expect(problem(live("platform", "src/lib/thing.ts/inside.ts"))).toMatch(/not an existing file/); // a file in the middle: ENOTDIR
+  expect(problem(live("platform", "src/lib/th\u0000ing.ts"))).toMatch(/not an existing file/); // a NUL byte
   expect(() => problem(live("managed_stack", `${MANAGED_STACK_DOC}#Tested: x`), "bad\u0000root")).not.toThrow();
   expect(problem(live("managed_stack", `${MANAGED_STACK_DOC}#Tested: x`), "bad\u0000root")).toMatch(/does not exist/);
 });
@@ -194,7 +194,7 @@ test("no registry name or roadmap string mentions text-back", () => {
 });
 
 test("status words", () => {
-  expect(moduleStatusText(live("trifecta", "src/x"))).toBe("Live");
+  expect(moduleStatusText(live("platform", "src/x"))).toBe("Live");
   expect(moduleStatusText(live("managed_stack", "src/x"))).toBe("Live (managed stack)");
   expect(moduleStatusText(PLANNED)).toBe("Coming with the test module");
 });

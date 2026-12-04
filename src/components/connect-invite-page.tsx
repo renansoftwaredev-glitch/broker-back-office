@@ -16,7 +16,7 @@ export function InviteFacts({ provider, business }: { provider: string; business
     <ul className="flex flex-col gap-2 border-t pt-4 text-[0.8125rem] leading-5 text-muted-foreground">
       <li className="flex gap-2">
         <LockKeyhole aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
-        {`You sign in on ${provider}'s own page. Trifecta never sees your password.`}
+        {`You sign in on ${provider}'s own page. We never see your password.`}
       </li>
       <li className="flex gap-2">
         <Link2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />

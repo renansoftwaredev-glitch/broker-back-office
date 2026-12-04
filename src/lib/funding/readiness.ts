@@ -9,7 +9,7 @@ import { READINESS_MAX_UTILIZATION, READINESS_REFRESH_DAYS, TIER2_MIN_VERIFIED }
 
 // Word for word from spec §8 (BC §8.2), wherever the checklist appears.
 export const READINESS_LABEL =
-  "Trifecta readiness checklist. An internal Trifecta convention. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.";
+  "Readiness checklist. An internal convention of this app. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.";
 
 // The pipelines whose deals show the checklist (packs/overlays/funding.json and credit-repair.json), and the lanes each shows: a business
 // funding deal is judged on the business (Task 36, FR58); the others show both.

@@ -65,7 +65,9 @@ import {
   serviceMembers,
   serviceNumbers,
   settingsForm,
+  twilioServiceName,
 } from "@/lib/connectors/twilio/numbers";
+import { getBrand } from "@/lib/brand";
 import { ACCOUNT_SID, AUTH_TOKEN, FORWARD_MAX, INACTIVE_WORDS, oneAddressWords, twilioCard, type TwilioNumber, VOICE_ELSEWHERE_WORDS } from "@/lib/connectors/twilio/spec";
 import { setNumberVoice, type VoiceBefore, voiceStepUrl } from "@/lib/connectors/twilio/voice";
 import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
@@ -819,7 +821,7 @@ export async function chooseTwilioService(input: { client_id: number; service_si
       return twilioFailed(failure, client, "read the Messaging Service");
     }
     if (data.service_sid && !chosen) throw fail(SERVICE_GONE);
-    const own = !chosen || chosen.friendly_name === `Trifecta ${client}`;
+    const own = !chosen || chosen.friendly_name === twilioServiceName((await getBrand()).name, client);
 
     if (own) {
       if ((await movesOf(db)).length > 0) throw fail(MOVE_BACK_FIRST);
@@ -1323,6 +1325,7 @@ export async function loadA2p(input: { client_id: number }): Promise<ActionResul
     const status: A2pStatus = s?.a2p_provider === "twilio" && (A2P_STATUSES as readonly string[]).includes(s.a2p_status) ? (s.a2p_status as A2pStatus) : "not_started";
     const done = r ? stepsOf(r) : {};
     const resubmit = !!r && registrationStatus(r) === "rejected";
+    const brand = await getBrand();
     const steps = A2P_STEPS.map((step): A2pStepState => {
       const refusal = r ? stepRefusal(r, step) : A2P_TICK_FIRST;
       return {
@@ -1333,7 +1336,7 @@ export async function loadA2p(input: { client_id: number }): Promise<ActionResul
         byHand: (step === "brand" || step === "campaign") && done[step]?.read === false,
         waiting: !done[step] && refusal?.startsWith("Wait") ? refusal : null,
         sidLabel: STEP_WORDS[step].sid,
-        guide: stepGuide(step, form, { clientId: client, serviceSid: s?.messaging_service_sid ?? null, resubmit }),
+        guide: stepGuide(step, form, { clientId: client, serviceName: twilioServiceName(brand.name, client), serviceSid: s?.messaging_service_sid ?? null, resubmit }),
       };
     });
     // after approval: numbers of the client that are not on its Messaging Service (removed in the Console) are offered back
@@ -1482,7 +1485,7 @@ export async function markA2pStepDone(input: { client_id: number; step: A2pStep;
     }
     const { auth, serviceSid } = await storedTwilio(db, client);
     if (data.step === "service_link") {
-      if (data.sid !== serviceSid) throw invalid({ sid: `Choose the Messaging Service named "Trifecta ${client}" (${serviceSid ?? "connect Twilio again"}).` });
+      if (data.sid !== serviceSid) throw invalid({ sid: `Choose the Messaging Service named "${twilioServiceName((await getBrand()).name, client)}" (${serviceSid ?? "connect Twilio again"}).` });
       const numbers = await db.select("phone_numbers", "id").eq("provider", "twilio");
       if (numbers.error) throw dbFailure(numbers.error, "check the numbers");
       const count = numbers.data?.length ?? 0;

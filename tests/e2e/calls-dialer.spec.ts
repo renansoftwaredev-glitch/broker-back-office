@@ -230,7 +230,7 @@ test.describe.serial("calling where people expect it", () => {
 
   test("Settings, Phone numbers: rename a number, buy one after the price question, and make it the default", async ({ browser }) => {
     const { context, page } = await signedIn(browser);
-    const service = { sid: `MG${"a".repeat(32)}`, friendly_name: `Trifecta ${clientId}`, inbound_request_url: null, use_inbound_webhook_on_number: false, numbers: [] as string[] };
+    const service = { sid: `MG${"a".repeat(32)}`, friendly_name: `Funding desk ${clientId}`, inbound_request_url: null, use_inbound_webhook_on_number: false, numbers: [] as string[] };
     account.services.push(service);
     await setMessagingService(clientId, service.sid);
     twilio.available = [

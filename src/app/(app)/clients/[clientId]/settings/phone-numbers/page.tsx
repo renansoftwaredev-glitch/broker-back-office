@@ -4,6 +4,8 @@ import { NumberPorting, type PortChecklist } from "@/components/number-porting";
 import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
 import { TwilioAccountNumbers } from "@/components/twilio-numbers";
 import { twilioOff } from "@/lib/automation/content";
+import { getBrand } from "@/lib/brand";
+import { twilioServiceName } from "@/lib/connectors/twilio/numbers";
 import { PORT_STEPS, PORT_WORDS } from "@/lib/calls/porting";
 import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -115,7 +117,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
           </ul>
         )}
       </section>
-      {admin && connected && !twilioOff(client.pack_key) && <TwilioAccountNumbers clientId={clientId} />}
+      {admin && connected && !twilioOff(client.pack_key) && <TwilioAccountNumbers clientId={clientId} serviceName={twilioServiceName((await getBrand()).name, clientId)} />}
       {connected && !twilioOff(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
       {admin && connected && !twilioOff(client.pack_key) && <AddNumber clientId={clientId} />}
       {!twilioOff(client.pack_key) && <NumberPorting clientId={clientId} admin={admin} checklists={checklists} />}

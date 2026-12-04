@@ -44,7 +44,7 @@ const PICKS: Record<string, Pick> = {
   "invoice.paid": { group: "Money", title: "An invoice is paid", does: "An invoice is paid in full", also: "bill" },
   "invoice.overdue": { group: "Money", title: "An invoice is past due", does: "Checked every hour", also: "bill late overdue", top: true },
   "invoice.voided": { group: "Money", title: "An invoice is voided", does: "Here or at the payment provider", also: "bill cancelled" },
-  "invoice.created": { group: "Money", title: "A repeating invoice makes its next one", does: "Trifecta then sends it by email", also: "recurring bill subscription" },
+  "invoice.created": { group: "Money", title: "A repeating invoice makes its next one", does: "It then goes by email", also: "recurring bill subscription" },
   "estimate.sent": { group: "Money", title: "An estimate is sent", does: "An estimate goes out to a contact", also: "quote proposal bid" },
   "estimate.viewed": { group: "Money", title: "An estimate is opened", does: "The customer opens an estimate's page for the first time", also: "quote proposal bid viewed seen" },
   "estimate.accepted": { group: "Money", title: "An estimate is accepted", does: "The customer accepts it on its page, which makes its invoice", also: "quote proposal bid yes won" },

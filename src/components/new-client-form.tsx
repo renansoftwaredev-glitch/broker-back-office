@@ -130,7 +130,7 @@ export function NewClientForm({
         </SelectField>
       </div>
       <div role="status" className="text-sm empty:sr-only">
-        {internal && "Trifecta's own account: every module, no plan fee."}
+        {internal && "The platform's own account: every module, no plan fee."}
       </div>
       <FormError id="form-error" message={error} />
       <div>

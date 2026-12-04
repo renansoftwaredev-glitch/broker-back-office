@@ -80,7 +80,7 @@ test.describe.serial("connect invites", () => {
         expect(opened!.status()).toBe(200);
         expect(opened!.headers()["x-robots-tag"]).toContain("noindex");
         await expect(phone.getByRole("heading", { level: 1 })).toHaveText(`Connect Google for ${CLIENT}`);
-        await expect(phone.getByText("This lets Trifecta send email from your Gmail and add events to your Google Calendar.")).toBeVisible();
+        await expect(phone.getByText("This lets Funding desk send email from your Gmail and add events to your Google Calendar.")).toBeVisible();
         await expect(phone.getByRole("main").getByRole("button")).toHaveCount(1); // the dev overlay's own button sits outside main
         await expect(phone.getByText(ownerEmail)).toHaveCount(0);
         await expect(phone).toHaveTitle("Connect your account");

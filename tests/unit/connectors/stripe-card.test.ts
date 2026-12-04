@@ -27,7 +27,7 @@ describe("the Stripe card", () => {
   test("says who charges the card fees and offers Connect Stripe to owners and admins", () => {
     const html = card(panel([]), "Stripe");
     expect(html).toContain("Not connected");
-    expect(html).toContain("Card fees are charged by Stripe to your Stripe account. Trifecta takes no fee.");
+    expect(html).toContain("Card fees are charged by Stripe to your Stripe account. This app takes no fee.");
     expect(html).toMatch(/<form[^>]*method="post"/);
     expect(html).toMatch(/<button[^>]*>Connect Stripe<\/button>/);
     expect(html).not.toMatch(/>Disconnect</); // nothing to disconnect yet

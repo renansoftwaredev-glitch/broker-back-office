@@ -55,7 +55,7 @@ const labels = (lane: Lane) => lane.shown.map((s) => s.label);
 
 test("the label is the spec's text, word for word", () =>
   expect(READINESS_LABEL).toBe(
-    "Trifecta readiness checklist. An internal Trifecta convention. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.",
+    "Readiness checklist. An internal convention of this app. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.",
   ));
 
 test("with every rule met, each lane is all ready and the lane text is N of M", () => {

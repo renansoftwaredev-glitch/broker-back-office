@@ -60,7 +60,7 @@ beforeAll(async () => {
   twilio = await startTwilioMock();
   fx = await Fixture.create(admin);
   owner = await fx.owner();
-  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${randomUUID().slice(0, 6)}`, pack_key: "ai-agency", pack_version: 1 }).select("id").single(), "make the client").id;
+  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Funding desk ${randomUUID().slice(0, 6)}`, pack_key: "ai-agency", pack_version: 1 }).select("id").single(), "make the client").id;
   await fx.ownAccount(clientId);
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
   expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull(); // Trifecta's agency, for this file

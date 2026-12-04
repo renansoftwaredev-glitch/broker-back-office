@@ -116,7 +116,7 @@ test("a client on an internal pack is marked as an own account and gets no plan"
 test("an admin's client on an internal pack is created, planSet is false, and only the refusal's code is logged", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   supabase.pack = { data: { definition: { internal: true } }, error: null };
-  supabase.planResult = { data: null, error: { code: "PL003", message: "Only an owner can mark an account as Trifecta's own." } };
+  supabase.planResult = { data: null, error: { code: "PL003", message: "Only an owner can mark an account as the platform's own." } };
   expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: false, outcome: "own" } });
   expect(calls("client_plan_set")).toHaveLength(0); // never falls back to a plan and its fee
   expect(log).toHaveBeenCalledOnce();

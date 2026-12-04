@@ -93,7 +93,7 @@ export function repeatPreview(p: PlanState, firstDue: string, amounts: { first: 
   const end =
     p.ends === "after" && count && count >= 2 ? `${count} invoices in all, the last due ${dayWords(issueDate(rule, count - 1))}.` : p.ends === "on" && p.endsOn ? `The last one is due on or before ${dayWords(p.endsOn)}.` : "It repeats until you stop it.";
   const couponWords = coupon ? (coupon.duration === "once" ? ` Coupon ${coupon.code} comes off the first one only.` : coupon.duration === "forever" ? ` Coupon ${coupon.code} comes off every one.` : ` Coupon ${coupon.code} comes off the ones due in its first ${coupon.duration_months} months.`) : "";
-  return { rows, words: `${end}${couponWords} Trifecta sends each one by email on its day.`, every: every(p) };
+  return { rows, words: `${end}${couponWords} Each one goes by email on its day.`, every: every(p) };
 }
 
 /** The plan in one sentence for the totals column (announced politely). */
@@ -107,7 +107,7 @@ export function planSummary(p: PlanState, totalCents: number, fromAcceptance = f
     if (fromAcceptance) return `If accepted, in ${rows.length} payments: ${formatMoney(first!.amount_cents)} due that day, ${then}, ${whole(p.everyDays)} days apart.`;
     return `In ${rows.length} payments: ${formatMoney(first!.amount_cents)} due ${dayWords(first!.due_on)}, ${then}.`;
   }
-  if (p.kind === "repeat") return `Repeats ${every(p)}. The first goes now; Trifecta sends the next ones.`;
+  if (p.kind === "repeat") return `Repeats ${every(p)}. The first goes now; the next ones go on their days.`;
   return null;
 }
 

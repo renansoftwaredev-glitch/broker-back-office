@@ -182,7 +182,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   PY003: "Disconnect Stripe from its card, so Stripe is told first.",
   PL001: "Not in your plan. This feature is off for this account.",
   PL002: "This month's allowance is used up. More come on the 1st, or sooner if the plan changes.",
-  PL003: "Only an owner can mark an account as Trifecta's own.",
+  PL003: "Only an owner can mark an account as the platform's own.",
   // the Conversations inbox (Task R4a-1): a conversation of a client the member does not reach, or one that does not exist (no oracle)
   CV001: "This conversation was not found. Open the inbox again.",
   // Send later (Task R4a-2): a scheduled message of a client the member does not reach, or one that does not exist (no oracle)
@@ -300,7 +300,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R6a-1 (lead engine spec rev 8): prospecting (OB001) and open map data (OB018) in Trifecta's own account only (EN434); the run
   // moves (OB002-OB005, worded under EN429); Texas off until registration or counsel (OB017, EN416).
   // OB006-OB009 are reserved (EN428 C30): never assigned, so do not use them.
-  OB001: "Prospecting runs only in Trifecta's own account.",
+  OB001: "Prospecting runs only in the platform's own account.",
   OB002: "This run cannot make that move. Reload to see where it is now.",
   OB003: "Clear Check these before starting the run.",
   OB004: "This run cannot start yet: it needs a postal address, a valid sequence and, for email, an outreach mailbox that passed its latest seed test.",
@@ -311,8 +311,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // left open.
   OB013: "This number asked not to be called.",
   OB016: "Sales calls to Texas need registration first.",
-  OB017: "Texas is off: prospecting in Texas needs Trifecta's Texas registration or counsel's written confirmation first.",
-  OB018: "Open map data is available to Trifecta's own account only.",
+  OB017: "Texas is off: prospecting in Texas needs the platform's Texas registration or counsel's written confirmation first.",
+  OB018: "Open map data is available to the platform's own account only.",
   OB019: "Sales calls into Florida wait for counsel's written answer.",
   OB021: "This number is on the national do-not-call list, so it is not called for sales. It can still be emailed.",
   OB022: "Sales calls to this area code wait for a do-not-call list downloaded in the last 31 days. An owner uploads it in Settings, Phone numbers.",
@@ -542,7 +542,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // C609: a demo prospect saved outside our own agency before C608 never goes live and starts no chat
   DM005: "The demo line is not available for this agency.",
   // C609: the page and Start, before anything is made, for an owner of any agency but our own (demo_line_open)
-  DM006: "The demo line is only for Trifecta's own agency, so it is not available for your agency.",
+  DM006: "The demo line is only for the platform's own agency, so it is not available for your agency.",
   // AIO-1 B3: every model door refuses while an owner or admin has turned AI off for the client
   AI001: AI_OFF_WORDS,
   // AIO-1 fix round 1, item 12: one AI job off (ai_run_begin, message_begin, ai_suggestion_store, receptionist_live); a door's own refusal

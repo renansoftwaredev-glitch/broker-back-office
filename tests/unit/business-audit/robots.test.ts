@@ -3,18 +3,18 @@ import { expect, test } from "vitest";
 import { crawlDelayMs, isAllowed, parseRobots, robotsFrom } from "@/lib/business-audit/robots";
 import { ROBOTS_MAX_BYTES } from "@/lib/business-audit/thresholds";
 
-test("robots: the TrifectaAuditBot group wins over *", () => {
-  const rules = parseRobots("User-agent: *\nDisallow: /\n\nUser-agent: TrifectaAuditBot\nAllow: /\n");
+test("robots: the SiteCheckBot group wins over *", () => {
+  const rules = parseRobots("User-agent: *\nDisallow: /\n\nUser-agent: SiteCheckBot\nAllow: /\n");
   expect(isAllowed(rules, "/")).toBe(true);
   expect(isAllowed(rules, "/pricing")).toBe(true);
   expect(isAllowed(rules, "/", "OtherBot")).toBe(false);
   // our group closes what * opens; the token matches in any case, and a version after it is ignored
-  const closed = parseRobots("User-agent: *\nAllow: /\n\nuser-agent: trifectaauditbot/1.0\ndisallow: /\n");
+  const closed = parseRobots("User-agent: *\nAllow: /\n\nuser-agent: sitecheckbot/1.0\ndisallow: /\n");
   expect(isAllowed(closed, "/")).toBe(false);
 });
 
 test("robots: groups with one user-agent are merged, and consecutive user-agent lines share their rules", () => {
-  const rules = parseRobots("User-agent: Googlebot\nUser-agent: TrifectaAuditBot\nDisallow: /a\n\nUser-agent: TrifectaAuditBot\nDisallow: /b\n");
+  const rules = parseRobots("User-agent: Googlebot\nUser-agent: SiteCheckBot\nDisallow: /a\n\nUser-agent: SiteCheckBot\nDisallow: /b\n");
   expect([isAllowed(rules, "/a"), isAllowed(rules, "/b"), isAllowed(rules, "/c"), isAllowed(rules, "/a", "Googlebot")]).toEqual([false, false, true, false]);
 });
 
@@ -62,7 +62,7 @@ test("robots: parsing stops at 500 KiB", () => {
 });
 
 test("robots: the crawl delay of the group that applies, in milliseconds, and the sitemaps listed", () => {
-  const rules = parseRobots("Sitemap: https://lumen.example/sitemap.xml\nUser-agent: *\nCrawl-delay: 2.5\n\nUser-agent: TrifectaAuditBot\nCrawl-delay: 4\nDisallow: /x\n");
+  const rules = parseRobots("Sitemap: https://lumen.example/sitemap.xml\nUser-agent: *\nCrawl-delay: 2.5\n\nUser-agent: SiteCheckBot\nCrawl-delay: 4\nDisallow: /x\n");
   expect(crawlDelayMs(rules)).toBe(4_000);
   expect(crawlDelayMs(rules, "OtherBot")).toBe(2_500);
   expect(crawlDelayMs(parseRobots("User-agent: *\nCrawl-delay: soon\n"))).toBe(0);

@@ -230,7 +230,7 @@ test("connect makes one Messaging Service in the client's account, even when pre
   account.services[0]!.use_inbound_webhook_on_number = true;
   expect((await connect(c, account)).ok).toBe(true);
   expect(account.services).toEqual([
-    { sid: expect.stringMatching(/^MG[0-9a-f]{32}$/), friendly_name: `Trifecta ${c}`, inbound_request_url: `${APP}/api/hooks/twilio/inbound`, use_inbound_webhook_on_number: false, numbers: [] },
+    { sid: expect.stringMatching(/^MG[0-9a-f]{32}$/), friendly_name: `Funding desk ${c}`, inbound_request_url: `${APP}/api/hooks/twilio/inbound`, use_inbound_webhook_on_number: false, numbers: [] },
   ]);
   expect(await settingsOf(c)).toEqual({ twilio_account_sid: account.sid, messaging_service_sid: account.services[0]!.sid, a2p_status: "not_started" });
 });
@@ -240,7 +240,7 @@ test("two clients on one Twilio account get one Messaging Service each", async (
   const [c1, c2] = [await client("Shared one"), await client("Shared two")];
   expect((await connect(c1, account)).ok).toBe(true);
   expect((await connect(c2, account)).ok).toBe(true);
-  expect(account.services.map((s) => s.friendly_name)).toEqual([`Trifecta ${c1}`, `Trifecta ${c2}`]);
+  expect(account.services.map((s) => s.friendly_name)).toEqual([`Funding desk ${c1}`, `Funding desk ${c2}`]);
   expect((await settingsOf(c1))!.messaging_service_sid).toBe(account.services[0]!.sid);
   expect((await settingsOf(c2))!.messaging_service_sid).toBe(account.services[1]!.sid);
 });
@@ -254,11 +254,11 @@ test("attaching ticked numbers adds only those numbers to the client's service",
   expect((await connect(c, account)).ok).toBe(true);
   const listed = await as(owner, () => listTwilioNumbers({ client_id: c }));
   // F2-O (EN963): each with where it is used and what one press does, and the service texts go through
-  const own = account.services.find((s) => s.friendly_name === `Trifecta ${c}`)!;
+  const own = account.services.find((s) => s.friendly_name === `Funding desk ${c}`)!;
   expect(listed).toEqual({
     ok: true,
     data: {
-      service: { sid: own.sid, name: `Trifecta ${c}`, shared: false, oneAddress: null },
+      service: { sid: own.sid, name: `Funding desk ${c}`, shared: false, oneAddress: null },
       gone: [],
       numbers: [
         { provider_ref: one.sid, e164: "+13125550201", name: "+13125550201", state: "free", where: null, action: "use" },
@@ -268,7 +268,7 @@ test("attaching ticked numbers adds only those numbers to the client's service",
     },
   });
   expect(await as(owner, () => attachTwilioNumbers({ client_id: c, provider_refs: [one.sid] }))).toEqual({ ok: true, data: { attached: ["+13125550201"], elsewhere: [] } });
-  const ours = account.services.find((s) => s.friendly_name === `Trifecta ${c}`)!;
+  const ours = account.services.find((s) => s.friendly_name === `Funding desk ${c}`)!;
   expect(ours.numbers).toEqual([one.sid]);
   expect(await numbersOf(c)).toEqual([{ e164: "+13125550201", provider_ref: one.sid, bought_in_app: false }]);
   // a number on another service stays where it is (21712); the same number again is already ours (21710)
@@ -704,7 +704,7 @@ test("connecting again after a Disconnect finds the client's own Messaging Servi
   expect(await numbersOf(clientId)).toEqual([]);
   expect((await connect(clientId, account)).ok).toBe(true);
   expect(account.services).toHaveLength(1); // the same "Trifecta <id>", not a second one
-  expect(account.services[0]).toMatchObject({ friendly_name: `Trifecta ${clientId}`, use_inbound_webhook_on_number: false, numbers: [number.sid] });
+  expect(account.services[0]).toMatchObject({ friendly_name: `Funding desk ${clientId}`, use_inbound_webhook_on_number: false, numbers: [number.sid] });
   expect((await settingsOf(clientId))!.messaging_service_sid).toBe(account.services[0]!.sid);
   // the number on it is the client's again, in Trifecta and on the card
   expect(await numbersOf(clientId)).toEqual([{ e164: number.phone_number, provider_ref: number.sid, bought_in_app: false }]);

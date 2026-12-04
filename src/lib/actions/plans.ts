@@ -75,7 +75,7 @@ export async function setClientPlan(input: {
   });
 }
 
-const internalSchema = z.object({ client_id: recordId(), internal: z.boolean({ error: "Choose whether this is Trifecta's own account" }) });
+const internalSchema = z.object({ client_id: recordId(), internal: z.boolean({ error: "Choose whether this is the platform's own account" }) });
 
 // Marks or unmarks Trifecta's own account: every module on, no caps (FR69). Only an owner may: an admin gets PL003 from the database, which
 // audits the change.

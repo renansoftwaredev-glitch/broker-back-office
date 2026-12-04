@@ -65,7 +65,7 @@ export default async function AuthorizationSettingsPage({ params }: PageProps<"/
                 <h3 id="authorization-fee-agreement" className="font-medium">
                   {agreement.title}
                 </h3>
-                <p className="meta">Trifecta&apos;s agreement, word for word. It cannot be edited here.</p>
+                <p className="meta">The fee agreement, word for word. It cannot be edited here.</p>
                 <Collapsible title="Read the agreement" flat>
                   <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{agreement.body}</p>
                 </Collapsible>

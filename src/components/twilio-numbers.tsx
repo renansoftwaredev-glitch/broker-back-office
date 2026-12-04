@@ -26,7 +26,7 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
 // Twilio account with its state in words, and one press for each: use a free number (the CRM's own Messaging Service), or, on a
 // registered service shared with GoHighLevel, move a number here and back. The Messaging Service texts go through, and a choice of
 // another; a shared one that sends every text to one address is said plainly. The Connections card links here (one list).
-export function TwilioAccountNumbers({ clientId }: { clientId: number }) {
+export function TwilioAccountNumbers({ clientId, serviceName }: { clientId: number; serviceName: string }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [view, setView] = useState<TwilioAccountView | null>(null);
@@ -168,8 +168,8 @@ export function TwilioAccountNumbers({ clientId }: { clientId: number }) {
                   )}
                 </li>
               ))}
-              {/* the CRM's own service, when the account no longer has one ("Trifecta <client id>" above is the CRM's own too) */}
-              {service?.shared && !services.some((row) => row.name === `Trifecta ${clientId}`) && (
+              {/* the CRM's own service, when the account no longer has one (serviceName, "<brand> <client id>", above is the CRM's own too) */}
+              {service?.shared && !services.some((row) => row.name === serviceName) && (
                 <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
                   <span>A new Messaging Service the CRM makes for this business</span>
                   <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void pick(null)}>

@@ -2,7 +2,7 @@
 // Later tasks add theirs here.
 
 // The reader's product token in robots.txt and its agent string (spec Decision 11).
-export const BOT_TOKEN = "TrifectaAuditBot";
+export const BOT_TOKEN = "SiteCheckBot";
 
 // [A] spec §14: a page is cut at 2 MB (a home page is rarely a tenth of that), 10 s per request, 15 pages an audit, a second between
 // requests to one site unless its Crawl-delay asks for more, and 3 redirects for a page.

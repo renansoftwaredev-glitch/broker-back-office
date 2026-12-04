@@ -213,8 +213,8 @@ export const PACK_HELP = {
   savedLists: "Ready-made filters on the client's Contacts page.",
   keepInMind: "Rules to check for this industry. They are reminders only: the CRM does not check them for you.",
   // FR33: on an internal pack's row, and after `page` on its own page
-  internal: "For Trifecta's own businesses, never offered to clients.",
+  internal: "For the platform's own businesses, never offered to clients.",
 } as const;
 
 // FR33: the badge on an internal pack
-export const INTERNAL_PACK_LABEL = "Internal — Trifecta only";
+export const INTERNAL_PACK_LABEL = "Internal — platform only";

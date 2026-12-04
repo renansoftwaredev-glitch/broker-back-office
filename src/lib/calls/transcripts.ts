@@ -14,6 +14,7 @@
 // transcript still queued or in progress leaves it requested (M-1); and the engine tick's sweep (I-1) fetches by SID what a callback never
 // brought and writes a summary an after() lost, so the webhook is only the fast path.
 import "server-only";
+import { getBrand } from "@/lib/brand";
 import type Anthropic from "@anthropic-ai/sdk";
 import { after } from "next/server";
 import { aiRun } from "@/lib/ai/run";
@@ -31,8 +32,7 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { SUMMARY_SWEEP_MINUTES, TRANSCRIPT_SWEEP_HOURS } from "./words";
 import { type Sentence, transcriptText } from "./transcript-text";
 
-export const SERVICE_NAME = "trifecta-call-transcripts"; // the Service's UniqueName in the client's account
-const FRIENDLY = "Trifecta call transcripts"; // what the client sees in their Twilio Console
+export const SERVICE_NAME = "crm-call-transcripts"; // the Service's UniqueName in the client's account
 const TRANSCRIPT = /^GT[0-9a-f]{32}$/;
 const SERVICE = /^[A-Z]{2}[0-9a-f]{32}$/; // its sid (the pages show no prefix for it)
 const DEADLINE_MS = 5_000; // [A] each request; the recording callback answers well inside Twilio's 15 seconds
@@ -65,10 +65,11 @@ async function transcriptService(auth: TwilioAuth): Promise<string> {
   const url = transcriptHookUrl();
   let service = await find();
   if (!service) {
+    const friendly = `${(await getBrand()).name} call transcripts`; // what the client sees in their Twilio Console (broker P0 Task 10)
     try {
       service = await twilioCall<ServiceAnswer>(auth, "intelligence", "/v2/Services", {
         method: "POST",
-        form: { UniqueName: SERVICE_NAME, FriendlyName: FRIENDLY, AutoTranscribe: "false", AutoRedaction: "true", LanguageCode: "en-US", WebhookUrl: url, WebhookHttpMethod: "POST" },
+        form: { UniqueName: SERVICE_NAME, FriendlyName: friendly, AutoTranscribe: "false", AutoRedaction: "true", LanguageCode: "en-US", WebhookUrl: url, WebhookHttpMethod: "POST" },
         deadline: soon(),
       });
     } catch (failure) {

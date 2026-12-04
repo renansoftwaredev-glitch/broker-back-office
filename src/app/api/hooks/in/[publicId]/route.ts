@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
-import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, sentKey, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { fitCustom, prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
@@ -138,7 +138,7 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   if (endpoint.auth_mode === "standard") {
     if (!verifyStandardWebhook(secret, headers, raw, Math.floor(Date.now() / 1000)).ok) return UNAUTHORIZED;
   } else if (endpoint.auth_mode === "header_key") {
-    if (!endpoint.header_name || !keyMatches(secret, headers.get(endpoint.header_name))) return UNAUTHORIZED;
+    if (!endpoint.header_name || !keyMatches(secret, sentKey(headers, endpoint.header_name))) return UNAUTHORIZED;
   } else if (endpoint.auth_mode === "payload_key") {
     if (!parse()) return INVALID_JSON_UNKEYED;
     const path = endpoint.payload_key_path ?? preset.payload_key_path;

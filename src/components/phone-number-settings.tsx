@@ -46,7 +46,7 @@ function CallsForm({ clientId, number, business, hipaa }: { clientId: number; nu
       }),
     );
     if (!done) return;
-    setStatus(done.voice_on ? `Saved. Calls to ${number.e164} come to Trifecta now.` : `Saved. Calls to ${number.e164} are not taken here.`);
+    setStatus(done.voice_on ? `Saved. Calls to ${number.e164} come to this app now.` : `Saved. Calls to ${number.e164} are not taken here.`);
     router.refresh();
   }
 

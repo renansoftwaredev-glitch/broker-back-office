@@ -62,7 +62,7 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard.getByRole("status").filter({ hasText: "Twilio connected." })).toBeVisible();
     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
     await expect(twilioCard.getByLabel("Auth Token")).toHaveValue(""); // never kept on the page
-    expect(account.services.map((s) => s.friendly_name)).toEqual([`Trifecta ${clientId}`]);
+    expect(account.services.map((s) => s.friendly_name)).toEqual([`Funding desk ${clientId}`]);
 
     // the account's numbers and a new one are on Settings, Phone numbers (Task R4b-4, F2-O): the card links there, with no list of its own
     await expect(twilioCard.getByRole("link", { name: "Manage phone numbers" })).toHaveAttribute("href", `/clients/${clientId}/settings/phone-numbers`);
@@ -81,10 +81,10 @@ test.describe.serial("twilio", () => {
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/phone-numbers$`));
     await hydrated(page);
     const inAccount = page.getByRole("region", { name: "In your Twilio account" });
-    await expect(inAccount).toContainText(`Texts go through the Messaging Service Trifecta ${clientId}.`);
+    await expect(inAccount).toContainText(`Texts go through the Messaging Service Funding desk ${clientId}.`);
     const numbers = inAccount.getByRole("list", { name: "Numbers in the Twilio account" });
     await expect(numbers).toContainText("+13125550188: free");
-    await expect(inAccount).toContainText("Texts to these numbers will come to Trifecta.");
+    await expect(inAccount).toContainText("Texts to these numbers will come to this app.");
     await numbers.getByRole("button", { name: "Use this number +13125550188" }).click();
     await expect(inAccount.getByRole("status").filter({ hasText: "In use here now: +13125550188." })).toBeVisible();
     await expect(numbers).toContainText("+13125550188: in use here");
@@ -103,7 +103,7 @@ test.describe.serial("twilio", () => {
     const twilioCard = card(page);
     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
     await expect(twilioCard).toContainText(BILLED);
-    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550188");
+    await expect(twilioCard).toContainText("Numbers texting through this app: +13125550188");
     await expect(changeButtons(twilioCard)).toHaveCount(0);
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
     await expect(page.getByLabel("Auth Token")).toHaveCount(0);
@@ -175,7 +175,7 @@ test.describe.serial("twilio", () => {
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(twilioCard.getByRole("status").filter({ hasText: "Twilio connected." })).toBeVisible();
     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
-    expect(account.services.map((s) => s.friendly_name)).toEqual([`Trifecta ${fundingId}`]);
+    expect(account.services.map((s) => s.friendly_name)).toEqual([`Funding desk ${fundingId}`]);
     await expect(page.getByLabel("Text through").locator("option")).toHaveText(["Twilio", "GoHighLevel"]);
     // fix round 2 (re-review I2; Ruling EN968): the team's own texts go too
     await expect(page.getByText("Funding texts are your team's own texts to people who agreed to texts, status updates and appointment reminders. Offers and amounts go by email.")).toBeVisible();
@@ -215,7 +215,7 @@ test.describe.serial("twilio", () => {
     await page.goto(`/clients/${fundingId}/settings/phone-numbers`);
     await hydrated(page);
     const inAccount = page.getByRole("region", { name: "In your Twilio account" });
-    await expect(inAccount).toContainText(`Texts go through the Messaging Service Trifecta ${fundingId}.`);
+    await expect(inAccount).toContainText(`Texts go through the Messaging Service Funding desk ${fundingId}.`);
     await inAccount.getByRole("button", { name: "Choose another Messaging Service" }).click();
     const services = inAccount.getByRole("list", { name: "Messaging Services in the Twilio account" });
     await expect(services).toContainText("GoHighLevel: A2P approved, 2 numbers");

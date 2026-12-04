@@ -233,7 +233,7 @@ export function OwnAccountForm({ clientId, internal }: { clientId: number; inter
       <h2 className="section-title">Own account</h2>
       <label className={row}>
         <input type="checkbox" name="internal" defaultChecked={internal} className={box} />
-        Trifecta&apos;s own business: everything on, no caps.
+        The platform&apos;s own business: everything on, no caps.
       </label>
       <p className="meta">Its plan, add-ons and AI add-on are kept and ignored while this is on.</p>
       <FormError id="internal-error" message={error} />

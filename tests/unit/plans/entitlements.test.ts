@@ -23,7 +23,7 @@ beforeEach(() => {
 test("the plan codes carry the spec's words", () => {
   expect(CODE_MESSAGES.PL001).toBe("Not in your plan. This feature is off for this account.");
   expect(CODE_MESSAGES.PL002).toBe("This month's allowance is used up. More come on the 1st, or sooner if the plan changes.");
-  expect(CODE_MESSAGES.PL003).toBe("Only an owner can mark an account as Trifecta's own.");
+  expect(CODE_MESSAGES.PL003).toBe("Only an owner can mark an account as the platform's own.");
   // a definer that raises one shows these words, never the database's
   expect(dbFailure({ code: "PL001", message: "Not in your plan." }, "save").result).toEqual({ ok: false, error: CODE_MESSAGES.PL001 });
   expect(dbFailure({ code: "PL003", message: "raw" }, "save").result).toEqual({ ok: false, error: CODE_MESSAGES.PL003 });

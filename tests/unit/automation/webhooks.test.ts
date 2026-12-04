@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, test } from "vitest";
-import { HOOK_LIMIT, hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { describe, expect, it, test } from "vitest";
+import { HOOK_LIMIT, hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, sentKey, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
 
 // Webhooks in (Task 11): Standard Webhooks signatures, the key modes, paths into a payload, and the mapping to an import row.
@@ -274,5 +274,18 @@ describe("hookBlocked and hookRefused (fix round 1, I1)", () => {
     expect(hookBlocked("addr-a", t + 60_000), "a new minute starts clean").toBe(false);
     hookRefused("addr-a", t + 60_000);
     expect(hookBlocked("addr-a", t + 60_001)).toBe(false);
+  });
+});
+
+// Broker P0 Task 10: the tool presets send the key in x-webhook-key; a sender set up with the old x-trifecta-key header still gets in.
+describe("sentKey", () => {
+  it("reads the endpoint's own header", () => {
+    expect(sentKey(new Headers({ "x-webhook-key": "k1" }), "x-webhook-key")).toBe("k1");
+    expect(sentKey(new Headers({ "x-api-key": "k2" }), "X-Api-Key")).toBe("k2");
+  });
+  it("takes the old x-trifecta-key for an x-webhook-key endpoint only", () => {
+    expect(sentKey(new Headers({ "x-trifecta-key": "old" }), "x-webhook-key")).toBe("old");
+    expect(sentKey(new Headers({ "x-trifecta-key": "old" }), "x-api-key")).toBeNull();
+    expect(sentKey(new Headers({ "x-webhook-key": "new", "x-trifecta-key": "old" }), "x-webhook-key")).toBe("new");
   });
 });

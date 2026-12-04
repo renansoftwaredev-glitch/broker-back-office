@@ -7,6 +7,7 @@
 // with what is left of the old pair deleted there; an app whose addresses no longer match APP_URL is updated (M-3). Disconnect deletes
 // both at Twilio when it can (removeVoiceApp); the database drops the secret with the connection either way. The pages are in task-r4b-2-report.md.
 import "server-only";
+import { getBrand } from "@/lib/brand";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DbError, ProviderError } from "@/lib/automation/errors";
@@ -16,7 +17,8 @@ import { browserAppUrls } from "./voice";
 
 export type VoiceApp = { api_key_sid: string; api_key_secret: string; app_sid: string };
 
-const FRIENDLY = "Trifecta calls in the browser"; // what the client sees in their Twilio Console
+// what the client sees in their Twilio Console (broker P0 Task 10: the broker's brand)
+const friendly = async () => `${(await getBrand()).name} calls in the browser`;
 const WAIT_MS = 500; // [A] while another request makes the pair
 const TRIES = 20; // [A] about 10 seconds, then the person is asked to try again
 const KEY = /^SK[0-9a-f]{32}$/;
@@ -68,13 +70,13 @@ async function remove(auth: TwilioAuth, pair: Partial<VoiceApp>, clientId: numbe
 }
 
 async function make(auth: TwilioAuth, clientId: number): Promise<VoiceApp> {
-  const key = await twilioCall<{ sid?: unknown; secret?: unknown }>(auth, "api", keyPath(auth), { method: "POST", form: { FriendlyName: FRIENDLY } });
+  const key = await twilioCall<{ sid?: unknown; secret?: unknown }>(auth, "api", keyPath(auth), { method: "POST", form: { FriendlyName: await friendly() } });
   if (typeof key.sid !== "string" || !KEY.test(key.sid) || typeof key.secret !== "string" || !key.secret) throw new ProviderError("TWILIO_ANSWER_INVALID", 201, true, null);
   try {
     const urls = browserAppUrls();
     const app = await twilioCall<{ sid?: unknown }>(auth, "api", appPath(auth), {
       method: "POST",
-      form: { FriendlyName: FRIENDLY, VoiceUrl: urls.voice, VoiceMethod: "POST", StatusCallback: urls.status, StatusCallbackMethod: "POST" },
+      form: { FriendlyName: await friendly(), VoiceUrl: urls.voice, VoiceMethod: "POST", StatusCallback: urls.status, StatusCallbackMethod: "POST" },
     });
     if (typeof app.sid !== "string" || !APP.test(app.sid)) throw new ProviderError("TWILIO_ANSWER_INVALID", 201, true, null);
     return { api_key_sid: key.sid, api_key_secret: key.secret, app_sid: app.sid };

@@ -159,7 +159,7 @@ test("connecting Authorize.net checks the keys, keeps them in Vault only, makes 
   const { data: secret } = await admin.rpc("connection_secret_read", { p_client_id: s.c, p_name: `conn_authorize_net_${s.c}` });
   expect(JSON.parse(secret!)).toEqual({ transactionKey: s.account.transactionKey, signatureKey: s.account.signatureKey });
   expect(JSON.stringify(await admin.from("connections").select("*").eq("client_id", s.c))).not.toContain(s.account.transactionKey);
-  expect(s.account.webhooks).toEqual([{ webhookId: expect.any(String), name: "Trifecta payments", url: `${APP}/api/hooks/authorizenet/${s.hookKey}`, eventTypes: [...ANET_EVENTS], status: "active" }]);
+  expect(s.account.webhooks).toEqual([{ webhookId: expect.any(String), name: "Funding desk payments", url: `${APP}/api/hooks/authorizenet/${s.hookKey}`, eventTypes: [...ANET_EVENTS], status: "active" }]);
   expect(s.hookKey).toMatch(/^[A-Za-z0-9_-]{32}$/); // Task 92 (C06): 24 random bytes, not the connection's number
   expect(ok(await admin.from("payment_settings").select("default_provider").eq("client_id", s.c).single(), "read the settings").default_provider).toBe("authorize_net");
   expect(apiCalls(s.account).map((r) => r.root)).toEqual(["authenticateTestRequest", "getUnsettledTransactionListRequest"]);

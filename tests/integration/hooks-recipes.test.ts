@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
-// Zapier, Make and n8n (Task 45): an endpoint made with the tool's preset takes the key in the x-trifecta-key header. The kick is mocked
+// Zapier, Make and n8n (Task 45): an endpoint made with the tool's preset takes the key in the x-webhook-key header. The kick is mocked
 // (it needs a Next.js request scope); the test runs the tick itself.
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
 
@@ -65,7 +65,7 @@ afterEach(async () => {
 test("a Zapier-style POST with the right header key creates a contact and starts speed-to-lead", async () => {
   const h = await toolHook("zapier");
   const { workflowId } = await publishWorkflow(fx, { id: h.clientId }, speedToLead("zapier")); // "Only leads from Zapier"
-  expect(await post(h.publicId, PRESETS.zapier!.sample, { "x-trifecta-key": h.secret })).toEqual({ status: 200, json: { ok: true } });
+  expect(await post(h.publicId, PRESETS.zapier!.sample, { "x-webhook-key": h.secret })).toEqual({ status: 200, json: { ok: true } });
   expect(kickEngine).toHaveBeenCalledTimes(1);
 
   const [contact, ...others] = ok(await admin.from("contacts").select("id, first_name, last_name, email, phone, source, imported_at").eq("client_id", h.clientId), "read contacts");
@@ -78,8 +78,8 @@ test("a Zapier-style POST with the right header key creates a contact and starts
   expect(ok(await admin.from("tasks").select("title").eq("client_id", h.clientId), "read tasks")).toEqual([{ title: "Call the new lead now" }]);
 
   // the same id again is one lead; a later lead keeps the first source (first touch)
-  expect(await post(h.publicId, PRESETS.zapier!.sample, { "x-trifecta-key": h.secret })).toEqual({ status: 200, json: { ok: true, duplicate: true } });
-  expect((await post(h.publicId, { ...PRESETS.zapier!.sample, id: "zap-1002", utm_source: "google" }, { "x-trifecta-key": h.secret })).status).toBe(200);
+  expect(await post(h.publicId, PRESETS.zapier!.sample, { "x-webhook-key": h.secret })).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+  expect((await post(h.publicId, { ...PRESETS.zapier!.sample, id: "zap-1002", utm_source: "google" }, { "x-webhook-key": h.secret })).status).toBe(200);
   expect(ok(await admin.from("contacts").select("source").eq("client_id", h.clientId), "read contacts")).toEqual([{ source: "facebook / paid_social / fall_tune_up" }]);
 });
 
@@ -93,7 +93,7 @@ test.each(["make", "n8n"] as const)("a %s lead with the header key is saved with
 test("a wrong or missing header key is refused", async () => {
   const h = await toolHook("zapier");
   const sample = PRESETS.zapier!.sample;
-  expect(await post(h.publicId, sample, { "x-trifecta-key": `${h.secret}x` })).toEqual({ status: 401, json: { error: "Unauthorized" } });
+  expect(await post(h.publicId, sample, { "x-webhook-key": `${h.secret}x` })).toEqual({ status: 401, json: { error: "Unauthorized" } });
   expect(await post(h.publicId, sample)).toEqual({ status: 401, json: { error: "Unauthorized" } });
   expect((await post(h.publicId, sample, { authorization: `Bearer ${h.secret}` })).status, "only the named header counts").toBe(401);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
@@ -106,7 +106,7 @@ test("a sender with the right key is never throttled: 121 good posts in a minute
   const h = await toolHook("make");
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-01T00:00:00Z")); // a minute of its own
   const statuses = new Set<number>();
-  for (let i = 0; i < 121; i++) statuses.add((await post(h.publicId, { id: `m-${i}`, email: `batch.${i}@example.com` }, { "x-trifecta-key": h.secret })).status);
+  for (let i = 0; i < 121; i++) statuses.add((await post(h.publicId, { id: `m-${i}`, email: `batch.${i}@example.com` }, { "x-webhook-key": h.secret })).status);
   expect([...statuses]).toEqual([200]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toHaveLength(121);
 });
@@ -115,10 +115,10 @@ test("past 120 refused posts in a minute an address answers 503 with Retry-After
   const h = await toolHook("n8n");
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2031-01-01T00:00:00Z"));
   const statuses: number[] = [];
-  for (let i = 0; i < 121; i++) statuses.push((await post(h.publicId, { id: `n-${i}` }, { "x-trifecta-key": "wrong" })).status);
+  for (let i = 0; i < 121; i++) statuses.push((await post(h.publicId, { id: `n-${i}` }, { "x-webhook-key": "wrong" })).status);
   expect(statuses.slice(0, 120).every((s) => s === 401)).toBe(true);
   expect(statuses[120]).toBe(503);
-  const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/json", "x-trifecta-key": h.secret }, body: JSON.stringify(PRESETS.n8n!.sample) });
+  const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/json", "x-webhook-key": h.secret }, body: JSON.stringify(PRESETS.n8n!.sample) });
   const blocked = await POST(request as never, { params: Promise.resolve({ publicId: h.publicId }) });
   expect([blocked.status, blocked.headers.get("retry-after")]).toEqual([503, "60"]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
@@ -130,17 +130,17 @@ test("400s after a good key are not counted: a keyed sender is never closed off 
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2032-01-01T00:00:00Z"));
   const statuses = new Set<number>();
   for (let i = 0; i < 121; i++) {
-    const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-trifecta-key": h.secret }, body: `first_name=Ann&n=${i}` });
+    const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-webhook-key": h.secret }, body: `first_name=Ann&n=${i}` });
     statuses.add((await POST(request as never, { params: Promise.resolve({ publicId: h.publicId }) })).status);
   }
   expect([...statuses]).toEqual([400]);
-  expect((await post(h.publicId, PRESETS.zapier!.sample, { "x-trifecta-key": h.secret })).status).toBe(200);
+  expect((await post(h.publicId, PRESETS.zapier!.sample, { "x-webhook-key": h.secret })).status).toBe(200);
 });
 
 // fix round 1, I3: a post whose names match nothing is refused in words, so the tool's test step shows it and the card never says "saved"
 test("a post with no name, email or phone answers 422 and the card says what to check", async () => {
   const h = await toolHook("zapier");
-  expect(await post(h.publicId, { id: "z-1", Name: "Maria", "Email Address": "maria@example.com" }, { "x-trifecta-key": h.secret })).toEqual({
+  expect(await post(h.publicId, { id: "z-1", Name: "Maria", "Email Address": "maria@example.com" }, { "x-webhook-key": h.secret })).toEqual({
     status: 422,
     json: { error: "No name, email or phone" },
   });
@@ -152,7 +152,7 @@ test("a post with no name, email or phone answers 422 and the card says what to 
 test("a tool's own test record with test true is saved, tagged test_lead and starts nothing (M5)", async () => {
   const h = await toolHook("zapier");
   const { workflowId } = await publishWorkflow(fx, { id: h.clientId }, speedToLead());
-  expect((await post(h.publicId, { ...PRESETS.zapier!.sample, test: "true" }, { "x-trifecta-key": h.secret })).status).toBe(200);
+  expect((await post(h.publicId, { ...PRESETS.zapier!.sample, test: "true" }, { "x-webhook-key": h.secret })).status).toBe(200);
   expect(ok(await admin.from("contacts").select("tags").eq("client_id", h.clientId), "read contacts")).toEqual([{ tags: ["test_lead"] }]);
   // fix round 2, N1: the card is told it was a test lead (202), so it never shows a live lead as saved
   expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(202);

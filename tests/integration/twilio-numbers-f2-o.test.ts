@@ -186,11 +186,11 @@ test("the account's numbers say where each one is used, and a free number is use
   const other = twilio.addNumber(account, "+13125550203", { friendly_name: "Old line" });
   account.services.push({ sid: `MG${hex()}`, friendly_name: "Old app", inbound_request_url: "https://old.example.test", use_inbound_webhook_on_number: true, numbers: [other.sid] });
   expect((await connect(c, account)).ok).toBe(true);
-  const ours = account.services.find((s) => s.friendly_name === `Trifecta ${c}`)!;
+  const ours = account.services.find((s) => s.friendly_name === `Funding desk ${c}`)!;
   expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toEqual({
     ok: true,
     data: {
-      service: { sid: ours.sid, name: `Trifecta ${c}`, shared: false, oneAddress: null },
+      service: { sid: ours.sid, name: `Funding desk ${c}`, shared: false, oneAddress: null },
       gone: [],
       numbers: [
         { provider_ref: free.sid, e164: "+13125550201", name: "+13125550201", state: "free", where: null, action: "use" },
@@ -335,14 +335,14 @@ test("an existing registered service is chosen without changing it, and its A2P 
   const c = await client("F2-O shared");
   const g = await ghlAccount(true, "IN_PROGRESS");
   expect((await connect(c, g.account)).ok).toBe(true);
-  const own = g.account.services.find((s) => s.friendly_name === `Trifecta ${c}`)!;
+  const own = g.account.services.find((s) => s.friendly_name === `Funding desk ${c}`)!;
   const kept = snapshot(g.service);
   expect(await as(owner, () => listTwilioServices({ client_id: c }))).toEqual({
     ok: true,
     data: {
       services: [
         { sid: g.service.sid, name: "GoHighLevel", a2p: "submitted", numbers: 2, current: false },
-        { sid: own.sid, name: `Trifecta ${c}`, a2p: "not_started", numbers: 0, current: true },
+        { sid: own.sid, name: `Funding desk ${c}`, a2p: "not_started", numbers: 0, current: true },
       ],
     },
   });

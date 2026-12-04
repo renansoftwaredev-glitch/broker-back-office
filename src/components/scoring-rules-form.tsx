@@ -61,7 +61,7 @@ function StartSuggested({ clientId }: { clientId: number }) {
         <Sparkles aria-hidden="true" className="mt-1 size-[18px] shrink-0 text-brand" />
         <div className="flex min-w-0 flex-col gap-1">
           <h2 id="scoring-start-title" className="section-title">Start scoring with one click</h2>
-          <p className="meta max-w-prose">{SUGGESTED_WORDS}. These are Trifecta&apos;s starting points; change them any time.</p>
+          <p className="meta max-w-prose">{SUGGESTED_WORDS}. These are suggested starting points; change them any time.</p>
         </div>
       </div>
       <div>

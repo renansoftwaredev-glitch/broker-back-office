@@ -155,7 +155,7 @@ test("an owner marks an account as Trifecta's own", async () => {
 });
 
 test("an admin marking an own account gets the owner message", async () => {
-  fake.fail("rpc.client_internal_set", { code: "PL003", message: "Only an owner can mark an account as Trifecta's own." });
+  fake.fail("rpc.client_internal_set", { code: "PL003", message: "Only an owner can mark an account as the platform's own." });
   expect(await setClientInternal({ client_id: 7, internal: true })).toEqual({ ok: false, error: CODE_MESSAGES.PL003 });
   expect(revalidate).not.toHaveBeenCalled();
 });

@@ -78,12 +78,12 @@ test.describe.serial("calls", () => {
     await inAccount.getByRole("button", { name: "Use this number +13125550188" }).click();
     await expect(inAccount.getByRole("status").filter({ hasText: "In use here now: +13125550188." })).toBeVisible();
     const calls = await numberCalls(page, false);
-    await expect(calls).toContainText("Calls to this number will come to Trifecta. Whatever answered them before stops.");
+    await expect(calls).toContainText("Calls to this number will come to this app. Whatever answered them before stops.");
     await calls.getByLabel("Take calls here").check();
     await calls.getByLabel("Forward to, number 1").fill("+13125550100");
     await expect(calls.getByLabel("Voicemail greeting")).toHaveValue("");
     await calls.getByRole("button", { name: "Save call settings" }).click();
-    await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to Trifecta now." })).toBeVisible();
+    await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to this app now." })).toBeVisible();
     expect(number.voice_url).toMatch(/\/api\/hooks\/twilio\/voice\/in$/);
     expect(number.status_callback).toMatch(/\/api\/hooks\/twilio\/voice\/status$/);
 
@@ -106,7 +106,7 @@ test.describe.serial("calls", () => {
     await expect(calls).toContainText("Write what callers hear first, or turn recording off.");
     await calls.getByLabel("What callers hear first").fill("This call may be recorded.");
     await calls.getByRole("button", { name: "Save call settings" }).click();
-    await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to Trifecta now." })).toBeVisible();
+    await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to this app now." })).toBeVisible();
     await page.reload();
     await hydrated(page);
     const group = await numberCalls(page, false);

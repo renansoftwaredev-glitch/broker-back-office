@@ -50,7 +50,7 @@ export const OFFER_HELP = {
     "The flat monthly price per location of a module sold to one client on its own, and its one-time setup fee. The monthly price is added to that client's fee when the fee follows the plan.",
   services: "Work we do rather than a feature we switch on. Billed by hand.",
   aiAddon:
-    "Sold like GoHighLevel's AI add-on: a flat monthly price per location, with a fair-use cap per location each month instead of a charge per use. Trifecta's own accounts are never capped.",
+    "Sold like GoHighLevel's AI add-on: a flat monthly price per location, with a fair-use cap per location each month instead of a charge per use. The platform's own accounts are never capped.",
 } as const;
 
 // "497.00": cents as the text a form field shows.

@@ -150,7 +150,7 @@ test.describe.serial("the 120-day watch on a closed business funding file", () =
     await open(`/clients/${clientId}/opportunities/${deals.fee}`);
     // EN921 (I1): the fee's next step after the watch's line (the owner holds the money grant)
     await expect(headline()).toHaveText(
-      new RegExp(`^Closed: Changed Mind\\. Funded with Example Capital \\(Demo\\) on ${dayWords(today)}: fee line made\\. Bill the \\$5,000 fee in FastAppPros next: due [A-Z][a-z]{2} \\d{1,2}, \\d{4}\\.$`),
+      new RegExp(`^Closed: Changed Mind\\. Funded with Example Capital \\(Demo\\) on ${dayWords(today)}: fee line made\\. Bill the \\$5,000 fee in your invoicing tool next: due [A-Z][a-z]{2} \\d{1,2}, \\d{4}\\.$`),
     );
     await expect(page.getByRole("link", { name: "Record the bill you sent" })).toBeVisible(); // the fee's own path (F2-A)
     // EN921 (M2): the sixth phase says who funded it, not "Not funded yet"; F2-M (EN956 2): named Funded, as on every lost file

@@ -66,16 +66,16 @@ test("a redirect to another domain is not the business's site", { timeout: 20_00
   expect(site.asked.some((a) => a.url.includes("leads-hub.example"))).toBe(false); // never followed
 });
 
-test("a 403 site is phone-only: asked once, as TrifectaAuditBot, never again under another name", { timeout: 20_000 }, async () => {
+test("a 403 site is phone-only: asked once, as SiteCheckBot, never again under another name", { timeout: 20_000 }, async () => {
   robots("https://cool-breeze.example");
   site.pages.set("https://cool-breeze.example/", { status: 403, headers: { "content-type": "text/html" }, body: "<p>Forbidden</p>" });
   expect(await prescreen("https://cool-breeze.example/", reader(), dns)).toEqual({ ok: false, reason: "http", phoneOnly: true });
   expect(site.asked.map((a) => a.url)).toEqual(["https://cool-breeze.example/robots.txt", "https://cool-breeze.example/"]);
-  expect(agents()).toEqual(new Set(["TrifectaAuditBot"]));
+  expect(agents()).toEqual(new Set(["SiteCheckBot"]));
 });
 
 test("robots.txt closing the site is phone-only too; a domain that does not resolve is asked nothing", { timeout: 20_000 }, async () => {
-  robots("https://closed-air.example", "User-agent: TrifectaAuditBot\nDisallow: /\n");
+  robots("https://closed-air.example", "User-agent: SiteCheckBot\nDisallow: /\n");
   expect(await prescreen("https://closed-air.example/", reader(), dns)).toEqual({ ok: false, reason: "robots", phoneOnly: true });
   expect(site.asked.map((a) => a.url)).toEqual(["https://closed-air.example/robots.txt"]);
   site.asked.length = 0;
@@ -112,7 +112,7 @@ test("an own site: the privacy page is read and its notice refuses; then the lig
       "billing@harbor-group.example"]);
     expect(await hasMx("harbor-air.example", dns)).toBe(true);
     expect(await hasMx("harbor-group.example", dns)).toBe(false);
-    expect(agents()).toEqual(new Set(["TrifectaAuditBot"]));
+    expect(agents()).toEqual(new Set(["SiteCheckBot"]));
 
     // the light audit, later, on its own reader (one per worker run)
     site.asked.length = 0;

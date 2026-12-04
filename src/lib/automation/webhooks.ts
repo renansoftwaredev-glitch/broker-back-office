@@ -237,9 +237,16 @@ export type Preset = {
 };
 
 // Zapier, Make and n8n (Task 45): their webhooks can set a header but not sign (Zapier) or not easily sign the Standard Webhooks way (Make,
-// n8n), so the key comes in x-trifecta-key, never in the address (spec §6). `message` is kept in a custom field with that key, if the client
+// n8n), so the key comes in x-webhook-key, never in the address (spec §6). `message` is kept in a custom field with that key, if the client
 // has one. A tool's test step sends a real record; `test` set to true marks it as a test lead (M5).
-const HEADER_KEY = "x-trifecta-key";
+const HEADER_KEY = "x-webhook-key";
+// Broker P0 Task 10: the header's old name, still taken from a sender set up with it; no screen shows it.
+const OLD_HEADER_KEY = "x-trifecta-key";
+
+/** The key a header_key endpoint was sent: its own header, or for an x-webhook-key endpoint the old x-trifecta-key. */
+export function sentKey(headers: Headers, headerName: string): string | null {
+  return headers.get(headerName) ?? (headerName.toLowerCase() === HEADER_KEY ? headers.get(OLD_HEADER_KEY) : null);
+}
 const toolPreset = (label: string, sample: Record<string, unknown>): Preset => ({
   label,
   auth_mode: "header_key",
@@ -307,7 +314,7 @@ export const PRESETS: Record<string, Preset> = {
       api_version: "1.0",
       form_id: 40000000001,
       campaign_id: 12345678901,
-      google_key: "the key from Trifecta",
+      google_key: "the key from this app",
       is_test: false,
       gcl_id: "EAIaIQobChMI-sample",
       user_column_data: [

@@ -6,6 +6,7 @@
 // live transaction status (rows 39-43) and sent at most once (row 46: there is no idempotency key). The keys come from Vault for one call
 // and never go into an error or a log; card data never reaches Trifecta (only the masked last four, read for a refund, row 42).
 import "server-only";
+import { getBrand } from "@/lib/brand";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
 import { classify, DbError, ProviderError } from "@/lib/automation/errors";
@@ -139,7 +140,6 @@ function parseKeys(secret: unknown): { transactionKey: string; signatureKey: str
 // ---------------------------------------------------------------- the webhook in the client's account (rows 25-28, 36)
 
 type Webhook = { webhookId?: unknown; url?: unknown; status?: unknown; eventTypes?: unknown };
-const WEBHOOK_NAME = "Trifecta payments";
 
 /**
  * The webhook to `url` in the client's account: made, or switched back on with our events when it is there already (row 36). What it
@@ -151,7 +151,8 @@ export async function ensureAnetWebhook(creds: AnetCredentials, url: string): Pr
   const found = (Array.isArray(list) ? list : []).slice(0, 100).find((w) => w.url === url);
   const events = [...ANET_EVENTS];
   if (!found) {
-    await restCall(creds, "POST", "/webhooks", { name: WEBHOOK_NAME, url, eventTypes: events, status: "active" });
+    const name = `${(await getBrand()).name} payments`; // what the merchant sees in Authorize.net (broker P0 Task 10)
+    await restCall(creds, "POST", "/webhooks", { name, url, eventTypes: events, status: "active" });
     return "made";
   }
   const same = Array.isArray(found.eventTypes) && events.every((e) => (found.eventTypes as unknown[]).includes(e));

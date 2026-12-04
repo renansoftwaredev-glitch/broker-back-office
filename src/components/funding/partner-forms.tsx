@@ -679,7 +679,7 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
       </form>
       <div className="flex flex-col items-start gap-2 border-t pt-4">
         <p className="text-sm text-muted-foreground">
-          No templates yet? Add Trifecta&apos;s starter agreements (with and without commission) and W-9. They are placeholders: have your lawyer review them
+          No templates yet? Add the starter agreements (with and without commission) and W-9. They are placeholders: have your lawyer review them
           before you send them.
         </p>
         <Button type="button" variant="outline" disabled={starter.busy} onClick={addStarter}>

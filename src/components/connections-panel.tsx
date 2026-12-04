@@ -221,7 +221,7 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
           {webhookInactive(card, connection) && <p className="text-sm">{ANET_WEBHOOK_INACTIVE_WORDS}</p>}
           {card.billedBy && <p className="meta">{card.billedBy}</p>}
           {card.outsideWait && <p className="meta">{card.outsideWait}</p>}
-          {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
+          {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through this app: {facts.numbers.join(", ")}</p>}
           {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
           {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
           {card.key === "twilio" && !isStatusOnly(facts.packKey ?? null) && <p className="meta">{textBackLine(facts.business ?? "")}</p>}

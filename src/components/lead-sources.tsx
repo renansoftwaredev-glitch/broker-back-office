@@ -52,13 +52,13 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     title: "Zapier",
     into: "your Zap",
     does: "Send leads from any of Zapier's apps: forms, ads, spreadsheets.",
-    note: "Webhooks by Zapier needs a paid Zapier plan. Zapier bills you for it, not Trifecta.",
+    note: "Webhooks by Zapier needs a paid Zapier plan. Zapier bills you for it, not us.",
     where: "In Zapier",
     steps: [
       <>Add an action step: {b("Webhooks by Zapier")}, event {b("POST")}.</>,
       <>Paste the address into {b("URL")} and set {b("Payload Type")} to {b("JSON")}.</>,
       <>Under {b("Data")}, add {names}, and map each to your form&apos;s answer.</>,
-      <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value. Never put the key in the address.</>,
+      <>Under {b("Headers")}, add {code("x-webhook-key")} with your key as its value. Never put the key in the address.</>,
       <>Press {b("Test step")}. {realLead} The status below changes within a few seconds.</>,
     ],
     waiting: "Press “Test step” in Zapier.",
@@ -70,11 +70,11 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     title: "Make",
     into: "your scenario",
     does: "Send leads from a Make scenario with its HTTP module.",
-    note: "Make bills you for its own plan, not Trifecta.",
+    note: "Make bills you for its own plan, not us.",
     where: "In Make",
     steps: [
       <>Add the module {b("HTTP")}, then {b("Make a request")}. Paste the address into {b("URL")} and choose {b("POST")}.</>,
-      <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value.</>,
+      <>Under {b("Headers")}, add {code("x-webhook-key")} with your key as its value.</>,
       <>Set {b("Body content type")} to {b("application/json")} and send {names}.</>,
       <>
         In the scenario settings, turn on {b("Store incomplete executions")}, then add a {b("Break")} error handler to the HTTP module. Make
@@ -91,11 +91,11 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     title: "n8n",
     into: "your n8n workflow",
     does: "Send leads from an n8n workflow with its HTTP Request node.",
-    note: "Trifecta does not run n8n for you; your n8n plan or server does.",
+    note: "We do not run n8n for you; your n8n plan or server does.",
     where: "In n8n",
     steps: [
       <>Add an {b("HTTP Request")} node. Choose {b("POST")} and paste the address into {b("URL")}.</>,
-      <>Turn on {b("Send Headers")}: name {code("x-trifecta-key")}, value your key.</>,
+      <>Turn on {b("Send Headers")}: name {code("x-webhook-key")}, value your key.</>,
       <>Turn on {b("Send Body")} as {b("JSON")} with {names}.</>,
       <>Press {b("Execute step")}. {realLead} The status below changes within a few seconds.</>,
     ],

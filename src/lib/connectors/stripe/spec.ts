@@ -50,7 +50,7 @@ export function stripeAddon(subscription: Stripe.Subscription): AiAddon | null {
 // The billing form (agency owners and admins): the client's AI add-on as Stripe has it, in words. The prices are Renan's Stripe data,
 // never written here.
 export const addonWords = (addon: AiAddon | null): string => (addon === "unlimited" ? "AI add-on: Unlimited" : addon === "growth" ? "AI add-on: Growth" : "No AI add-on");
-export const PROVIDERS_LINE = "Texts, calls and emails are billed to the client by its own providers, not by Trifecta.";
+export const PROVIDERS_LINE = "Texts, calls and emails are billed to the client by its own providers, not by this app.";
 
 // A Stripe customer id as the billing form takes it.
 export const CUSTOMER_ID = /^cus_[A-Za-z0-9]{1,250}$/;
@@ -109,9 +109,9 @@ export const stripeCard: ConnectorCard = {
   does: "Takes card payments for this client's invoices and payment links on the client's own Stripe account.",
   // verify row 3: an account another platform controls cannot be connected; Stripe then asks for a new account
   outsideWait: "First: a Stripe account of the client's own. If another app made that account, Stripe asks you to make a new one here.",
-  billedBy: "Card fees are charged by Stripe to your Stripe account. Trifecta takes no fee.",
+  billedBy: "Card fees are charged by Stripe to your Stripe account. This app takes no fee.",
   hiddenForPacks: ["funding", "credit-repair"], // EN3, A7: PY001
-  afterDisconnect: "Disconnected. To remove Trifecta completely, check the connected apps in your Stripe dashboard.",
+  afterDisconnect: "Disconnected. To remove this app completely, check the connected apps in your Stripe dashboard.",
 };
 
 // The card's status for a connection Stripe stopped (account.application.deauthorized), or a disconnect that did not finish.

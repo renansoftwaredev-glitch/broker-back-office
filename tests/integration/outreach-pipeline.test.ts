@@ -133,7 +133,7 @@ beforeAll(async () => {
   site = await startSiteMock();
   fx = await Fixture.create(admin);
   owner = await fx.owner();
-  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${stamp}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
+  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Funding desk ${stamp}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
     .select("id").single(), "make the client").id;
   await fx.ownAccount(clientId);
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
@@ -182,7 +182,7 @@ test("a Tampa fixture day produces finished leads with facts and a light audit e
   // review m9: the finder and the light audit read each site through one reader: its robots.txt asked once, never under another name
   expect(site.asked.filter((a) => a.url === "https://www.coolbreeze-ac.example/robots.txt")).toHaveLength(1);
   expect(site.asked.filter((a) => a.url.startsWith("https://woodlawnplumbing.example")).map((a) => a.url)).toEqual(["https://woodlawnplumbing.example/robots.txt", "https://woodlawnplumbing.example/"]);
-  expect(new Set(site.asked.map((a) => a.agent.split("/")[0]))).toEqual(new Set(["TrifectaAuditBot"]));
+  expect(new Set(site.asked.map((a) => a.agent.split("/")[0]))).toEqual(new Set(["SiteCheckBot"]));
 
   // the speed checks, then the verdicts; Cool Breeze's findings are made 40 days old first, so it is checked again before it can finish
   await worker();

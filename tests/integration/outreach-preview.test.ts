@@ -73,7 +73,7 @@ const count = (sql: string) => Number((superuserQuery(sql) as { n: number }[])[0
 beforeAll(async () => {
   site = await startSiteMock();
   fx = await Fixture.create(admin);
-  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${stamp}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
+  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Funding desk ${stamp}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
     .select("id").single(), "make the client").id;
   await fx.ownAccount(clientId);
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;

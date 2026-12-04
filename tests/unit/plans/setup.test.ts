@@ -300,7 +300,7 @@ test("newClientNotice shows the plan notice only for a client with no plan that 
   expect(newClientNotice("plan", { plan_key: "growth", internal: true })).toBeNull();
 });
 test("newClientNotice shows the own-account notice only while the client is not an own account", () => {
-  const own = "The client was created. An owner must mark it as Trifecta's own account here.";
+  const own = "The client was created. An owner must mark it as the platform's own account here.";
   expect(newClientNotice("own", { plan_key: null, internal: false })).toBe(own);
   expect(newClientNotice("own", { plan_key: "starter", internal: false })).toBe(own); // a plan set by hand does not mark it
   expect(newClientNotice("own", { plan_key: null, internal: true })).toBeNull(); // an owner marked it since

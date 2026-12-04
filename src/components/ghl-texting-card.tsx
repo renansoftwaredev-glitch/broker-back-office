@@ -155,7 +155,7 @@ function ConfirmA2p({ clientId, approved }: { clientId: number; approved: boolea
         <input type="checkbox" name="ghl_a2p" defaultChecked={approved} className={`${box} mt-0.5`} aria-describedby="ghl_a2p-hint" />
         <span>
           This client&apos;s own GoHighLevel account shows an approved texting campaign
-          <span id="ghl_a2p-hint" className="block text-muted-foreground">{A2P_CONFIRM_WORDS} Trifecta&apos;s own approval does not count.</span>
+          <span id="ghl_a2p-hint" className="block text-muted-foreground">{A2P_CONFIRM_WORDS} This app&apos;s own approval does not count.</span>
         </span>
       </label>
       <div>

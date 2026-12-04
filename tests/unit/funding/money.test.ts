@@ -208,7 +208,7 @@ test("F2-A: every fee word passes the claims check", () => {
     feeMeaning(line),
   ];
   for (const words of all) expect(claimProblems(words), words).toEqual([]);
-  expect(FEE_WORDS.addLateQuestion(7500, "Brightline")).toBe("Add a $75 late fee to what Brightline owes? Bill it in FastAppPros too.");
+  expect(FEE_WORDS.addLateQuestion(7500, "Brightline")).toBe("Add a $75 late fee to what Brightline owes? Bill it in your invoicing tool too.");
   expect(FEE_WORDS.lateWarning(7500)).toBe("A $75 late fee is not added yet. Add it first, or it will not be charged.");
   // fix round 1 (EN894, I2 and minor 5)
   expect(FEE_WORDS.lateAddedOwed(602_500)).toBe("Late fee added. $6,025 is owed now. Save the payment to record it.");

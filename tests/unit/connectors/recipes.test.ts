@@ -24,7 +24,7 @@ test.each(TOOLS)("each preset maps the sample payload in recipes.md: %s", (title
   const [sample, ...more] = leadBlocks(title);
   expect(more, "one lead sample per tool").toEqual([]);
   expect(sample).toEqual(preset.sample);
-  expect(preset).toMatchObject({ auth_mode: "header_key", header_name: "x-trifecta-key", id_path: "id" });
+  expect(preset).toMatchObject({ auth_mode: "header_key", header_name: "x-webhook-key", id_path: "id" });
   expect(mappingSchema.safeParse(preset.mapping).success).toBe(true);
   expect(mapPayload(preset.mapping, sample).warnings).toEqual([]);
 });
@@ -81,5 +81,5 @@ test("the Google Ads preset maps the sample lead in recipes.md, keyed in the pay
 
 test("the doc never puts a key in an address", () => {
   expect(doc).not.toMatch(/[?&](key|token|secret)=/i);
-  expect(doc).toContain("x-trifecta-key");
+  expect(doc).toContain("x-webhook-key");
 });

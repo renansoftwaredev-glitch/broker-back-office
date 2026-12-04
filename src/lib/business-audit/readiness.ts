@@ -96,7 +96,7 @@ export const READINESS_WORDS = {
   formula: `Your hours a week × 52 ÷ 12 × our assumed share of ${pct(LOW)} to ${pct(HIGH)}, × your wage (or the national median wage for the closest job, BLS, May 2025); by day 90, once texting is approved; our build estimates.`,
   // AR-4a, R1-N1 (C364): the hours shown with no money line (its low end under $10, M3) name no wage
   formula_hours: `Your hours a week × 52 ÷ 12 × our assumed share of ${pct(LOW)} to ${pct(HIGH)}; by day 90, once texting is approved; our build estimates.`,
-  label: (date: string) => `A Trifecta checklist of your answers and what we saw on ${date}. It is not a score of your business and not a prediction of results.`,
+  label: (date: string) => `A checklist of your answers and what we saw on ${date}. It is not a score of your business and not a prediction of results.`,
   sheets: "Some workflows are built for your business after you sign; your proposal states the build time for each.",
   we_build: "We build and run the work this plan names. This page is how we would start.",
   not_a_promise: "Not a promise.",

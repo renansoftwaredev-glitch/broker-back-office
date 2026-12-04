@@ -1507,7 +1507,7 @@ describe("demoReadiness", () => {
 
   // lane 1's receptionist may ship first (MODULES.ai_agents live builds B1): the three windows each still hold a line
   test("with the receptionist built, page 2 still has a line in each of the three windows and the groundwork", () => {
-    const p = build({ ...MODULES, ai_agents: { ...MODULES.ai_agents, status: "live", delivered_on: "trifecta", evidence: "src/lib/receptionist" } }).report!.readiness!;
+    const p = build({ ...MODULES, ai_agents: { ...MODULES.ai_agents, status: "live", delivered_on: "platform", evidence: "src/lib/receptionist" } }).report!.readiness!;
     for (const key of ["first_30", "days_31_60", "days_61_90"] as const) expect(p.windows.find((w) => w.key === key)!.lines.length, key).toBeGreaterThan(0);
     expect(p.groundwork.lines.length).toBeGreaterThan(0);
   });

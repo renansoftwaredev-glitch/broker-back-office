@@ -382,7 +382,7 @@ export const REASON_TEXT: Record<string, string> = {
   MISSING_HEADERS: "the webhook came without its signature",
   // Trifecta's own Stripe account (Task 25): the agency's dunning step and the proposal's setup-fee link
   STRIPE_NETWORK: "Stripe could not be reached",
-  STRIPE_NOT_SET_UP: "card payments through Trifecta's Stripe account are not set up yet",
+  STRIPE_NOT_SET_UP: "card payments through the platform's Stripe account are not set up yet",
   // Task 89: a test-only base-URL override set in production; the connector refuses rather than call a mock
   TEST_OVERRIDE_IN_PRODUCTION: "a test-only setting is on in production, so this provider was not called; whoever runs the app must remove it",
   STRIPE_NO_INVOICE: "this run has no failed Stripe invoice to send (it must start from Agency subscription payment failed)",

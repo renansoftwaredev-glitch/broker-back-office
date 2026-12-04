@@ -85,7 +85,7 @@ export function feeNotes(type: BrandType): string[] {
     ...(type === "low_volume_standard" ? ["The monthly figure is Twilio's Low Volume Mixed use case. A standard use case costs $10 a month."] : []),
     "The monthly fee starts when the campaign is approved.",
     "Up to three brand resubmissions are free. Editing and resubmitting a rejected campaign is free; deleting it and making a new one costs a new $15.",
-    "Trifecta never pays or marks up these fees: Twilio bills your Twilio account.",
+    "This app never pays or marks up these fees: Twilio bills your Twilio account.",
   ];
 }
 
@@ -645,7 +645,7 @@ export const STEP_WORDS: Record<A2pStep, { name: string; sid: string }> = {
 export type StepGuide = { title: string; link: string; does: string[]; values: { label: string; value: string }[] };
 
 /** What the owner does in the Console for one step, with each value from the form to copy (empty values left out). */
-export function stepGuide(step: A2pStep, d: A2pDraft, ctx: { clientId: number; serviceSid: string | null; resubmit?: boolean }): StepGuide {
+export function stepGuide(step: A2pStep, d: A2pDraft, ctx: { clientId: number; serviceName: string; serviceSid: string | null; resubmit?: boolean }): StepGuide {
   const sole = d.brand_type === "sole_proprietor";
   const yes = (v: boolean | string | undefined) => (v === true || v === "yes" ? "Yes" : v === false || v === "no" ? "No" : "");
   const pick = (fields: A2pField[]) => fields.map((f) => ({ label: A2P_LABELS[f], value: String(d[f] ?? "").trim() }));
@@ -693,12 +693,12 @@ export function stepGuide(step: A2pStep, d: A2pDraft, ctx: { clientId: number; s
       title,
       link,
       does: [
-        "Your texts go out through the Messaging Service Trifecta made in your Twilio account. When you make the campaign, choose this service.",
+        "Your texts go out through the Messaging Service this app made in your Twilio account. When you make the campaign, choose this service.",
         sole ? "A sole-proprietor registration texts from exactly one number: the service must hold exactly one." : "The service must hold at least one of your numbers before the campaign is made.",
         "Paste the service's SID below to confirm, and press I did this.",
       ],
       values: keep([
-        { label: "Messaging Service name", value: `Trifecta ${ctx.clientId}` },
+        { label: "Messaging Service name", value: ctx.serviceName },
         { label: "Messaging Service SID", value: ctx.serviceSid ?? "" },
       ]),
     };

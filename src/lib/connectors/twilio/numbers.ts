@@ -2,6 +2,7 @@
 // API: Messaging Services (rows 22-32), IncomingPhoneNumbers (33-37), AvailablePhoneNumbers Local and the Pricing API (38-42).
 import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
+import { getBrand } from "@/lib/brand";
 import type { TwilioNumber } from "./spec";
 import { type TwilioAuth, twilioCall } from "./client";
 
@@ -20,6 +21,9 @@ const MAX_SERVICES = 100;
  * own SMS address no longer overrides it (row 24: UseInboundWebhookOnNumber=false), so replies and STOP reach Trifecta. Each text sets its
  * own status address, so the service has none.
  */
+/** Broker P0 Task 10: the name of the Messaging Service the app makes for a client, which the client sees in its Twilio Console. */
+export const twilioServiceName = (brandName: string, clientId: number): string => `${brandName} ${clientId}`;
+
 export async function ensureService(auth: TwilioAuth, clientId: number, storedSid: string | null, inboundUrl: string): Promise<string> {
   const settings = { InboundRequestUrl: inboundUrl, InboundMethod: "POST", UseInboundWebhookOnNumber: "false" };
   const reuse = async (sid: string): Promise<boolean> => {
@@ -32,7 +36,7 @@ export async function ensureService(auth: TwilioAuth, clientId: number, storedSi
     }
   };
   if (storedSid && /^MG[0-9a-f]{32}$/.test(storedSid) && (await reuse(storedSid))) return storedSid;
-  const name = `Trifecta ${clientId}`;
+  const name = twilioServiceName((await getBrand()).name, clientId);
   // ponytail: one page of 1000 services; an account with more could miss its own and get a second "Trifecta <id>"
   const { services = [] } = await twilioCall<{ services?: Service[] }>(auth, "messaging", "/v1/Services", { query: PAGE });
   const named = services.find((service) => service.friendly_name === name && /^MG[0-9a-f]{32}$/.test(service.sid));

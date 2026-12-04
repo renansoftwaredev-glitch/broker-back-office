@@ -161,8 +161,8 @@ describe("the sentence and its actions, one row at a time", () => {
       said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: { ...FEE, ...over }, ...facts }));
     const billed = { status: "invoiced", invoiced_on: "2026-11-23" };
     const late = { days: 3, so_far_cents: 7500 };
-    expect(funded({})).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in FastAppPros next: due Nov 25, 2026.", actions: ["record_bill: Record the bill you sent"] });
-    expect(funded({ late })).toEqual({ sentence: "The $6,000 fee is 3 business days late. Bill it in FastAppPros next.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({})).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in your invoicing tool next: due Nov 25, 2026.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({ late })).toEqual({ sentence: "The $6,000 fee is 3 business days late. Bill it in your invoicing tool next.", actions: ["record_bill: Record the bill you sent"] });
     expect(funded(billed)).toEqual({ sentence: "Fee billed Nov 23, 2026: $6,000 due Nov 25, 2026.", actions: ["mark_paid: Mark paid"] });
     expect(funded({ ...billed, late })).toEqual({
       sentence: "The $6,000 fee is 3 business days late. Add the late fee or call Dana.", actions: ["add_late_fee: Add the late fee", "call: Call Dana · (407) 555-0186"],
@@ -179,7 +179,7 @@ describe("the sentence and its actions, one row at a time", () => {
     });
     expect(funded({ ...billed, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null })).toEqual({ sentence: "Funded Nov 23, 2026. Fee paid Dec 1, 2026.", actions: [] });
     // an older consent names no due date
-    expect(funded({ due_on: null })).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in FastAppPros next.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({ due_on: null })).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in your invoicing tool next.", actions: ["record_bill: Record the bill you sent"] });
     expect(funded({ ...billed, due_on: null })).toEqual({ sentence: "Fee billed Nov 23, 2026: $6,000 owed.", actions: ["mark_paid: Mark paid"] });
     // a void line, or no money grant: none of the fee words
     expect(funded({ status: "void", late: null })).toEqual({ sentence: "Funded Nov 23, 2026.", actions: [] });
@@ -193,7 +193,7 @@ describe("the sentence and its actions, one row at a time", () => {
     const funded = (over: Partial<HeadlineFacts>) => said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: null, renewal, ...over }));
     expect(funded({})).toEqual({ sentence: "Funded Nov 23, 2026. Email Dana about a renewal next.", actions: ["renewal: Email Dana about a renewal"] });
     // a fee step waiting comes first, alone; once the fee is paid, the renewal follows it
-    expect(funded({ fee: FEE })).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in FastAppPros next: due Nov 25, 2026.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({ fee: FEE })).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in your invoicing tool next: due Nov 25, 2026.", actions: ["record_bill: Record the bill you sent"] });
     expect(funded({ fee: { ...FEE, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null } })).toEqual({
       sentence: "Funded Nov 23, 2026. Fee paid Dec 1, 2026. Email Dana about a renewal next.", actions: ["renewal: Email Dana about a renewal"],
     });
@@ -490,7 +490,7 @@ describe("F2-E: the lost headline, the watch and the growth card", () => {
     expect(said(lost({ byClient: false, watch: elsewhere, growth: null }, { fee: FEE })).actions).toEqual(["record_bill: Record the bill you sent"]);
     // EN921 (I1): the fee's next step follows the watch's line, then its actions; the growth card's follows as an action only
     expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" }, { fee: FEE }))).toEqual({
-      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. Bill the $6,000 fee in FastAppPros next: due Nov 25, 2026.",
+      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. Bill the $6,000 fee in your invoicing tool next: due Nov 25, 2026.",
       actions: ["record_bill: Record the bill you sent", "growth: See what lenders ask for"],
     });
     expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" })).sentence).toBe(

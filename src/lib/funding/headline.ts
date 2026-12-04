@@ -271,8 +271,8 @@ function feeRow(f: HeadlineFacts): FeeLines {
   const paid: HeadlineAction[] = [{ key: "mark_paid", label: "Mark paid" }];
   if (fee.status === "to_invoice")
     return late > 0
-      ? { funded: false, lines: [lateWords, "Bill it in FastAppPros next."], actions: bill }
-      : { funded: true, lines: [`Bill the ${amount} fee in FastAppPros next${fee.due_on ? `: due ${dayWords(fee.due_on)}` : ""}.`], actions: bill };
+      ? { funded: false, lines: [lateWords, "Bill it in your invoicing tool next."], actions: bill }
+      : { funded: true, lines: [`Bill the ${amount} fee in your invoicing tool next${fee.due_on ? `: due ${dayWords(fee.due_on)}` : ""}.`], actions: bill };
   if ((fee.paid_cents ?? 0) > 0)
     return { funded: false, lines: [`Part paid: ${money(owedCents(fee))} of ${money(fee.amount_cents + fee.late_fee_cents)} still owed.`, "Mark paid when the rest arrives."], actions: paid };
   if (late > 0) {

@@ -31,7 +31,7 @@ export const calendlyCard: ConnectorCard = {
     "Brings bookings made on your Calendly pages in as appointments, so your reminder and follow-up workflows run for them. A new invitee becomes a contact. Cancelled and moved bookings follow.",
   outsideWait:
     "First: webhooks need a paid Calendly plan. In Calendly, open Integrations & apps, then API & webhooks, and make a personal access token. Only bookings on the pages of the person who makes the token come in.",
-  billedBy: "Calendly bills its own plan. Trifecta charges nothing for this.",
+  billedBy: "Calendly bills its own plan. This app charges nothing for this.",
   afterDisconnect: "Disconnected. We asked Calendly to remove our webhook and deleted the saved token. To be sure, delete the token in Calendly too.",
 };
 

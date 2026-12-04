@@ -41,14 +41,14 @@ export function evidenceProblem(entry: ModuleEntry, root: string = process.cwd()
   const who = entry.name;
   if (entry.status === "planned") return entry.delivered_on === null && entry.evidence === null ? null : `${who}: a planned module has no delivered_on and no evidence`;
   if (entry.status !== "live") return `${who}: status must be "live" or "planned", not "${String(entry.status)}"`;
-  if (entry.delivered_on === null) return `${who}: a live module must say who delivers it (trifecta or managed_stack)`;
-  if (entry.delivered_on !== "trifecta" && entry.delivered_on !== "managed_stack") return `${who}: delivered_on must be "trifecta" or "managed_stack", not "${String(entry.delivered_on)}"`;
+  if (entry.delivered_on === null) return `${who}: a live module must say who delivers it (platform or managed_stack)`;
+  if (entry.delivered_on !== "platform" && entry.delivered_on !== "managed_stack") return `${who}: delivered_on must be "platform" or "managed_stack", not "${String(entry.delivered_on)}"`;
   const evidence = typeof entry.evidence === "string" ? entry.evidence.trim() : "";
   if (!evidence) return `${who}: a live module needs evidence, and it has none`;
   if (evidence.split(/[\\/]/).includes("..")) return `${who}: evidence "${evidence}" must not contain ".."`;
 
-  if (entry.delivered_on === "trifecta") {
-    if (!evidence.startsWith("src/")) return `${who}: trifecta evidence must be a file under src/, not "${evidence}"`;
+  if (entry.delivered_on === "platform") {
+    if (!evidence.startsWith("src/")) return `${who}: platform evidence must be a file under src/, not "${evidence}"`;
     return isFile(root, evidence) ? null : `${who}: evidence "${evidence}" is not an existing file`;
   }
 

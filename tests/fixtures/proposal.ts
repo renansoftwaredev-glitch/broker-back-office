@@ -18,7 +18,7 @@ export const live = (...keys: ModuleKey[]): ModuleRegistry =>
   Object.fromEntries(
     MODULE_KEYS.map((k) => [
       k,
-      { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : { status: "planned", delivered_on: null, evidence: null }) },
+      { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "platform", evidence: "src/x" } : { status: "planned", delivered_on: null, evidence: null }) },
     ]),
   ) as ModuleRegistry;
 export const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));

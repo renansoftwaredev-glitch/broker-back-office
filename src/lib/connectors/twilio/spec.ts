@@ -39,7 +39,7 @@ export const TWILIO_INVALID_WORDS: Readonly<Record<string, string>> = {
 
 // What happens to a number when it is added to the client's Messaging Service (EN28 5), said before "Use these numbers".
 export const NUMBER_WARNING =
-  "Texts to these numbers will come to Trifecta. Whatever they were set up for before (another app, an old GoHighLevel setup) stops getting them.";
+  "Texts to these numbers will come to this app. Whatever they were set up for before (another app, an old GoHighLevel setup) stops getting them.";
 
 // Task F2-O (EN963): each number of the account, on Settings, Phone numbers: in use here, used elsewhere (and where), or free; and what one
 // press does: use it (the CRM's own Messaging Service), move it here from a shared service's other app, or move it back.
@@ -91,7 +91,7 @@ export const CALLS_BILLED = "Calls and voicemail are billed by Twilio to your Tw
 export const textBackLine = (business: string) =>
   `We text callers you miss: "Sorry we missed your call at ${business || "your business"}. How can we help?" (with how to stop texts), at most once every 20 minutes, while the "Answer a missed call" workflow is on.`;
 // Said before the first switch-on (the number's earlier call setup is kept and put back when calls are switched off, EN143).
-export const CALLS_WARNING = "Calls to this number will come to Trifecta. Whatever answered them before stops.";
+export const CALLS_WARNING = "Calls to this number will come to this app. Whatever answered them before stops.";
 // EN143: Twilio ignores a number's voice address while an app or a trunk answers it (verify row 51).
 export const VOICE_ELSEWHERE_WORDS = "This number's calls are set up elsewhere in Twilio (an app or a trunk). Clear that in Twilio first.";
 export const FORWARD_MAX = 3; // [A] numbers that ring at once (Twilio allows 10, verify row 2)

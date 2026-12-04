@@ -68,7 +68,7 @@ test("the refresh reads the pages due and saves each through its client: a good 
   // the reader never left the client's site, and never asked for a page that was not due
   expect(site.asked.map((a) => new URL(a.url).host).every((h) => h === host)).toBe(true);
   expect(site.asked.map((a) => new URL(a.url).pathname)).not.toContain("/fresh");
-  expect(site.asked.every((a) => a.agent.startsWith("TrifectaAuditBot/1.0"))).toBe(true);
+  expect(site.asked.every((a) => a.agent.startsWith("SiteCheckBot/1.0"))).toBe(true);
 
   // nothing more is due: a failed page is tried again a day later [A], the rest after their week or month
   expect(await refreshKnowledge({ admin, reader: siteReader(), notAfter: Date.now() + 20_000 })).toEqual({ read: 0, failed: 0 });

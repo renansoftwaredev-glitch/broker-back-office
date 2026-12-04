@@ -19,7 +19,7 @@ export type ModuleEntry = Readonly<{
   name: string;
   roadmap: string;
   status: "live" | "planned";
-  delivered_on: "trifecta" | "managed_stack" | null;
+  delivered_on: "platform" | "managed_stack" | null;
   evidence: string | null;
   ghl: "included" | "ai" | "extra";
 }>;
@@ -27,11 +27,11 @@ export type ModuleRegistry = Readonly<Record<ModuleKey, ModuleEntry>>;
 
 const registry: Record<ModuleKey, ModuleEntry> = {
   // Core. GR §6 "CRM and pipelines", "unlimited contacts and unlimited users".
-  crm: { name: "CRM and pipelines", roadmap: "the core CRM", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx", ghl: "included" },
+  crm: { name: "CRM and pipelines", roadmap: "the core CRM", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx", ghl: "included" },
   // Core. GR §6 "workflow automation"; FR62. Live with the automation engine's Workflows page (Ruling EN366).
-  automations: { name: "Workflows and automations", roadmap: "the automation engine", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx", ghl: "included" },
+  automations: { name: "Workflows and automations", roadmap: "the automation engine", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx", ghl: "included" },
   // GR §6 "unified conversations"; FR66. Live with the Conversations inbox (Task R4a-1; Ruling EN366).
-  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" },
+  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" },
   // GR §7 AI Employee: Voice and Conversation AI.
   ai_agents: { name: "AI receptionist", roadmap: "the AI receptionist", status: "planned", delivered_on: null, evidence: null, ghl: "ai" },
   // GR §6 "reputation management"; reminders and follow-up run on "workflow automation".
@@ -41,9 +41,9 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   // GR §6 "website and funnel builder", "domain management", "forms, surveys and quizzes".
   website_forms: { name: "Website and intake forms", roadmap: "website and intake forms", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // GR §6 "booking calendars". Live with the Calendar page and Book from the record (Task R5a-3).
-  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" },
+  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" },
   // GR §6 "payments and invoicing"; FR66. Live with invoices, payment links and subscriptions (Ruling EN366).
-  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" },
+  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "platform", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" },
   // GR §6 "API access" [A: the module is wider than API access].
   integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // FR79 (FR67 overrides its Q1): GoHighLevel includes these for every account, so every plan includes them when they ship. Names [A], R3.
@@ -59,7 +59,7 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   gift_cards: { name: "Gift cards", roadmap: "gift cards", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // Shipped with the funding work's lender phase (F2, Funding Task 25). Phase labels and "pack" are internal words, so they stay out of
   // `roadmap`. GoHighLevel has no lender side.
-  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts", ghl: "extra" },
+  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "platform", evidence: "src/lib/funding/match.ts", ghl: "extra" },
   // Grant research and eligibility (grant intelligence, Task 8). Live since Task 21 ships the Grant Finder (ruling T8-b), its evidence.
   grant_desk: { name: "Grant research and eligibility", roadmap: "grant research", status: "planned", delivered_on: null, evidence: null, ghl: "extra" }, // broker P0: not in this product
   // Beyond what GoHighLevel includes for a sub-account (FR67, FR74). Its add-on price is seeded in DEFAULT_SETUP (FR81 decision 16); no
