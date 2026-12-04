@@ -4,6 +4,7 @@ import { PORTAL_BUTTON, SignInFrame } from "@/components/partners/portal-frame";
 import { partnerPath } from "@/lib/partners/auth";
 import { programByCode, signInPath } from "@/lib/partners/portal";
 import { isLinkToken } from "@/lib/proposals/token";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Partner sign-in" }, robots: { index: false, follow: false } };
 
@@ -14,7 +15,7 @@ export default async function PartnerLink({ params }: PageProps<"/partners/[code
   const program = (await programByCode(code)) ?? notFound();
   if (!isLinkToken(token)) redirect(signInPath(code, "?error=expired"));
   return (
-    <SignInFrame program={program.name}>
+    <SignInFrame brand={await getBrand()} program={program.name}>
       <div className="flex flex-col gap-1">
         <h1 className="font-heading text-2xl leading-8 font-medium">{`Sign in to ${program.name}`}</h1>
         <p className="meta">Press the button to sign in on this device.</p>

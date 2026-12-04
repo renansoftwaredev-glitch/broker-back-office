@@ -7,6 +7,7 @@ import { programByCode } from "@/lib/partners/portal";
 import { referFromLink } from "@/lib/partners/referral-actions";
 import { consentTicks, PURPOSES } from "@/lib/partners/referral-form";
 import { referralLink } from "@/lib/partners/referrals";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Business funding" }, robots: { index: false, follow: false } };
 
@@ -21,7 +22,7 @@ export default async function ReferralLinkPage({ params, searchParams }: PagePro
 
   if (query.sent === "1") {
     return (
-      <PublicFrame>
+      <PublicFrame brand={await getBrand()}>
         <section className="card flex flex-col items-start gap-3 p-6 md:p-8">
           <span className="flex size-11 items-center justify-center rounded-lg bg-success-soft text-success">
             <CircleCheck aria-hidden="true" className="size-5" />
@@ -34,7 +35,7 @@ export default async function ReferralLinkPage({ params, searchParams }: PagePro
   }
   if (!link) {
     return (
-      <PublicFrame>
+      <PublicFrame brand={await getBrand()}>
         <section className="card flex flex-col items-start gap-3 p-6 md:p-8">
           <span className="flex size-11 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
             <CircleOff aria-hidden="true" className="size-5" />
@@ -46,7 +47,7 @@ export default async function ReferralLinkPage({ params, searchParams }: PagePro
     );
   }
   return (
-    <PublicFrame>
+    <PublicFrame brand={await getBrand()}>
       <div className="flex flex-col gap-2">
         <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">{`${link.partner} referred you to ${link.program}`}</h1>
         <p className="text-[0.9375rem] leading-6 text-muted-foreground">

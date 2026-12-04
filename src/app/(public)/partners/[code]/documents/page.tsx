@@ -9,6 +9,7 @@ import { partnerPath } from "@/lib/partners/auth";
 import { saveTaxpayerId } from "@/lib/partners/document-actions";
 import { type DocumentState, partnerDocuments } from "@/lib/partners/documents-portal";
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Your documents" }, robots: { index: false, follow: false } };
 
@@ -54,7 +55,7 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
           : sent;
 
   return (
-    <PortalFrame code={code} current="documents" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+    <PortalFrame brand={await getBrand()} code={code} current="documents" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
         <div className="flex flex-col gap-1">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Your documents</h1>

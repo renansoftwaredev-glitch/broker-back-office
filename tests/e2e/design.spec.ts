@@ -8,17 +8,16 @@ import {
   seedImportedContact, seedLongContact, signedUp,
 } from "./users";
 
-test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
+test("login page: the brand's title and icon, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
-  await expect(page).toHaveTitle(/Trifecta/);
-  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveCount(1);
-  // The tab icon is the Trifecta one that src/app/favicon.ico holds: the page links it and the link serves exactly those bytes.
+  await expect(page).toHaveTitle(/Funding desk/); // broker P0 Task 9: no brand set, so the fallback name
+  // The tab icon is the neutral one that src/app/icon.svg holds: the page links it and the link serves exactly those bytes.
   const icon = page.locator('link[rel="icon"]').first();
   await expect(icon).toHaveCount(1);
   const response = await request.get((await icon.getAttribute("href"))!);
   expect(response.ok()).toBe(true);
   expect(response.headers()["content-type"]).toMatch(/image\//);
-  expect((await response.body()).length).toBe(statSync("src/app/favicon.ico").size);
+  expect((await response.body()).length).toBe(statSync("src/app/icon.svg").size);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-petrona"))).toMatch(/Petrona/);
   // --background of the light theme, then of the dark theme (compared as colours, not as the text the CSS pipeline leaves).
   await expectColor(page.locator("body"), "background-color", "oklch(0.982 0.004 260)");
@@ -469,8 +468,8 @@ test.describe.serial("design pass", () => {
     await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Team"]);
     await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveText(["Audit log"]);
     await page.goto(`/clients/${clientA}/contacts`);
-    await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/");
+    await expect(page.getByRole("link", { name: "Funding desk home" })).toBeVisible(); // broker P0 Task 9: the brand, here its fallback name
+    await expect(page.getByRole("link", { name: "Funding desk home" })).toHaveAttribute("href", "/");
     // the link to a section is "true" below it; Home is "page" on Home itself
     await page.goto(`/clients/${clientA}/settings/locations`);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");
@@ -644,7 +643,7 @@ test.describe.serial("design pass", () => {
     await page.reload();
     await expect(page.locator("aside")).toHaveCSS("width", "72px");
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Deals", exact: true })).toBeVisible();
-    await expect(page.getByRole("img", { name: "Trifecta home" })).toHaveAttribute("src", /logo-mark-white/);
+    await expect(page.getByRole("link", { name: "Funding desk home" }).locator('[data-slot="client-monogram"]')).toBeVisible(); // the brand's tile
     await page.setViewportSize({ width: 375, height: 812 });
     await page.reload();
     await hydrated(page);
@@ -836,28 +835,21 @@ test.describe.serial("design pass", () => {
   });
 });
 
-// Signed out: the auth pages carry the horizontal logo (dark in the light theme) and never a slogan.
-test("auth pages show the logo without a slogan", async ({ page }) => {
+// Signed out: the auth pages carry the brand (broker P0 Task 9: with no logo set, its name) and never a slogan.
+test("auth pages show the brand without a slogan", async ({ page }) => {
   await page.goto("/login");
-  const logo = page.getByRole("img", { name: "Trifecta" }); // the hidden one (the other theme's) is not in the accessibility tree
-  await expect(logo).toHaveCount(1);
-  await expect(logo).toHaveAttribute("src", /logo-horizontal-dark/);
-  await expect(page.locator('img[src*="slogan"]')).toHaveCount(0);
+  await expect(page.locator("main").getByText("Funding desk", { exact: true })).toBeVisible();
+  await expect(page.locator("main img")).toHaveCount(0);
   // the card around the page is 400 px wide, as wide as the column
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(Math.round((await page.locator("main .card").first().boundingBox())!.width)).toBe(400);
 });
 
-test("auth pages show the white logo in the dark theme", async ({ page, context }) => {
+test("auth pages show the brand in the dark theme", async ({ page, context }) => {
   await context.addCookies([{ name: "theme", value: "dark", url: APP_URL }]);
   await page.goto("/login");
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  const logo = page.getByRole("img", { name: "Trifecta" });
-  await expect(logo).toHaveCount(1);
-  await expect(logo).toBeVisible();
-  await expect(logo).toHaveAttribute("src", /logo-horizontal-white/);
-  await expect(page.locator('img[src*="logo-horizontal-dark"]')).toBeHidden();
-  await expect(page.locator('img[src*="slogan"]')).toHaveCount(0);
+  await expect(page.locator("main").getByText("Funding desk", { exact: true })).toBeVisible(); // in --foreground, which the theme sets
 });
 
 // A member of an agency without clients (a separate agency, removed at the end: the rest of the suite expects a single one).

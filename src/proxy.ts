@@ -82,10 +82,10 @@ export const config = {
   // tests/unit/proxy-matcher.test.ts, which fails until it is): the worker, engine and vault disposal endpoints (pg_cron calls them with the
   // worker secret), the browser error reports (`/api/errors`, Task 89: public link pages report too; the route checks the origin and keeps no
   // personal data), the webhooks in (`/api/hooks/`: each checks its own signature or secret), and an /api address with no route (its 404
-  // JSON, never a redirect to /login) skip it. So do the real static files only (fix round 1, Minor 1): Next's assets, the brand images, the
-  // tab icons and the web app manifest (Task 90: browsers fetch it without cookies, and it holds no data).
+  // JSON, never a redirect to /login) skip it. So do the real static files only (fix round 1, Minor 1): Next's assets, the app's one icon
+  // (broker P0 Task 9) and the web app manifest (Task 90: browsers fetch it without cookies, and it holds no data).
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|_next/static|_next/image|brand/|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$).*)",
+    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|_next/static|_next/image|icon\\.svg$|manifest\\.webmanifest$).*)",
   ],
 };

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "vitest";
-import manifest from "@/app/manifest";
+import { expect, test, vi } from "vitest";
 
-// The install manifest (engine Task 90): its colours are the light theme's design tokens, its icons the Trifecta mark in the sizes
-// installers ask for.
+// The install manifest (engine Task 90): its colours are the light theme's design tokens. Broker P0 Task 9: its name is the copy's brand
+// and its icon the neutral app icon.
+vi.mock("@/lib/brand", () => ({ getBrand: async () => ({ name: "Acme Funding", logoUrl: null, supportEmail: null, supportPhone: null }) }));
+const { default: manifest } = await import("@/app/manifest");
 const css = readFileSync(new URL("../../../src/app/globals.css", import.meta.url), "utf8");
 const root = /:root(?:,\s*\.light)?\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
 const token = (name: string) => new RegExp(String.raw`--${name}\s*:\s*([^;]+);`).exec(root)?.[1]?.trim() ?? "";
@@ -24,19 +25,16 @@ function hex(color: string): string {
     .join("")}`;
 }
 
-test("the manifest's colours are the --primary and --background tokens", () => {
-  const m = manifest();
+test("the manifest's colours are the --primary and --background tokens", async () => {
+  const m = await manifest();
   expect(m.theme_color).toBe(hex(token("primary")));
   expect(m.background_color).toBe(hex(token("background")));
 });
 
-test("Trifecta, standalone from /, with 192 and 512 icons and a maskable one", () => {
-  const m = manifest();
-  expect([m.name, m.short_name, m.start_url, m.display]).toEqual(["Trifecta", "Trifecta", "/", "standalone"]);
-  expect(m.icons?.map((i) => `${i.sizes} ${i.purpose}`)).toEqual(["192x192 any", "512x512 any", "512x512 maskable"]);
-  for (const icon of m.icons ?? []) {
-    const png = readFileSync(`public${icon.src}`);
-    expect([png.readUInt32BE(16), png.readUInt32BE(20)].join("x"), icon.src).toBe(icon.sizes);
-  }
-  expect(JSON.stringify(m)).not.toContain("Credit Solutions");
+test("the brand's name, standalone from /, with the app's SVG icon", async () => {
+  const m = await manifest();
+  expect([m.name, m.short_name, m.start_url, m.display]).toEqual(["Acme Funding", "Acme Funding", "/", "standalone"]);
+  expect(m.icons).toEqual([{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }]);
+  expect(readFileSync("src/app/icon.svg", "utf8")).toMatch(/^<svg [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+  expect(JSON.stringify(m)).not.toMatch(/Trifecta|Credit Solutions/);
 });

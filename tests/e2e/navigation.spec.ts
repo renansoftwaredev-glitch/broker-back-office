@@ -173,13 +173,12 @@ test.describe.serial("find your way", () => {
         expect(outside?.status(), path).toBe(404);
         await expect(page.getByRole("heading", { level: 1 }), path).toHaveText("We could not find that page");
         await expect(page.getByText("The link may be old or mistyped. Ask whoever sent it for a new one.")).toBeVisible();
-        await expect(page.locator('img[alt="Trifecta"]:visible')).toHaveCount(1);
+        await expect(page.locator("main").getByText("Funding desk", { exact: true })).toBeVisible(); // broker P0 Task 9: the brand's name
         await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
-        if (path === "/no-such-page") await expect(page).toHaveTitle("Page not found · Trifecta"); // a partner link keeps its layout's title
-        // a partner link's page sits in the public pages' wrapper, which is always light (src/app/(public)/layout.tsx); the logo follows
+        if (path === "/no-such-page") await expect(page).toHaveTitle("Page not found · Funding desk"); // a partner link keeps its layout's title
+        // a partner link's page sits in the public pages' wrapper, which is always light (src/app/(public)/layout.tsx)
         const dark = theme === "dark" && path === "/no-such-page";
         await expectColor(page.locator("body"), "background-color", dark ? "oklch(0.165 0.026 263)" : "oklch(0.982 0.004 260)");
-        await expect(page.locator('img[alt="Trifecta"]:visible'), path).toHaveAttribute("src", dark ? /logo-horizontal-white/ : /logo-horizontal-dark/);
         await axe(page);
       }
     }

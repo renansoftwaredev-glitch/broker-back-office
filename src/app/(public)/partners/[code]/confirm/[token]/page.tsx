@@ -6,6 +6,7 @@ import { partnerPath } from "@/lib/partners/auth";
 import { programByCode } from "@/lib/partners/portal";
 import { confirmWords } from "@/lib/partners/referral-form";
 import { confirmation } from "@/lib/partners/referrals";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Confirm" }, robots: { index: false, follow: false } };
 
@@ -17,7 +18,7 @@ export default async function ConfirmPage({ params, searchParams }: PageProps<"/
   const program = (await programByCode(code)) ?? notFound();
   if (query.done === "1") {
     return (
-      <PublicFrame>
+      <PublicFrame brand={await getBrand()}>
         <section className="card flex flex-col items-start gap-3 p-6 md:p-8">
           <span className="flex size-11 items-center justify-center rounded-lg bg-success-soft text-success">
             <CircleCheck aria-hidden="true" className="size-5" />
@@ -31,7 +32,7 @@ export default async function ConfirmPage({ params, searchParams }: PageProps<"/
   const found = await confirmation(code, token);
   if (!found) {
     return (
-      <PublicFrame>
+      <PublicFrame brand={await getBrand()}>
         <section className="card flex flex-col items-start gap-3 p-6 md:p-8">
           <span className="flex size-11 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
             <CircleOff aria-hidden="true" className="size-5" />
@@ -43,7 +44,7 @@ export default async function ConfirmPage({ params, searchParams }: PageProps<"/
     );
   }
   return (
-    <PublicFrame>
+    <PublicFrame brand={await getBrand()}>
       <section className="card flex flex-col gap-5 p-6 md:p-8">
         <div className="flex flex-col gap-2">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">{`Hear from ${found.program} about funding`}</h1>

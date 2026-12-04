@@ -12,6 +12,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { Brand } from "@/lib/brand";
 import { setTheme } from "@/lib/actions/theme";
 import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/lib/shell";
 
@@ -22,7 +23,8 @@ import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/li
 // sign of which client the page acts on), Find anything and the Demo data badge; My tasks, the alerts and the account move into the sheet.
 // Each of those is mounted once, where it is shown (useWide), so there is one alerts poll and one live region.
 // `clients`: null when the shell read failed (the sheet's sidebar then keeps a client page's menu; everything else reads it as empty).
-export function TopBar({ email, clients, offer, owner, tasks, navGroups }: {
+export function TopBar({ brand, email, clients, offer, owner, tasks, navGroups }: {
+  brand: Brand;
   email: string;
   clients: SidebarClient[] | null;
   offer: boolean;
@@ -36,7 +38,7 @@ export function TopBar({ email, clients, offer, owner, tasks, navGroups }: {
   const wide = useWide();
   return (
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
-      <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} navGroups={navGroups} />
+      <MobileNav brand={brand} clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} navGroups={navGroups} />
       <BarTitle pathname={pathname} client={currentClient(pathname, listed)?.name} wide={wide} />
       <CommandPalette clients={listed} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
@@ -132,6 +134,7 @@ function TasksLink({ tasks, ink = false }: { tasks: number | null; ink?: boolean
 // Below 768 px the sidebar is not on the page; this button opens it as a sheet. A native modal <dialog> brings Escape, the focus trap and
 // the return of focus to this button. `open:flex` (never a plain display class) keeps the closed dialog out of the page.
 function MobileNav({
+  brand,
   clients,
   offer,
   owner,
@@ -140,6 +143,7 @@ function MobileNav({
   wide,
   navGroups,
 }: {
+  brand: Brand;
   clients: SidebarClient[] | null;
   offer: boolean;
   owner: boolean;
@@ -194,7 +198,7 @@ function MobileNav({
           <X aria-hidden="true" />
         </Button>
         <div className="min-h-0 flex-1">
-          <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} navGroups={navGroups} />
+          <SidebarContent brand={brand} clients={clients} rail={false} offer={offer} owner={owner} navGroups={navGroups} />
         </div>
         {/* below 768 px: My tasks, the alerts and the account live here; their popups open inside the sheet */}
         {!wide && (

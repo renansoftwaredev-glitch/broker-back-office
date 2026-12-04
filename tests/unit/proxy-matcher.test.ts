@@ -68,12 +68,9 @@ test.each([
   "/api/vault/dispose", // the disposal job's endpoint: pg_cron calls it with the worker secret
   "/_next/static/x.js",
   "/_next/image",
-  "/favicon.ico",
   "/manifest.webmanifest", // the install manifest (Task 90): fetched without cookies
-  // QF-4 fix round 1 (Minor 1): only the real static files skip the proxy now: the brand images, the app's icons
-  "/brand/logo-horizontal-dark.png",
-  "/brand/favicon.ico",
-  "/apple-icon.png",
+  // QF-4 fix round 1 (Minor 1): only the real static files skip the proxy now; broker P0 Task 9: the app's one icon
+  "/icon.svg",
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
   "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
   "/api/outreach-worker", // the outreach worker: pg_cron calls it with the worker secret (Task R6a-2)

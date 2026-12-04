@@ -12,6 +12,7 @@ import { lineName, methodWord } from "@/lib/partners/commissions";
 import { partnerEarnings, statementMonth } from "@/lib/partners/earnings";
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { localDate } from "@/lib/time";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Earnings" }, robots: { index: false, follow: false } };
 
@@ -45,7 +46,7 @@ export default async function EarningsPage({ params, searchParams }: PageProps<"
   const csv = partnerPath(code, `/earnings/statement${month ? `?month=${month}` : ""}`);
 
   return (
-    <PortalFrame code={code} current="earnings" program={program.name} person={session.person} earns signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+    <PortalFrame brand={await getBrand()} code={code} current="earnings" program={program.name} person={session.person} earns signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <div className="flex max-w-[62ch] flex-col gap-1">
         <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Earnings</h1>
         <p className="text-[0.9375rem] leading-6 text-muted-foreground">{`What you earn for each business you refer, once we are paid for it. ${program.name} pays you by check or bank transfer.`}</p>

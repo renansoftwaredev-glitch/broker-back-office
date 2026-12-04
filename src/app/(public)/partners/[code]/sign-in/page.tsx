@@ -6,6 +6,7 @@ import { PORTAL_BUTTON, SignInFrame } from "@/components/partners/portal-frame";
 import { control, TextField } from "@/components/text-field";
 import { partnerPath, SIGN_IN_ERRORS } from "@/lib/partners/auth";
 import { programByCode, readSession, signInPath } from "@/lib/partners/portal";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Partner sign-in" }, robots: { index: false, follow: false } };
 
@@ -19,7 +20,7 @@ export default async function PartnerSignIn({ params, searchParams }: PageProps<
 
   if (query.sent === "1") {
     return (
-      <SignInFrame program={program.name}>
+      <SignInFrame brand={await getBrand()} program={program.name}>
         <h1 className="font-heading text-2xl leading-8 font-medium">Check your email</h1>
         <p role="status">If this email belongs to a partner, a sign-in link is on its way. It works once, for 15 minutes.</p>
         <Link href={signInPath(code)} className="text-sm font-medium underline underline-offset-4">
@@ -31,7 +32,7 @@ export default async function PartnerSignIn({ params, searchParams }: PageProps<
 
   const error = typeof query.error === "string" && Object.hasOwn(SIGN_IN_ERRORS, query.error) ? SIGN_IN_ERRORS[query.error]! : null;
   return (
-    <SignInFrame program={program.name}>
+    <SignInFrame brand={await getBrand()} program={program.name}>
       <div className="flex flex-col gap-1">
         <h1 className="font-heading text-2xl leading-8 font-medium">Partner sign-in</h1>
         <p className="meta">{`${program.name} partner portal`}</p>

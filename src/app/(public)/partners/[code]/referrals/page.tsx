@@ -12,6 +12,7 @@ import { partnerPath, SEARCH_COOKIE } from "@/lib/partners/auth";
 import { searchReferrals } from "@/lib/partners/referral-actions";
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { partnerReferrals } from "@/lib/partners/referrals";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "My referrals" }, robots: { index: false, follow: false } };
 
@@ -35,7 +36,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
   const href = (p: number) => partnerPath(code, `/referrals?page=${p}`);
 
   return (
-    <PortalFrame code={code} current="referrals" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+    <PortalFrame brand={await getBrand()} code={code} current="referrals" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex max-w-[62ch] flex-col gap-1">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">My referrals</h1>

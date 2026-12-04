@@ -9696,6 +9696,14 @@ isOneToOne: false
 "platform_app_origin_set":
 { Args: { "p_origin": string }; Returns: undefined
                            },
+"platform_brand":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "logo_url": string,"name": string,"support_email": string,"support_phone": string
+            }[]
+                           },
+"platform_brand_set":
+{ Args: { "p_logo_url": string,"p_name": string,"p_support_email": string,"p_support_phone": string }; Returns: undefined
+                           },
 "platform_owner_set":
 { Args: { "p_agency_id": number }; Returns: undefined
                            },

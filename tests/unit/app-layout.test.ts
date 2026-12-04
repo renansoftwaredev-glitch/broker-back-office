@@ -20,6 +20,9 @@ const read = vi.hoisted(() => ({
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => (name === "nav-groups" && read.navCookie !== undefined ? { name, value: read.navCookie } : undefined) }) }));
 
+// Broker P0 Task 9: the brand goes to the sidebar and the top bar; read through the anon client, so it is stubbed here
+vi.mock("@/lib/brand", () => ({ getBrand: async () => ({ name: "Funding desk", logoUrl: null, supportEmail: null, supportPhone: null }) }));
+
 vi.mock("@/lib/data/load", () => ({
   getClaims: async () => {
     read.claimsCalls++;

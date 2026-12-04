@@ -1,13 +1,14 @@
 "use client";
 
 import { Building2, Check, ChevronDown, ChevronsUpDown } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "cn";
+import { BrandLogo } from "@/components/brand-logo";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { Brand } from "@/lib/brand";
 import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, menuHome, NAV_COOKIE, type NavItem, navCookie, readNavCookie } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
@@ -22,13 +23,13 @@ import { askAttention, askUnread } from "@/lib/shell-client";
 // `clients`: null when the shell read failed (an unknown list, not an empty one: fix round 1, M2).
 // `navGroups`: the groups the person folded or opened (UI-1, EN858: the nav-groups cookie, read by the layout so the menu is drawn as they
 // left it).
-export function AppSidebar({ clients, offer, owner, navGroups }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean; navGroups: Record<string, boolean> }) {
+export function AppSidebar({ brand, clients, offer, owner, navGroups }: { brand: Brand; clients: SidebarClient[] | null; offer: boolean; owner: boolean; navGroups: Record<string, boolean> }) {
   return (
     // The column stretches to the page's full height (its ink reaches the bottom of a long page); the menu inside stays in view as the page
     // scrolls.
     <aside className="hidden w-18 shrink-0 self-stretch border-r border-sidebar-border bg-sidebar md:block xl:w-64">
       <div className="sticky top-0 h-dvh">
-        <SidebarContent clients={clients} rail offer={offer} owner={owner} navGroups={navGroups} />
+        <SidebarContent brand={brand} clients={clients} rail offer={offer} owner={owner} navGroups={navGroups} />
       </div>
     </aside>
   );
@@ -96,7 +97,8 @@ const watchFolds = (watcher: () => void) => {
   return () => void foldWatchers.delete(watcher);
 };
 
-export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
+export function SidebarContent({ brand, clients, rail, offer, owner, navGroups }: {
+  brand: Brand;
   clients: SidebarClient[] | null;
   rail: boolean;
   offer: boolean;
@@ -164,7 +166,7 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
     // UI-1 (EN858): tighter than before (rows of 32 px, smaller gaps), so with its long groups folded a funding client's menu fits 1366x768
     // fix round 1 (EN860 I4): tighter again on a short screen (the `short` variant, at most 700 px tall): rows of 28 px, smaller gaps
     <div ref={root} className="flex h-full min-h-0 flex-col gap-3 bg-sidebar px-3 py-3 text-sidebar-foreground [--ring:var(--sidebar-ring)] short:gap-2 short:py-2">
-      <Logo rail={rail} />
+      <Logo brand={brand} rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
       {/* Task DS-4: no demo prospect's client is listed (switcherClients) */}
       <ClientSwitcher clients={switcherClients(listed, client)} current={client} rail={rail} menuContainer={rail ? undefined : root} />
@@ -200,21 +202,12 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
   );
 }
 
-function Logo({ rail }: { rail: boolean }) {
+// Broker P0 Task 9: the copy's logo or name; in the icon rail, its monogram tile. "<name> home" tells it from the menu's Funding desk link.
+function Logo({ brand, rail }: { brand: Brand; rail: boolean }) {
   return (
-    <Link href="/" className={cn("flex h-9 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
-      <Image
-        src="/brand/logo-horizontal-white.png"
-        alt="Trifecta home"
-        width={1153}
-        height={288}
-        sizes="136px" // the drawn width (34 px high): the browser fetches a 256 or 384 px copy, not the 1153 px source
-        loading={rail ? "eager" : "lazy"}
-        className={cn("h-[34px] w-auto", rail && "max-xl:hidden")}
-      />
-      {rail && (
-        <Image src="/brand/logo-mark-white.png" alt="Trifecta home" width={638} height={523} sizes="42px" loading="eager" className="hidden h-[34px] w-auto max-xl:block" />
-      )}
+    <Link href="/" aria-label={`${brand.name} home`} className={cn("flex h-9 min-w-0 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
+      <BrandLogo brand={brand} tone="dark" className={cn("block max-w-[180px] truncate", rail && "max-xl:hidden")} />
+      {rail && <Tile name={brand.name} className="hidden size-9 max-xl:flex" />}
     </Link>
   );
 }

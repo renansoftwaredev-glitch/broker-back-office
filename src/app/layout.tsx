@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono, Petrona } from "next/font/google";
 import { headers } from "next/headers";
 import { ThemeSync } from "@/components/theme-sync";
+import { getBrand } from "@/lib/brand";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -22,10 +23,11 @@ const petrona = Petrona({
   weight: ["500", "600"],
 });
 
-export const metadata: Metadata = {
-  title: { default: "Trifecta", template: "%s · Trifecta" },
-  description: "Client and contact management for your team.",
-};
+// Broker P0 Task 9: every tab names the copy's brand.
+export async function generateMetadata(): Promise<Metadata> {
+  const brand = await getBrand();
+  return { title: { default: brand.name, template: `%s · ${brand.name}` }, description: "Client and contact management for your team." };
+}
 
 // Task QF-4 (QA-2 P9): the theme before the first paint. The root layout reads no cookie; this script, in <head>, sets the dark class while
 // the page is parsed, before the body is drawn. The `theme` cookie only ever switches the class on (exactly "dark"); its value is never

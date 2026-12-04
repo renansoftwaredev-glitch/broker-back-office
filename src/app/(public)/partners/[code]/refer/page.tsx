@@ -6,6 +6,7 @@ import { partnerPath } from "@/lib/partners/auth";
 import { programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { referFromPartner } from "@/lib/partners/referral-actions";
 import { consentTicks, PURPOSES } from "@/lib/partners/referral-form";
+import { getBrand } from "@/lib/brand";
 
 export const metadata: Metadata = { title: { absolute: "Refer a business" }, robots: { index: false, follow: false } };
 
@@ -17,7 +18,7 @@ export default async function ReferPage({ params }: PageProps<"/partners/[code]/
   const session = await readSession(code);
   if (!session) redirect(signInPath(code));
   return (
-    <PortalFrame code={code} current="refer" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+    <PortalFrame brand={await getBrand()} code={code} current="refer" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
         <div className="flex flex-col gap-1">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Refer a business</h1>
