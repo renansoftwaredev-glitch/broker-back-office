@@ -8,6 +8,7 @@ vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+vi.mock("@/lib/funding/fee-agreement-server", async () => ({ getFeeAgreement: vi.fn(async () => (await import("../../fixtures/funding/acme-agreement")).ACME_AGREEMENT) }));
 // Task 84c (EN153): the new link's token is issued with the service role; the same fake records it
 vi.mock("@/lib/supabase/admin", async () => {
   const { fake } = await import("./fake-supabase");
@@ -28,7 +29,8 @@ import {
   LENDER_CLASS_WORDS,
 } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
+import { ACME_AGREEMENT } from "../../fixtures/funding/acme-agreement";
+import { getFeeAgreement } from "@/lib/funding/fee-agreement-server";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { checklistRequests, classForTitle } from "@/lib/vault/files";
@@ -217,22 +219,33 @@ test("FX-0 (C397): the fee consent goes as typed, an amount or a percent of what
   });
 });
 
+// Broker P0 Task 13: before the broker publishes its agreement, a link that asks for it is refused in words, before any database call
+test("refuses the fee agreement before one is published", async () => {
+  vi.mocked(getFeeAgreement).mockResolvedValueOnce(null);
+  fake.user = { id: M };
+  expect(await link({ authorizations: [{ kind: "fee_terms", scope: { ...ACME_AGREEMENT.terms } }] })).toEqual({
+    ok: false,
+    error: "Publish your fee agreement first. Ask support to set it up.",
+  });
+  expect(fake.calls).toEqual([]);
+});
+
 // F2-B (funding F-2 spec §5.2 (b)): the fee agreement is its exact terms, needing no published fee text (the database makes the agreement's
 // own on first use); "Another fee" takes none of the 4 agreement keys, and with no other fee text the database's words are said
 test("F2-B: the fee agreement goes as its exact terms with no fee text published; another fee refuses the agreement's keys", async () => {
-  const agreement = { kind: "fee_terms" as const, scope: { ...FEE_AGREEMENT_TERMS } };
+  const agreement = { kind: "fee_terms" as const, scope: { ...ACME_AGREEMENT.terms } };
   fake.user = { id: M };
   fake.ok("rpc.document_link_create", 41);
   fake.ok("authorization_texts.select", []); // no fee text at all
   expect(await link({ authorizations: [agreement] })).toMatchObject({ ok: true });
-  expect(fake.one("rpc.document_link_create").payload).toMatchObject({ p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "fee_terms", scope: FEE_AGREEMENT_TERMS }]) });
+  expect(fake.one("rpc.document_link_create").payload).toMatchObject({ p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "fee_terms", scope: ACME_AGREEMENT.terms }]) });
   for (const scope of [
     { fee_bp: 300, fee_basis: "funded_amount", due_business_days: 2 },
     { fee_bp: 300, fee_basis: "funded_amount", late_cents_per_business_day: 2500, late_max_business_days: 100 },
-    { ...FEE_AGREEMENT_TERMS, fee_bp: 300 },
-    { ...FEE_AGREEMENT_TERMS, agreement_version: 2 },
-    { ...FEE_AGREEMENT_TERMS, due_business_days: 31 },
-    { ...FEE_AGREEMENT_TERMS, late_max_business_days: 0 },
+    { ...ACME_AGREEMENT.terms, fee_bp: 300 },
+    { ...ACME_AGREEMENT.terms, agreement_version: 2 },
+    { ...ACME_AGREEMENT.terms, due_business_days: 31 },
+    { ...ACME_AGREEMENT.terms, late_max_business_days: 0 },
   ]) {
     fake.reset();
     const result = await link({ authorizations: [{ kind: "fee_terms", scope }] });

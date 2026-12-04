@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { AGREEMENT_KEYS, FEE_AGREEMENT_TEMPLATE, FEE_AGREEMENT_TITLE, initialsProblem, isAgreementScope, renderFeeAgreement } from "@/lib/funding/fee-agreement";
+import { AGREEMENT_KEYS, FEE_AGREEMENT_TEMPLATE, FEE_AGREEMENT_TITLE, initialsProblem, isAgreementScope, isAgreementShaped, renderFeeAgreement } from "@/lib/funding/fee-agreement";
 import fixture from "../../fixtures/funding/fee-agreement-terms.json";
 
 const ACME = { company: "Acme Funding LLC", feePercent: 10, dueBusinessDays: 2, lateDollarsPerBusinessDay: 25, lateMaxBusinessDays: 100, nonCircumventionDays: 120 };
@@ -40,6 +40,18 @@ it("matches only the exact terms", () => {
   expect(isAgreementScope({ ...terms, extra: 1 }, terms)).toBe(false);
   expect(isAgreementScope({ fee_bp: 1000, fee_basis: "funded_amount" }, terms)).toBe(false);
   expect(isAgreementScope(null, terms)).toBe(false);
+});
+
+it("knows an agreement's terms by their shape, whichever version (Task 13)", () => {
+  const { terms } = renderFeeAgreement(ACME, 1);
+  expect(isAgreementShaped(terms)).toBe(true);
+  expect(isAgreementShaped({ ...terms, agreement_version: 4, fee_bp: 1250 })).toBe(true);
+  expect(isAgreementShaped({ fee_bp: 1000, fee_basis: "funded_amount" })).toBe(false);
+  expect(isAgreementShaped({ ...terms, extra: 1 })).toBe(false);
+  expect(isAgreementShaped({ ...terms, fee_basis: "net_disbursed" })).toBe(false);
+  expect(isAgreementShaped({ ...terms, agreement_version: 0 })).toBe(false);
+  expect(isAgreementShaped({ ...terms, due_business_days: "2" })).toBe(false);
+  expect(isAgreementShaped(null)).toBe(false);
 });
 
 test("the template has 7 clauses with every placeholder filled by renderFeeAgreement", () => {

@@ -36,8 +36,8 @@ export type FeeAgreementInput = {
   nonCircumventionDays: number;
 };
 
-/** The published agreement, as public.fee_agreement_current() returns it. */
-export type FeeAgreement = { clauses: readonly string[]; body: string; sha256: string; terms: FeeAgreementTerms };
+/** The published agreement, as public.fee_agreement_current() returns it. history: the hex of every version published, oldest first. */
+export type FeeAgreement = { clauses: readonly string[]; body: string; sha256: string; terms: FeeAgreementTerms; history: readonly string[] };
 
 const dollars = (amount: number) => `$${amount.toFixed(2)}`;
 const percent = (value: number) => String(Number(value.toFixed(2)));
@@ -71,6 +71,28 @@ export function isAgreementScope(scope: unknown, terms: FeeAgreementTerms): bool
   if (scope === null || typeof scope !== "object" || Array.isArray(scope)) return false;
   const entries = Object.entries(scope);
   return entries.length === Object.keys(terms).length && entries.every(([k, v]) => (terms as Record<string, unknown>)[k] === v);
+}
+
+const TERM_KEYS = ["agreement_version", "due_business_days", "fee_basis", "fee_bp", "late_cents_per_business_day", "late_max_business_days"];
+const whole = (value: unknown, min: number) => Number.isSafeInteger(value) && (value as number) >= min;
+
+/**
+ * Broker P0 Task 13: whether a scope has the shape of an agreement's terms, whichever version (an agreement signed before a republish
+ * keeps its own terms). The pages that describe or refuse a scope read this; the action that asks for the agreement and the sign route
+ * hold a scope to the published terms with isAgreementScope.
+ */
+export function isAgreementShaped(scope: unknown): boolean {
+  if (scope === null || typeof scope !== "object" || Array.isArray(scope)) return false;
+  const s = scope as Record<string, unknown>;
+  return (
+    Object.keys(s).sort().join() === TERM_KEYS.join() &&
+    s.fee_basis === "funded_amount" &&
+    whole(s.fee_bp, 1) &&
+    whole(s.due_business_days, 0) &&
+    whole(s.late_cents_per_business_day, 1) &&
+    whole(s.late_max_business_days, 1) &&
+    whole(s.agreement_version, 1)
+  );
 }
 
 // Initials as the client types them next to a point: 1 to 10 characters the agreement's PDF can print (Latin-1, as its standard font),

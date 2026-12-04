@@ -11,6 +11,7 @@ const ALLOWED = [
   "src/lib/actions/ghl.ts",
   "src/lib/actions/team.ts",
   "src/lib/data/team.ts",
+  "src/lib/funding/fee-agreement-server.ts", // broker P0 Task 13: fee_agreement_current is the service role's only; one read of the published agreement
   "src/lib/vault/server.ts", // ruling 54 allows src/lib/vault/**; only this file of it needs the service role
   "src/app/(public)/d/**",
   // Task 92-11 (C72, C115): the daily vault run (api/vault/dispose, src/lib/vault/dispose.ts removeListed) also removes the files the database

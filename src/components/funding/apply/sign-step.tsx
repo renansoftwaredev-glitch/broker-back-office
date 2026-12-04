@@ -115,9 +115,9 @@ export function SignStep({
     const missing = open.find((box) => !ticked.includes(box.requestId));
     if (missing) return stop(LINK_COPY.signBoxes, `sign-box-${missing.requestId}`);
     // F2-B: the fee agreement's initials, one next to each of its 7 points
-    const agreement = open.some((box) => box.agreement);
+    const agreement = open.find((box) => box.agreement);
     const initials = data.getAll("initials").map((v) => String(v).trim());
-    const bad = agreement ? firstBadInitials(initials) : null;
+    const bad = agreement ? firstBadInitials(initials, agreement.clauses?.length ?? 0) : null;
     if (bad) return stop(LINK_COPY.signInitials, bad);
     if (!data.has("eRecords")) return stop(LINK_COPY.signERecords, "sign-erecords");
     if (!name || name.length > 200 || CONTROL.test(name)) return stop(LINK_COPY.signName, "sign-name");
@@ -180,7 +180,7 @@ export function SignStep({
                   {box.title}
                 </h3>
                 <p className="text-[oklch(0.45_0.02_262)]">{LINK_COPY.agreementLead}</p>
-                <AgreementPoints marked={marked} />
+                <AgreementPoints clauses={box.clauses ?? []} marked={marked} />
                 {box.scope && box.scope.details.length > 0 && (
                   <dl className="mt-2 grid gap-x-3 text-[0.8125rem] sm:grid-cols-[auto_1fr]">
                     {box.scope.details.map((line) => (

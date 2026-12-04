@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database, Json } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
-import { FEE_AGREEMENT_BODY, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { isAgreementShaped } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
@@ -79,7 +79,8 @@ export type LinkDocument = { requestId: number; title: string; status: "needed" 
 // `scope` null: the page cannot say every key of it, so the box shows its text and no tick (FR27). The title and body are the published
 // text's (authorization_texts), never the request's.
 // `agreement` (F2-B): the fee agreement, initialled point by point and signed (the sign route), never ticked; its title is the client's
-export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean; agreement?: boolean };
+// clauses: the fee agreement's points, its text split where publish joined them (a clause holds no control character, so no blank line)
+export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean; agreement?: boolean; clauses?: string[] };
 export type LinkView = { business: string; documents: LinkDocument[]; authorizations: LinkAuthorization[]; offers: OfferView[] };
 
 type RequestRow = {
@@ -138,7 +139,8 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
     authorizations: rows
       .filter((r) => r.kind === "authorization" && r.authorization_texts)
       .map((r) => {
-        const agreement = r.authorization_kind === "fee_terms" && isAgreementScope(r.scope) && r.authorization_texts!.body === FEE_AGREEMENT_BODY;
+        // broker P0 Task 13: the database gives an agreement-shaped fee scope only the agreement's own text (document_requests_fee)
+        const agreement = r.authorization_kind === "fee_terms" && isAgreementShaped(r.scope);
         return {
           requestId: r.id,
           kind: r.authorization_kind as AuthKind,
@@ -146,7 +148,7 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
           body: r.authorization_texts!.body,
           scope: describeScope(r.scope, r.authorization_kind),
           done: r.status === "done",
-          ...(agreement && { agreement }),
+          ...(agreement && { agreement, clauses: r.authorization_texts!.body.split("\n\n") }),
         };
       }),
     offers: link.opportunityId === null ? [] : await linkOffers(db, link.linkId, link.opportunityId, link.contactId, link.timeZone),

@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import { APP_URL } from "./app-url";
-import { type Credentials, deleteE2eAuthorizations, localQuery, loginWithMfa } from "./helpers";
+import { type Credentials, deleteE2eAuthorizations, localQuery, loginWithMfa, publishAcmeAgreement } from "./helpers";
 import { createMember, deleteStaleEmptyAgency, enrollTotp } from "./users";
 
 // Creates the e2e owner (fresh random password and TOTP secret on every run) and saves the credentials
@@ -10,6 +10,7 @@ import { createMember, deleteStaleEmptyAgency, enrollTotp } from "./users";
 export default async function globalSetup() {
   deleteE2eAuthorizations(); // a crashed run's consents would block every client and agency delete (FR26), pgTAP's included
   await deleteStaleEmptyAgency(); // a second agency left by a crashed run would make createMember refuse
+  publishAcmeAgreement(); // broker P0 Task 13: the funding links ask for the published fee agreement
   const { email, password, createdAgencyId } = await createMember("e2e-owner@example.com");
   const totpSecret = await enrollTotp(email, password);
   mkdirSync("tests/e2e/.auth", { recursive: true });

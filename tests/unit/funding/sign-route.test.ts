@@ -9,12 +9,13 @@ const admin = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 // ES-2a fix round 3 (P1): the route's post limit is counted per link and address in the integration tests (funding-signing); here every
 // post is the first of its minute
+vi.mock("@/lib/funding/fee-agreement-server", async () => ({ getFeeAgreement: vi.fn(async () => (await import("../../fixtures/funding/acme-agreement")).ACME_AGREEMENT) }));
 vi.mock("@/lib/signing/link", async (actual) => ({ ...(await actual<typeof import("@/lib/signing/link")>()), portalPostTooMany: () => false }));
 
 import { POST } from "@/app/(public)/d/[token]/sign/route";
 import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
-import { CLAUSES, FEE_AGREEMENT_BODY, FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
+import { ACME_AGREEMENT } from "../../fixtures/funding/acme-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 import { portalDisclosure } from "@/lib/signing/steps";
@@ -310,7 +311,7 @@ test("C472: shownHash is one hash of both lists, line by line: a line moved betw
 // The fee agreement is the link's fee_terms request with the agreement's text and exact terms: no tick, but the client's own initials next
 // to each of the 7 points (INITIALS before any write), signed in the same press as the application; on a link that asks no application to
 // sign, the press signs the agreement alone, and what the page showed is the agreement's points and the disclosure.
-const AGREEMENT = { id: 25, kind: "authorization", status: "needed", authorization_kind: "fee_terms", scope: { ...FEE_AGREEMENT_TERMS }, authorization_texts: { title: "Fee agreement", body: FEE_AGREEMENT_BODY } };
+const AGREEMENT = { id: 25, kind: "authorization", status: "needed", authorization_kind: "fee_terms", scope: { ...ACME_AGREEMENT.terms }, authorization_texts: { title: "Fee agreement", body: ACME_AGREEMENT.body } };
 const SEVEN = ["D.T.", "D.T.", "D.T.", "D.T.", "D.T.", "D.T.", "D.T."];
 
 test("F2-B: a fee agreement to sign needs the client's initials next to each of the 7 points; INITIALS writes nothing", async () => {
@@ -336,7 +337,7 @@ test("F2-B: with no application left to sign, the press is the agreement's alone
   expect(fake.all("rpc.link_application_sign")).toEqual([]);
   expect(writes()).toEqual([]);
   const db = scopedDb(fake.client() as unknown as Parameters<typeof scopedDb>[0], 7);
-  const shown = shownHash([...CLAUSES], (await portalDisclosure(db, "Trifecta Funding")).lines);
+  const shown = shownHash([...ACME_AGREEMENT.clauses], (await portalDisclosure(db, "Trifecta Funding")).lines);
   fake.calls = [];
   fake.failOnce("rpc.link_fee_agreement_sign", { code: "22023", message: "already signed" }); // stop right after the checks
   const answer = await post({ requestIds: [25], eRecords: true, name: "Dee Test", initials: SEVEN, shown });

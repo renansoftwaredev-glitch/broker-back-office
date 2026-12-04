@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { AGREEMENT_KEYS, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { getFeeAgreement } from "@/lib/funding/fee-agreement-server";
 import { isItemKey } from "@/lib/funding/items";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
@@ -15,7 +16,7 @@ import { LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 import { documentLinkPath, issueDocumentLink } from "@/lib/vault/link";
 import { newLinkToken } from "@/lib/proposals/token";
 import { copyLinkReason } from "@/lib/funding/copy-link";
-import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { attempt, begin, dbFailure, fail, idOnly, invalid, NO_AGREEMENT, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The staff side of the client's document link (Funding Task 13, spec §7): make a link that asks for documents and authorizations, review
@@ -111,7 +112,8 @@ const SCOPES = {
   }),
   // FX-0 (C397, C398): the fee the client agrees to, set for this client before the consent is sent: an amount, or a percent (0 to 50) of
   // the amount funded or of the net disbursed. The client reads it as the fee for each deal, billed only after that deal is funded (describeScope).
-  // F2-B (§5.2 (b)): or the fee agreement, its exact terms (the 4 keys bounded as authorization_scope_valid bounds them, and only there)
+  // F2-B (§5.2 (b)): or the fee agreement, its exact terms (the 4 keys bounded as authorization_scope_valid bounds them, and only there);
+  // broker P0 Task 13: the published agreement's terms are checked against the raw input in createDocumentLink, before any database call
   fee_terms: scope({
     fee_cents: cents.optional(),
     fee_bp: z.int({ error: "Enter a percent from 0 to 50, like 3 or 2.5" }).min(0, "Enter a percent from 0 to 50").max(5000, "Enter a percent from 0 to 50").optional(),
@@ -119,13 +121,9 @@ const SCOPES = {
     due_business_days: z.int().min(0).max(30).optional(),
     late_cents_per_business_day: z.int().min(1).max(100_000).optional(),
     late_max_business_days: z.int().min(1).max(365).optional(),
-    agreement_version: z.literal(1).optional(),
+    agreement_version: z.int().min(1).optional(),
   }).superRefine((v, ctx) => {
-    const key = AGREEMENT_KEYS.find((k) => v[k] !== undefined);
-    if (key) {
-      if (!isAgreementScope(v)) ctx.addIssue({ code: "custom", path: [key], message: "Choose the fee agreement as it is, or another fee without its terms" });
-      return;
-    }
+    if (AGREEMENT_KEYS.some((k) => v[k] !== undefined)) return; // the agreement: held to the published terms before parsing
     if (v.fee_cents !== undefined) {
       if (v.fee_bp !== undefined || v.fee_basis !== undefined) ctx.addIssue({ code: "custom", path: ["fee_cents"], message: "Enter an amount or a percent, not both" });
     } else if (v.fee_bp === undefined) {
@@ -208,6 +206,16 @@ export async function createDocumentLink(input: {
   authorizations: { kind: AuthKind; scope: Record<string, unknown> }[];
 }): Promise<ActionResult<{ link: string }>> {
   return attempt(async () => {
+    // Broker P0 Task 13: a fee box with any of the agreement's keys asks for the fee agreement, and must be the published terms exactly
+    const asked = (input.authorizations ?? []).flatMap((item, i) =>
+      item?.kind === "fee_terms" && item.scope && AGREEMENT_KEYS.some((k) => Object.hasOwn(item.scope, k)) ? [{ i, scope: item.scope }] : [],
+    );
+    if (asked.length > 0) {
+      const agreement = await getFeeAgreement();
+      if (!agreement) throw fail(NO_AGREEMENT);
+      const off = asked.find(({ scope }) => !isAgreementScope(scope, agreement.terms));
+      if (off) throw invalid({ [`authorizations.${off.i}.scope.agreement_version`]: "Choose the fee agreement as it is, or another fee without its terms" });
+    }
     const { data, supabase } = await begin(createSchema, input);
     if (data.authorizations.length > 0) {
       // the database refuses a kind with no published text too (22023); this names it

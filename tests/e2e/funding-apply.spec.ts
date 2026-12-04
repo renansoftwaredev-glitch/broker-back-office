@@ -4,10 +4,9 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
-import { FEE_AGREEMENT_SHA256 } from "../../src/lib/funding/fee-agreement";
 import { LINK_COPY } from "../../src/lib/funding/link-copy";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
+import { acmeAgreement, axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
 import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, signedUp, SUBMISSION_TEXTS } from "./users";
 
 // The online application (Task F1-4, funding spec §11, §12, §13.4, §17.4, §20, §21; EN662, C417, C419, EN673 (4) and (5)): step 1 on the
@@ -464,8 +463,8 @@ test.describe.serial("the online application", () => {
     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     // Task F1-11 (C478): staff add a permission box (the fee terms) after the page loaded. Sign and send is refused with BOXES before anything
     // is written, and the page loads its lines again as it does on CHANGED, so the new box shows, unticked, before the page can sign
-    // F2-B: another fee's text, never the fee agreement's (which the applicant's link already asks)
-    const other = `kind = 'fee_terms' and body_sha256 <> decode('${FEE_AGREEMENT_SHA256}', 'hex')`;
+    // F2-B: another fee's text, never the fee agreement's (which the applicant's link already asks; broker P0 Task 13: the Acme one)
+    const other = `kind = 'fee_terms' and body_sha256 <> decode('${acmeAgreement().sha256}', 'hex')`;
     const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and ${other} order by version desc limit 1`);
     if (feeText().length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
     localQuery(

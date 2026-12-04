@@ -29,6 +29,7 @@ import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
+import { getFeeAgreement } from "@/lib/funding/fee-agreement-server";
 import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { agreedFeeScope, agreementSignedAt } from "@/components/funding/deal/offer-rows";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
@@ -557,6 +558,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     const person = contactId === deal.contact_id ? contact : funding?.people.find((x) => x.id === contactId);
     return person ? contactName({ ...person, phone: person.phone ?? null }) : null;
   };
+  const feeAgreement = vault && link ? await getFeeAgreement() : null;
   const linkPanel = vault && link && (
     <LinkPanel
       clientId={clientId}
@@ -571,6 +573,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       canReview={!!powers?.vault}
       canSetFee={!!powers?.money}
       agreement={pipelineKey === "business_funding" && client.pack_key === "funding"} // EN901 (M4): the fee agreement is business funding's
+      agreementTerms={feeAgreement?.terms ?? null} // broker P0 Task 13: the published agreement, null before the broker publishes one
       figures={Object.fromEntries(
         (["monthly_revenue_stated", "annual_income_stated", "monthly_debt_stated"] as const).flatMap((key) => (Number.isSafeInteger(custom[key]) ? [[key, custom[key] as number]] : [])),
       )}

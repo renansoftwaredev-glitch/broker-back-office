@@ -498,7 +498,7 @@ export function LinkPage({
   file?: FileView | null;
   held?: HeldGroup[];
   fees?: Record<number, string>;
-  agreement?: { requestId: number; disclosure: string[]; today: string; shown: string; identity?: ReactNode } | null; // identity: ES-2a fix 1
+  agreement?: { requestId: number; clauses: string[]; disclosure: string[]; today: string; shown: string; identity?: ReactNode } | null; // identity: ES-2a fix 1
 }) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
@@ -555,7 +555,7 @@ export function LinkPage({
   // the file view's Still needed: the permissions still to agree to, then the items, titled by who asked (§13.2)
   const byId = new Map(documents.map((item) => [item.requestId, item]));
   const agreementSection = (heading: string) =>
-    agreement && <FeeAgreementSign requestId={agreement.requestId} disclosure={agreement.disclosure} today={agreement.today} shown={agreement.shown} headingClass={heading} identity={agreement.identity} />;
+    agreement && <FeeAgreementSign requestId={agreement.requestId} clauses={agreement.clauses} disclosure={agreement.disclosure} today={agreement.today} shown={agreement.shown} headingClass={heading} identity={agreement.identity} />;
   const neededSection = file && (
     <>
       {agreementSection(FILE_H2)}

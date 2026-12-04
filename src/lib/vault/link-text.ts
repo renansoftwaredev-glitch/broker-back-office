@@ -2,7 +2,7 @@
 // signature (C441). Pure, with no server-only import (Task F1-2j, C479): src/lib/vault/link.ts gives them on, and the demo seed
 // (scripts/seed-demo.ts) can call them, so the signed text it keeps is the real one.
 import type { AuthKind } from "@/lib/funding/authorizations";
-import { AGREEMENT_KEYS, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { AGREEMENT_KEYS, isAgreementShaped } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { formatMoney } from "@/lib/format";
 import { isRecord } from "@/lib/record";
@@ -71,7 +71,7 @@ export function describeScope(scope: unknown, kind: string | null = null): Scope
     (key === "lender_ids" && namedIds) ||
     (key === "lender_names" && namesLabel !== null) ||
     FEE_KEYS.includes(key) ||
-    ((AGREEMENT_KEYS as readonly string[]).includes(key) && isAgreementScope(scope)); // F2-B: only the fee agreement's exact terms
+    ((AGREEMENT_KEYS as readonly string[]).includes(key) && isAgreementShaped(scope)); // F2-B: only an agreement's terms (Task 13: any version)
   if (!Object.keys(scope).every(said)) return null;
   const details: ScopeLine[] = [];
   if (Object.hasOwn(scope, "lender_names")) {
@@ -91,7 +91,7 @@ export function describeScope(scope: unknown, kind: string | null = null): Scope
     details.push({ label: LINK_COPY.scopeFee, value: fee });
   }
   // F2-B (G2): the fee agreement's due day and late fee, with its cap
-  if (isAgreementScope(scope)) {
+  if (isAgreementShaped(scope)) {
     const days = scope.due_business_days as number;
     const [perDay, max] = [scope.late_cents_per_business_day as number, scope.late_max_business_days as number];
     details.push({ label: LINK_COPY.scopeDue, value: LINK_COPY.feeDue.replace("{n}", String(days)) });

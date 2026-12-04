@@ -12,8 +12,9 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
-  update private.platform_settings set fee_agreement = null where id; -- broker P0 Task 12: this file publishes its own (rolled back)
 end $$;
+-- broker P0 Task 12: no agreement to start with; this file publishes its own (rolled back with the file)
+update private.platform_settings set fee_agreement = null where id;
 create function pg_temp.acme_clauses() returns text[] language sql as $$
   select array['I agree that Acme Funding LLC has a loan funding contingency fee of 10% of the total loan amount.', 'Clause two.', 'Clause three.',
                'Clause four.', 'Clause five.', 'Clause six.', 'I understand that there will be a late fee of $25.00 per business day.']

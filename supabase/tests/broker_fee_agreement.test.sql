@@ -9,8 +9,9 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
-  update private.platform_settings set fee_agreement = null where id;
 end $$;
+-- broker P0 Task 12: no agreement to start with; this file publishes its own (rolled back with the file)
+update private.platform_settings set fee_agreement = null where id;
 
 create function pg_temp.clauses(p_company text) returns text[] language sql as $$
   select array[p_company || ' has a fee.', 'Clause two for ' || p_company || '.', 'Clause three.', 'Clause four.', 'Clause five.',

@@ -7,7 +7,8 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { ACME_AGREEMENT } from "../fixtures/funding/acme-agreement";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, publishAcmeAgreement, superuserQuery } from "./db";
 import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -53,7 +54,6 @@ import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
-import { CLAUSES, FEE_AGREEMENT_SHA256, FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
 import { packageDocuments, signedCopies } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
@@ -181,6 +181,7 @@ const application = async (linkId: number) => ok(await admin.from("document_requ
 
 beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
+  publishAcmeAgreement(ACME_AGREEMENT); // broker P0 Task 13: the agreement these links sign
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Trifecta Funding ${stamp}`, { connect: false })).id;
   ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
@@ -538,7 +539,7 @@ const askAgreement = async (linkId: number) =>
   ok(
     await admin
       .from("document_requests")
-      .insert({ client_id: clientId, link_id: linkId, kind: "authorization", position: 4, title: "x", authorization_kind: "fee_terms", text_id: boxTexts.data_sharing, scope: { ...FEE_AGREEMENT_TERMS } })
+      .insert({ client_id: clientId, link_id: linkId, kind: "authorization", position: 4, title: "x", authorization_kind: "fee_terms", text_id: boxTexts.data_sharing, scope: { ...ACME_AGREEMENT.terms } })
       .select("id, title, item_key")
       .single(),
     "ask the fee agreement",
@@ -571,9 +572,9 @@ test("F2-B: one Sign and send signs the application and the fee agreement, the c
   const text = await originalText(agreement!.original_document_id);
   for (let n = 1; n <= 7; n += 1) expect(text).toContain(`${n}. Initials: ${TYPED[n - 1]}`); // each point its own, in order
   expect(text).toContain("Full name: Dee Reyes");
-  expect(text).toContain("FastAppPros LLC");
+  expect(text).toContain("I agree that Acme Funding LLC has a loan funding contingency fee of 10%"); // broker P0 Task 13: the published clauses
   // the grant: the agreement's terms on its text, and the request done
-  expect(await agreementGrant(f.contact)).toEqual([{ scope: expect.objectContaining(FEE_AGREEMENT_TERMS), text_sha256: `\\x${FEE_AGREEMENT_SHA256}` }]);
+  expect(await agreementGrant(f.contact)).toEqual([{ scope: expect.objectContaining(ACME_AGREEMENT.terms), text_sha256: `\\x${ACME_AGREEMENT.sha256}` }]);
   expect(ok(await admin.from("document_requests").select("status").eq("id", asked.id).single(), "read the request").status).toBe("done");
   // never in a lender package: the deal's contracts list only the application's signed copy (F2-2b)
   const stored = ok(await admin.from("vault_documents").select("id, class, file_name, status").eq("opportunity_id", f.deal), "read the files");
@@ -595,7 +596,7 @@ test("F2-B: on a link holding only the agreement, the press signs it alone; INIT
   const issued = await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" });
   if (issued.error) throw new Error(`fixture: could not issue the agreement link's token: ${issued.error.code}`);
   const business = `Trifecta Funding ${stamp}`;
-  const shown = shownHash([...CLAUSES], (await portalDisclosure(scopedDb(admin, clientId), business)).lines);
+  const shown = shownHash([...ACME_AGREEMENT.clauses], (await portalDisclosure(scopedDb(admin, clientId), business)).lines);
   const cookie = await portalPass(token); // ES-2a fix round 1 (item 1)
   const press = (body: Record<string, unknown>) => portalSign(json(`/d/${token}/sign`, { requestIds: [asked.id], eRecords: true, name: "Ann Reyes", initials: TYPED, shown, ...body }, cookie), ctx(token));
   // ES-2a fix round 1 (m8 on the portal): a name the copy cannot print, before the agreement's request, consent or signature

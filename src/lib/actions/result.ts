@@ -10,6 +10,10 @@ export type ActionResult<T> =
 
 type Failure = Extract<ActionResult<never>, { ok: false }>;
 
+// Broker P0 Task 13: a fee agreement asked before the broker published one (the database's FN014 says the same). Here, so the link panel
+// (a client component) can say it too.
+export const NO_AGREEMENT = "Publish your fee agreement first. Ask support to set it up.";
+
 // Thrown to end an action with a failure result; `attempt` (common.ts) turns it back into the return value. Kept here, with no imports,
 // so a client-safe module (src/lib/funding/templates.ts) can throw one too.
 export class ActionError extends Error {

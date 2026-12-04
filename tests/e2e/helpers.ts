@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { renderFeeAgreement } from "../../src/lib/funding/fee-agreement";
 import { deleteAuthorizationsSql } from "../integration/db";
 import { totp } from "./users";
 
@@ -275,4 +276,20 @@ export async function expand(page: Page, title: string): Promise<Locator> {
   if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) await details.locator("summary").click();
   await expect(details).toHaveJSProperty("open", true);
   return details;
+}
+
+// Broker P0 Task 13: the fee agreement the e2e copy runs with: the template filled for Acme, written as the published one at version 1
+// (as the superuser, so every run has the same agreement; fee_agreement_publish would number a second run 2). Global setup calls it.
+export function acmeAgreement() {
+  const { clauses, terms } = renderFeeAgreement(
+    { company: "Acme Funding LLC", feePercent: 10, dueBusinessDays: 2, lateDollarsPerBusinessDay: 25, lateMaxBusinessDays: 100, nonCircumventionDays: 120 },
+    1,
+  );
+  const body = clauses.join("\n\n");
+  const sha256 = createHash("sha256").update(body, "utf8").digest("hex");
+  return { clauses, body, sha256, terms, history: [sha256] };
+}
+export function publishAcmeAgreement(): void {
+  const json = JSON.stringify(acmeAgreement()).replaceAll("'", "''");
+  localQuery(`update private.platform_settings set fee_agreement = '${json}'::jsonb where id returning id`);
 }

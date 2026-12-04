@@ -12,7 +12,7 @@ import { FileHero, WhatYouSigned } from "@/components/funding/portal-file";
 import { codeNotice, PortalCodeStep } from "@/components/funding/portal-code-step";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
-import { CLAUSES, stillApplying } from "@/lib/funding/fee-agreement";
+import { stillApplying } from "@/lib/funding/fee-agreement";
 import { intakePage } from "@/lib/funding/intake-server";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -106,8 +106,8 @@ export default async function DocumentLinkPage({ params, searchParams }: PagePro
   const agreementProps = async () => {
     const lines = (await portalDisclosure(db, link.business)).lines;
     const now = new Date();
-    return agreementBox
-      ? { requestId: agreementBox.requestId, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...CLAUSES], lines), identity: await identity(3) }
+    return agreementBox?.clauses
+      ? { requestId: agreementBox.requestId, clauses: agreementBox.clauses, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...agreementBox.clauses], lines), identity: await identity(3) }
       : null;
   };
   // F2-C2 (funding F-2 spec §6.3, §6.4): an owner's own link, while their copy is unsigned on an open file: their three stops, with their own

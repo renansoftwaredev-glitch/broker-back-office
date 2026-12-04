@@ -10,7 +10,7 @@ import { mergeCustom, validateCustom } from "@/lib/fields/validate";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { isRecord } from "@/lib/record";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { ActionError, type ActionResult, fail } from "./result";
+import { ActionError, type ActionResult, fail, NO_AGREEMENT } from "./result";
 
 export type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 type DbError = { code?: string; message?: string };
@@ -18,7 +18,7 @@ type DbError = { code?: string; message?: string };
 // ---------------------------------------------------------------- ending an action early
 
 // ActionError and fail live in result.ts (no imports, so client-safe modules can throw them); re-exported for the actions.
-export { ActionError, fail };
+export { ActionError, fail, NO_AGREEMENT };
 export const invalid = (fieldErrors: Record<string, string>) =>
   new ActionError({ ok: false, error: "Check the highlighted fields.", fieldErrors });
 
@@ -91,6 +91,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task F2-N fix round 2 (re-review M6): Send later's refusal of a funding text that reads as an offer (scheduleMessage adds the match)
   FN012: "Send offers and amounts by email, not text.",
   FN013: "A funding or credit-repair contact's date of birth is kept in the vault: save it under Numbers on the contact's page.", // SEC-1
+  FN014: NO_AGREEMENT, // broker P0 Task 12: fee_agreement_text_id before the broker publishes its agreement
+  FN015: "A client still has an unsigned fee agreement request. Wait until it is signed or closed, then publish again.", // broker P0 Task 12
   FN011: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.", // F2-B: "Another fee" never takes the agreement's
   FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
   FN006: "This file is over 60 pages. Upload each statement on its own.",

@@ -164,10 +164,11 @@ test("F2-B: the fee agreement's scope is said in full: the fee, when it is due, 
     figures: [],
   });
   for (const line of said!.details) expect(claimProblems(`${line.label} ${line.value}`)).toEqual([]);
-  for (const scope of [{ fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2 }, { fee_bp: 1000, fee_basis: "funded_amount", agreement_version: 1 },
-                       { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 2 }]) {
+  for (const scope of [{ fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2 }, { fee_bp: 1000, fee_basis: "funded_amount", agreement_version: 1 }]) {
     expect(describeScope(scope, "fee_terms"), JSON.stringify(scope)).toBeNull();
   }
+  // broker P0 Task 13: a later version's terms are said the same way (an agreement signed before a republish keeps its own)
+  expect(describeScope({ fee_bp: 1250, fee_basis: "funded_amount", due_business_days: 3, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 2 }, "fee_terms")?.details.length).toBe(3);
 });
 
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {

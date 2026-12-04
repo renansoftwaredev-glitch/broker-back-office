@@ -450,3 +450,10 @@ export class Fixture {
     }
   }
 }
+
+// Broker P0 Task 13: the fee agreement the funding tests sign: the Acme agreement (tests/fixtures/funding/acme-agreement.ts), written as
+// the published one at version 1. As the superuser, so a second run does not number it 2 as fee_agreement_publish would.
+export function publishAcmeAgreement(agreement: { clauses: readonly string[]; body: string; sha256: string; terms: object; history: readonly string[] }): void {
+  const json = JSON.stringify(agreement).replaceAll("'", "''");
+  superuserExec(`update private.platform_settings set fee_agreement = '${json}'::jsonb where id`);
+}

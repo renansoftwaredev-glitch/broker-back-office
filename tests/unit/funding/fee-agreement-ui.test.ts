@@ -19,6 +19,7 @@ import { FeeAgreementSign } from "@/components/funding/fee-agreement-sign";
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
 import { askApplication, askFeeAgreement } from "@/lib/actions/links";
 import { stillApplying } from "@/lib/funding/fee-agreement";
+import { ACME_AGREEMENT } from "../../fixtures/funding/acme-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { noFeeWarning } from "@/lib/funding/money";
 
@@ -78,7 +79,7 @@ test("M5: one rule for still applying: the link asks the application and it is n
 test("M9, M10: the Sign stop's name is the Full name; once signed and the page drawn again, focus goes to What you signed", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ done: "signed" }), { status: 200 })));
   const signed = createElement("h2", { id: "file-signed", tabIndex: -1, key: "h" }, LINK_COPY.signedTitle);
-  const stop = createElement(FeeAgreementSign, { key: "s", requestId: 25, disclosure: ["One line."], today: "Nov 16, 2026", shown: "0".repeat(64), headingClass: "" });
+  const stop = createElement(FeeAgreementSign, { key: "s", requestId: 25, clauses: ACME_AGREEMENT.clauses, disclosure: ["One line."], today: "Nov 16, 2026", shown: "0".repeat(64), headingClass: "" });
   await draw(createElement(Fragment, null, signed, stop));
   const name = host.querySelector<HTMLInputElement>("#agreement-name")!;
   expect(host.querySelector(`label[for="agreement-name"]`)!.textContent).toBe(LINK_COPY.agreementFullName);

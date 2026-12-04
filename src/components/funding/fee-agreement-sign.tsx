@@ -4,7 +4,7 @@ import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { CLAUSES, initialsProblem, MAX_INITIALS } from "@/lib/funding/fee-agreement";
+import { initialsProblem, MAX_INITIALS } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { post } from "./link-post";
 
@@ -14,12 +14,12 @@ const CONTROL = /\p{Cc}/u;
 /**
  * The Fee Agreement's 7 points (F2-B, funding F-2 spec §5.2 (c), §5.4), word for word, each with "Your initials" beside it (under it on a
  * phone): the inputs are named `initials`, in order, so the form posts them as the sign route reads them. `marked`: the ids of the ones a
- * refusal points to. Step 5 and the Sign stop share it.
+ * refusal points to. Step 5 and the Sign stop share it. `clauses`: the published agreement's points (broker P0 Task 13).
  */
-export function AgreementPoints({ marked }: { marked: ReadonlySet<string> }) {
+export function AgreementPoints({ clauses, marked }: { clauses: readonly string[]; marked: ReadonlySet<string> }) {
   return (
     <ol className="flex flex-col">
-      {CLAUSES.map((clause, i) => {
+      {clauses.map((clause, i) => {
         const id = `sign-initials-${i + 1}`;
         return (
           <li key={id} className="grid grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-b py-3 text-sm leading-[1.375rem] max-sm:grid-cols-[1.75rem_minmax(0,1fr)]">
@@ -57,8 +57,8 @@ export function AgreementPoints({ marked }: { marked: ReadonlySet<string> }) {
 }
 
 /** The first point whose initials are missing or not ones the agreement can print, as its input's id; null when all 7 are. */
-export function firstBadInitials(initials: readonly string[]): string | null {
-  const bad = CLAUSES.findIndex((_, i) => initialsProblem(initials[i] ?? ""));
+export function firstBadInitials(initials: readonly string[], points: number): string | null {
+  const bad = Array.from({ length: points }, (_, i) => initialsProblem(initials[i] ?? "")).indexOf(true);
   return bad === -1 ? null : `sign-initials-${bad + 1}`;
 }
 
@@ -78,8 +78,9 @@ const REFUSED: Record<string, string> = {
  * agreement alone: its 7 points initialled, the e-records box with exactly `disclosure` (signing's consent hashes it), the typed full name
  * and the day; Sign the fee agreement posts to /d/<token>/sign with `shown`, the hash page.tsx made of the points and the disclosure.
  */
-export function FeeAgreementSign({ requestId, disclosure, today, shown, headingClass, identity }: {
+export function FeeAgreementSign({ requestId, clauses, disclosure, today, shown, headingClass, identity }: {
   requestId: number;
+  clauses: readonly string[];
   disclosure: readonly string[];
   today: string;
   shown: string;
@@ -111,7 +112,7 @@ export function FeeAgreementSign({ requestId, disclosure, today, shown, headingC
     const data = new FormData(event.currentTarget);
     const initials = data.getAll("initials").map((v) => String(v).trim());
     const name = String(data.get("name") ?? "").trim();
-    const bad = firstBadInitials(initials);
+    const bad = firstBadInitials(initials, clauses.length);
     if (bad) return stop(LINK_COPY.signInitials, bad);
     if (!data.has("eRecords")) return stop(LINK_COPY.signERecordsAgreement, "agreement-erecords");
     if (!name || name.length > 200 || CONTROL.test(name)) return stop(LINK_COPY.signName, "agreement-name");
@@ -151,7 +152,7 @@ export function FeeAgreementSign({ requestId, disclosure, today, shown, headingC
           </h3>
           <p className={`text-sm ${INK_SOFT}`}>{LINK_COPY.agreementLead}</p>
         </div>
-        <AgreementPoints marked={marked} />
+        <AgreementPoints clauses={clauses} marked={marked} />
         <div className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 text-sm leading-[1.375rem]">
           <input id="agreement-erecords" type="checkbox" name="eRecords" aria-describedby="sign-status" aria-invalid={marked.has("agreement-erecords") || undefined} className="mt-0.5 size-5 aria-invalid:outline-2 aria-invalid:outline-offset-2 aria-invalid:outline-destructive" />
           <div className="flex min-w-0 flex-col gap-1">
