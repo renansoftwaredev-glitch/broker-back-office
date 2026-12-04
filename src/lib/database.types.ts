@@ -7310,6 +7310,11 @@ isOneToOne: false
 "agency_set_alert_client":
 { Args: { "p_client_id": number }; Returns: undefined
                            },
+"agent_files_new":
+{ Args: { "p_client_id": number }; Returns: {
+              "deal_name": string,"missing": (string)[],"opportunity_id": number,"partner_name": string,"sent_at": string
+            }[]
+                           },
 "ai_job_set":
 { Args: { "p_client_id": number,"p_job": string,"p_on": boolean }; Returns: boolean
                            },
@@ -9773,7 +9778,7 @@ isOneToOne: false
                            },
 "pipeline_board_cards":
 { Args: { "p_before"?: number,"p_client_id": number,"p_per_stage"?: number,"p_pipeline_id": number,"p_stage_id"?: number }; Returns: {
-              "contact_id": number,"email": string,"first_name": string,"id": number,"last_name": string,"name": string,"owner_user_id": string,"phone": string,"stage_entered_at": string,"stage_id": number,"status": string,"value_cents": number
+              "contact_id": number,"email": string,"first_name": string,"id": number,"last_name": string,"name": string,"owner_user_id": string,"partner_name": string,"phone": string,"stage_entered_at": string,"stage_id": number,"status": string,"value_cents": number
             }[]
                            },
 "pipeline_stage_totals":

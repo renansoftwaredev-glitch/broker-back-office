@@ -17,6 +17,8 @@ export type BoardCard = {
   owner: { email: string; initials: string } | null;
   /** Whole days since it entered its stage (Task 98-2d); a move on the board starts it again at 0. */
   days: number;
+  /** Broker P1 Task 7: the agent who sent the deal, for "from <agent>"; null for any other deal. */
+  partner?: string | null;
 };
 
 // The pipeline Deals and Home open on (UI-1, EN858): a funding client's Business funding, else the first.

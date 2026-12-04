@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { AgentFiles } from "@/components/funding/agent-files";
 import { AppLink } from "@/components/app-link";
 import { AttentionList } from "@/components/attention-list";
 import { Commissions } from "@/components/funding/hq/commissions";
@@ -159,7 +160,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     const read = supabase.from("opportunities").select("id, pipelines!inner(key)", { count: "exact", head: true }).match({ ...mine, status: "open", "pipelines.key": key });
     return owner ? read.eq("owner_user_id", owner) : read;
   };
-  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts, watchRead, slugRead] = await Promise.all([
+  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts, watchRead, slugRead, agentRead] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
@@ -178,6 +179,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     // F2-E (§8.3): the open 120-day watches, for every member (no money in them)
     supabase.rpc("funding_watches_list", { p_client_id: id }), // EN921 (M7): without a deal, the open watches only
     supabase.from("clients").select("booking_slug").eq("id", id).maybeSingle(), // F2-H: the online application's address
+    supabase.rpc("agent_files_new", { p_client_id: id }), // broker P1 Task 7: Sent by agents
   ]);
   const slug = row(slugRead, "load the client")?.booking_slug ?? null;
   const owed = owedRows ? rows(owedRows, "load the fees owed") : null;
@@ -222,6 +224,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
           <CopyLink url={appUrl(`/apply/${slug}`)} label={HQ_WORDS.applyLinkCopy} />
         </section>
       )}
+      <AgentFiles clientId={id} files={rows(agentRead, "load the agents' files")} timeZone={client.timezone} />
       {await needsList(
         [...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...(feesCard ? [feesCard] : []), ...(watchesCard ? [watchesCard] : []), ...upkeep],
         "Nothing needs you today: no file is stuck and no lender needs upkeep.",

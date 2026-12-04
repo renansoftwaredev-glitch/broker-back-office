@@ -17,6 +17,7 @@ export type CardRow = {
   last_name: string | null;
   email: string | null;
   phone: string | null;
+  partner_name: string | null; // broker P1 Task 7: the agent who sent the deal
 };
 
 // A card of the board: the value formatted, the contact's name, the owner by email from the client's team (Task 86; one who has left the
@@ -33,5 +34,6 @@ export function toBoardCard(row: CardRow, emails: Map<string, string>, now: numb
     contact: row.contact_id === null ? null : contactName(row),
     owner: owner ? { email: owner, initials: emails.has(row.owner_user_id!) ? ownerInitials(owner) : "?" } : null,
     days: Math.max(0, Math.floor((now - Date.parse(row.stage_entered_at)) / 86_400_000)),
+    ...(row.partner_name ? { partner: row.partner_name } : {}), // only on an agent's deal
   };
 }

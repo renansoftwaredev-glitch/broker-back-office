@@ -39,6 +39,7 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
         {card.name}
       </RowLink>
       {card.contact && <span className="text-[0.78125rem] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{card.contact}</span>}
+      {card.partner && <span className="text-[0.78125rem] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{`from ${card.partner}`}</span>}
       <div className="mt-0.5 flex items-center justify-between gap-2">
         <span className="min-w-0 text-[0.78125rem] leading-5 text-muted-foreground">
           <span className="text-sm font-semibold text-foreground tabular-nums">{card.value}</span>
