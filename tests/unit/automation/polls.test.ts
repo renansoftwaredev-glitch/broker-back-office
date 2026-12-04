@@ -121,7 +121,7 @@ test("a poll saves its outcome through the scoped client of its connection's cli
   // paid bookings' holds that ran out and their refunds, Task R5d-1)
   expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual([
     "ai_reply_claim", "booking_holds_release", "booking_refunds_claim", "engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_person_google_claim", "engine_poll_done", "google_events_claim",
-    "invoice_send_claim", "scheduled_messages_claim", "signing_bulk_claim", "signing_due_reminders", "signing_held_due", "staff_alerts_claim",
+    "invoice_send_claim", "partner_notices_claim", "scheduled_messages_claim", "signing_bulk_claim", "signing_due_reminders", "signing_held_due", "staff_alerts_claim",
   ]);
 });
 

@@ -622,7 +622,7 @@ set local role authenticated;
 select is(
   pg_temp.visible_tables(),
   (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public'
-     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')), -- grants Task 5: the service role's queue; grants P3 Task 21: the research cache; P3 FR-2 L-6: a building brief's inputs
+     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'partner_notices', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')), -- grants Task 5: the service role's queue; grants P3 Task 21: the research cache; P3 FR-2 L-6: a building brief's inputs
   'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a, and grant_jobs)');
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
@@ -638,7 +638,7 @@ select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
-                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
+                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'partner_notices', 'conversation_stars',
                                                      'user_call_settings', 'user_alert_settings', 'business_audit_optouts', 'business_audit_usage',
                                                      'grant_settings', -- grants Task 2: an agency's row, no client_id
                                                      'grant_retention_policies', -- grants Task 4: an agency's library, no client_id
@@ -848,7 +848,7 @@ select is(
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')
-     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')),
+     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'partner_notices', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')),
   0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries, Task 94a, and grant_jobs, grants Task 5: no privilege, no policy)');
 select is(
   (select count(*) from pg_class c
@@ -932,7 +932,7 @@ select is(
                                  'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: written by ai_job_set only
                                  'ai_rules', -- AIO-1 B2: written by ai_rule_add and ai_rule_change only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
-              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache',
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'partner_notices', 'grant_jobs', 'grant_research_cache',
                                  'grant_brief_build_inputs') then '' -- grants Task 5: the service role's queue; P3 FR-2 L-6: a building brief's inputs
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

@@ -5303,6 +5303,32 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"partner_notices": {
+                  Row: {
+                    "client_id": number,"created_at": string,"detail": NonNullable<Json>,"id": number,"key": string,"kind": string,"last_error": string | null,"locked_until": string | null,"referral_id": number,"sent_at": string | null,"tries": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"detail"?: NonNullable<Json>,"id"?: never,"key": string,"kind": string,"last_error"?: string | null,"locked_until"?: string | null,"referral_id": number,"sent_at"?: string | null,"tries"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"detail"?: NonNullable<Json>,"id"?: never,"key"?: string,"kind"?: string,"last_error"?: string | null,"locked_until"?: string | null,"referral_id"?: number,"sent_at"?: string | null,"tries"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_notices_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partner_notices_client_id_referral_id_fkey"
+      columns: ["client_id","referral_id"]
+isOneToOne: false
+      referencedRelation: "referrals"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"partner_programs": {
                   Row: {
                     "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"self_signup": boolean,"unpaid_agreement_template_id": number | null,"updated_at": string,"w9_template_id": number | null
@@ -9666,6 +9692,14 @@ isOneToOne: false
                            },
 "partner_link_issue":
 { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
+                           },
+"partner_notice_done":
+{ Args: { "p_error": string,"p_id": number,"p_sent": boolean }; Returns: undefined
+                           },
+"partner_notices_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "business": string,"client_id": number,"code": string,"detail": Json,"id": number,"kind": string,"person": string,"program": string,"referral_id": number,"to_email": string
+            }[]
                            },
 "partner_portal_try":
 { Args: { "p_code": string,"p_session_hash": string }; Returns: boolean

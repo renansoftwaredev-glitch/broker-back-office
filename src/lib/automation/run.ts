@@ -38,6 +38,7 @@ import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
 import { type ClientFacts, connectionFailed, failRun, failureCode, runStep } from "./step";
 import { FUNDING_PACK, loadFundingFooter } from "@/lib/funding/footer";
+import { sendPartnerNotices } from "@/lib/partners/notices";
 
 // R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher's own cap,
 // Task 7: a round that reads this many may have left more behind).
@@ -229,6 +230,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && polled.length === 0 && read < EVENT_BATCH) break;
   }
   if (Date.now() < deadline) await clientMessages();
+  if (Date.now() < deadline) await partnerNotices();
   if (Date.now() < deadline) await reminders();
   if (Date.now() < deadline) await heldSigningEmails();
   if (Date.now() < deadline) await bulkSends();
@@ -275,6 +277,15 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         const gave = await db.rpc("client_message_done", { p_id: row.id, p_lock: row.locked_until!, p_status: "task", p_message_id: null as never, p_reason: /^[A-Z0-9_]{1,64}$/.test(code) ? code : "UNEXPECTED" }); // review m1: reason_code's check (DB_unknown fails it)
         if (gave.error) log.error("engine: a client message could not be given to staff", { code: `DB_${gave.error.code}`, ...ids });
       }
+    }
+  }
+
+  // Broker P1 Task 8 (spec 6.3): the agents' emails from their outbox; one failure never fails the tick.
+  async function partnerNotices() {
+    try {
+      await sendPartnerNotices(admin);
+    } catch (error) {
+      log.error("engine: partner notices stopped", { code: failureCode(error) });
     }
   }
 

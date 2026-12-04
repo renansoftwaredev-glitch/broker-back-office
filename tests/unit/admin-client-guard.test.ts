@@ -331,6 +331,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
   "src/lib/automation/run.ts: handed to drainStaffAlerts", // appointment alerts to the team (Task R5c-4), whose own use is below
   "src/lib/automation/run.ts: handed to runBookingPayments", // Task R5d-1: paid bookings' holds and refunds (booking/pay.ts, pinned below)
+  "src/lib/automation/run.ts: handed to sendPartnerNotices", // broker P1 Task 8: the agents' outbox across clients (partner_notices_claim), each email through its client's own sender
   "src/lib/automation/run.ts: rpc engine_busy_alerts_due", // the daily "Google busy times stopped" email's clients, across clients (Task R5b-1)
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)

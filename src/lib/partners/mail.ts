@@ -84,6 +84,10 @@ export function newAgentFileEmail(m: Omit<NewFileMail, "clientId" | "to" | "prog
 }
 export const sendNewAgentFile = (m: NewFileMail) => sendPlain(m.clientId, m.to, m.program, newAgentFileEmail(m), "new agent file email failed");
 
+// Broker P1 Task 8 (spec 6.3): one of the agent's emails from the outbox (src/lib/partners/notices.ts), its words already made.
+export const sendPartnerNotice = (m: { clientId: number; to: string; program: string; mail: { subject: string; body: string } }) =>
+  sendPlain(m.clientId, m.to, m.program, m.mail, "partner notice email failed");
+
 // One plain-text email through the client's own sender, from the program's name. Never throws; a failure is logged by its code only.
 async function sendPlain(clientId: number, to: string, program: string, mail: { subject: string; body: string }, what: string): Promise<PartnerMail> {
   try {
