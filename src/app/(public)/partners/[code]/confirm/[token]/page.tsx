@@ -8,7 +8,7 @@ import { confirmWords } from "@/lib/partners/referral-form";
 import { confirmation } from "@/lib/partners/referrals";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Confirm" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Confirm", robots: { index: false, follow: false } };
 
 // The business owner's confirmation (Task 94b; spec §9.2): the emailed link opens this page, which only shows a button, so a mail scanner
 // that opens links records nothing. The button posts to ./yes, which records the owner's own email and voice consent once.

@@ -8,7 +8,7 @@ import { referFromPartner } from "@/lib/partners/referral-actions";
 import { consentTicks, PURPOSES } from "@/lib/partners/referral-form";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Refer a business" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Refer a business", robots: { index: false, follow: false } };
 
 // "Refer a business" (Task 94b; spec §9.2, §9.7; mockup mock-partner-refer): the signed-in partner sends a business owner who asked to
 // hear about funding. The owner is emailed to confirm; nothing is ever texted.

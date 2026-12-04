@@ -9,7 +9,7 @@ import { consentTicks, PURPOSES } from "@/lib/partners/referral-form";
 import { referralLink } from "@/lib/partners/referrals";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Business funding" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Business funding", robots: { index: false, follow: false } };
 
 // A partner's public referral link (Task 94b; spec §9.2, §9.7; mockup mock-referral-link): the business owner sends their own details; their
 // consent (email and phone, never texts) is recorded only when they press the button in the confirmation email (double opt-in, EN210). No sign-in. A paused partner's link says it is not active. Nothing here mentions

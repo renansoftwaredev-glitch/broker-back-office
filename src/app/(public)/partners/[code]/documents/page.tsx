@@ -11,7 +11,7 @@ import { type DocumentState, partnerDocuments } from "@/lib/partners/documents-p
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Your documents" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Your documents", robots: { index: false, follow: false } };
 
 const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
 

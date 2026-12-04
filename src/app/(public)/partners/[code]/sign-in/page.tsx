@@ -8,7 +8,7 @@ import { partnerPath, SIGN_IN_ERRORS } from "@/lib/partners/auth";
 import { programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Partner sign-in" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Partner sign-in", robots: { index: false, follow: false } };
 
 // Partner sign-in (Task 94a; spec §5): one email field, no password. After the post the page says "Check your email" whatever the address
 // was (the address is never put in the page's address). Messages come from a fixed list; nothing from the address bar is echoed.

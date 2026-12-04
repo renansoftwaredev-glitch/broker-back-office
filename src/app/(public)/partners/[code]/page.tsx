@@ -13,7 +13,7 @@ import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partn
 import { partnerReferrals } from "@/lib/partners/referrals";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Partner portal" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Partner portal", robots: { index: false, follow: false } };
 
 const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
 

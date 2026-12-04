@@ -6,7 +6,7 @@ import { programByCode, signInPath } from "@/lib/partners/portal";
 import { isLinkToken } from "@/lib/proposals/token";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Partner sign-in" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Partner sign-in", robots: { index: false, follow: false } };
 
 // The emailed link (Task 94a; spec §4): it only shows a button, so a mail scanner that opens the link does not use it up. Reading this page
 // checks and records nothing; the button's post does.

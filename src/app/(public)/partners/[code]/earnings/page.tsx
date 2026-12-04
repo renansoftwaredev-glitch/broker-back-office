@@ -14,7 +14,7 @@ import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partn
 import { localDate } from "@/lib/time";
 import { getBrand } from "@/lib/brand";
 
-export const metadata: Metadata = { title: { absolute: "Earnings" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Earnings", robots: { index: false, follow: false } };
 
 // A YYYY-MM-DD day as "Oct 12, 2026" (a calendar day: no time zone shift)
 const day = (ymd: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${ymd}T00:00:00Z`));
