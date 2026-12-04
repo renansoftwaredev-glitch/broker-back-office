@@ -26,6 +26,7 @@ import { sendPartnerDocument } from "@/lib/actions/signing";
 import { addPartnerStarterDocuments } from "@/lib/actions/signing";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { csrfFor } from "@/lib/partners/auth";
+import { agentCanSend } from "@/lib/partners/files-server";
 import { newLinkToken } from "@/lib/proposals/token";
 
 const admin = localAdmin();
@@ -144,3 +145,18 @@ test("uploads: a file too big or of the wrong type is refused in words; a good o
   expect(await (await finish(ref, started.documentId)).json()).toEqual({ ok: true });
   expect(ok(await admin.from("document_requests").select("status").eq("id", request.id).single(), "read").status).toBe("received");
 });
+
+// Final review, Important 1: finishing another agent's pending upload reads like a missing one (404), before Storage is asked
+test("agent B cannot finish agent A's pending upload: the same 404 as a missing one", async () => {
+  const started = (await (await begin(ref, { requestId: null, mime: "application/pdf", size: 4 })).json()) as { documentId: number };
+  expect(started.documentId).toBeGreaterThan(0);
+  expect((await finish(ref, started.documentId, other.token)).status).toBe(404);
+  expect((await finish(ref, 99_999_999)).status).toBe(404);
+});
+
+// Final review, Important 6: the Send a file page asks first whether the agent may send, and why not
+test("whether an agent may send: no agreement, or everything on file", async () => {
+  expect(await agentCanSend(code, unsigned.token)).toBe("agreement");
+  expect(await agentCanSend(code, signed.token)).toBe("ok");
+});
+

@@ -18,7 +18,8 @@ export function noticeWords(kind: NoticeKind, detail: Record<string, unknown>, f
   switch (kind) {
     case "received":
       subject = `We received your file: ${file.business}`;
-      lines = [`We received your file for ${file.business}. We emailed the owner the application to finish and sign.`];
+      // final review, Important 5: never says the owner was emailed (a known business, or the send gate, sends nothing)
+      lines = [`We received your file for ${file.business}. ${detail.known === true ? "The broker is checking this business." : "You can follow it and add documents on its page."}`];
       break;
     case "waiting_on": {
       const what = text(detail.title) ?? "a document";

@@ -16,12 +16,12 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
   const id = /^[1-9][0-9]{0,15}$/.test(documentId) ? Number(documentId) : 0;
   if (!isProgramCode(code) || !Number.isSafeInteger(id) || id < 1) return linkNotFound();
   const db = createAdminSupabase();
-  // the upload's path, to check the sealed file arrived; whose upload it is, partner_upload_complete checks against the session
-  const { data, error } = await db.from("partner_uploads").select("client_id, vault_documents!inner(storage_path, status)").eq("vault_document_id", id).maybeSingle();
+  // final review, Important 1: the session's own pending upload only, before Storage is asked; anything else reads as missing
+  const { data, error } = await db.rpc("partner_upload_path", { p_code: code, p_session_hash: tokenHash(token), p_document_id: id });
   if (error) throw Object.assign(new Error("Could not read an upload"), { code: error.code });
-  const doc = (data as { client_id: number; vault_documents: { storage_path: string; status: string } } | null);
-  if (!doc || doc.vault_documents.status !== "pending") return linkNotFound();
-  if (!(await objectExists(doc.client_id, doc.vault_documents.storage_path))) return linkReply({ error: LINK_COPY.uploadFailed }, 400);
+  const doc = data?.[0];
+  if (!doc) return linkNotFound();
+  if (!(await objectExists(doc.client_id, doc.storage_path))) return linkReply({ error: LINK_COPY.uploadFailed }, 400);
   const { error: completeError } = await db.rpc("partner_upload_complete", { p_code: code, p_session_hash: tokenHash(token), p_document_id: id });
   return completeError ? linkNotFound() : linkReply({ ok: true });
 }

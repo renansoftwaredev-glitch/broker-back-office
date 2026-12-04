@@ -9664,6 +9664,9 @@ isOneToOne: false
 "partner_application_submit":
 { Args: { "p_code": string,"p_company": string,"p_email": string,"p_ip": string,"p_name": string,"p_phone": string,"p_token_hash": string }; Returns: Json
                            },
+"partner_can_send":
+{ Args: { "p_code": string,"p_session_hash": string }; Returns: string
+                           },
 "partner_claim_decide":
 { Args: { "p_approve": boolean,"p_client_id": number,"p_referral_id": number }; Returns: undefined
                            },
@@ -9759,6 +9762,11 @@ isOneToOne: false
                            },
 "partner_upload_complete":
 { Args: { "p_code": string,"p_document_id": number,"p_session_hash": string }; Returns: undefined
+                           },
+"partner_upload_path":
+{ Args: { "p_code": string,"p_document_id": number,"p_session_hash": string }; Returns: {
+              "client_id": number,"storage_path": string
+            }[]
                            },
 "partner_user_update":
 { Args: { "p_client_id": number,"p_email": string,"p_name": string,"p_user_id": number }; Returns: undefined

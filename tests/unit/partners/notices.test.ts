@@ -32,3 +32,12 @@ test("the offer's email gives its terms and never a lender, even one put in its 
 test("funded gives the amount", () => {
   expect(noticeWords("funded", { amount_cents: 5_000_000 }, FILE).body).toContain("Copperline Bakery LLC funded: $50,000.00.");
 });
+
+// Final review, Important 5: the receipt never says the owner was emailed; a known business's receipt says the broker is checking it
+test("the received email: a new business can be followed on its page; a known one is being checked; neither claims an email to the owner", () => {
+  const fresh = noticeWords("received", { known: false }, FILE);
+  const known = noticeWords("received", { known: true }, FILE);
+  expect(fresh.body).toContain("We received your file for Copperline Bakery LLC. You can follow it and add documents on its page.");
+  expect(known.body).toContain("We received your file for Copperline Bakery LLC. The broker is checking this business.");
+  for (const mail of [fresh, known]) expect(mail.body).not.toMatch(/emailed the owner/);
+});

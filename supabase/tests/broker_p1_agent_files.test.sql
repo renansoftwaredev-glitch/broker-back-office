@@ -95,8 +95,9 @@ select results_eq($$ select r.status, (select count(*) from partner_uploads p wh
   $$ values ('received'::text, 1::bigint) $$, 'the request is received and the upload is the agent''s');
 create temp table extra as select * from public.partner_upload_begin('acmeprog1', pg_temp.h('s-P-0001'), (select ref from fx), null,
                                                                      'application/pdf', 2000, '\x01'::bytea, 'v1');
+do $$ begin perform public.partner_upload_complete('acmeprog1', pg_temp.h('s-P-0001'), (select id from extra)); end $$;
 select is((select r.title from document_requests r where r.vault_document_id = (select id from extra)), 'From the agent',
-  'a document with no request goes in as "From the agent"');
+  'a document with no request goes in as "From the agent" once it arrived (final review, Important 2)');
 
 select * from finish();
 rollback;

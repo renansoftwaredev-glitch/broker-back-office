@@ -48,6 +48,13 @@ export async function sendNewAgentFileAlert(m: { clientId: number; dealId: numbe
   }
 }
 
+/** Whether the session's agent may send a file (final review, Important 6): "ok", or why not ("agreement", "w9", "session"). */
+export async function agentCanSend(code: string, sessionToken: string): Promise<"ok" | "agreement" | "w9" | "session"> {
+  const { data, error } = await createAdminSupabase().rpc("partner_can_send", { p_code: code, p_session_hash: tokenHash(sessionToken) });
+  if (error) throw Object.assign(new Error("Could not check the agent"), { code: error.code });
+  return data as "ok" | "agreement" | "w9" | "session";
+}
+
 /** The session's agent's own file (partner_file_read), or null: another agent's, a missing one, or no session read the same. */
 export async function readAgentFile(code: string, sessionToken: string, referralId: number): Promise<AgentFileRaw | null> {
   const { data, error } = await createAdminSupabase().rpc("partner_file_read", { p_code: code, p_session_hash: tokenHash(sessionToken), p_referral_id: referralId });
