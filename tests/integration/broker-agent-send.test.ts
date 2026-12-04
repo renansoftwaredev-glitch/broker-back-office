@@ -19,7 +19,7 @@ vi.mock("next/server", async (original) => ({
   },
 }));
 
-import { POST as sendRoute } from "@/app/(public)/partners/[code]/send/route";
+import { POST as sendRoute } from "@/app/(public)/partners/[code]/send/file/route";
 import { POST as beginRoute } from "@/app/(public)/partners/[code]/files/[ref]/upload/route";
 import { POST as finishRoute } from "@/app/(public)/partners/[code]/files/[ref]/upload/[documentId]/route";
 import { sendPartnerDocument } from "@/lib/actions/signing";
@@ -54,7 +54,7 @@ function post(path: string, body: string, type: string, { token = signed.token, 
 const send = (fields: Record<string, string>, options: { token?: string; origin?: string | null; csrf?: string } = {}) => {
   const token = options.token ?? signed.token;
   const body = new URLSearchParams({ ...FILE, csrf: options.csrf ?? csrfFor(token), ...fields }).toString();
-  return sendRoute(post(`/partners/${code}/send`, body, "application/x-www-form-urlencoded", { token, origin: options.origin }), { params: Promise.resolve({ code }) });
+  return sendRoute(post(`/partners/${code}/send/file`, body, "application/x-www-form-urlencoded", { token, origin: options.origin }), { params: Promise.resolve({ code }) });
 };
 const begin = (ref: string, json: object, token = signed.token) =>
   beginRoute(post(`/partners/${code}/files/${ref}/upload`, JSON.stringify(json), "application/json", { token, csrf: csrfFor(token) }), { params: Promise.resolve({ code, ref }) });

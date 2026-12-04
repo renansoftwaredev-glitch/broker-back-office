@@ -35,7 +35,7 @@ export default async function SendFilePage({ params, searchParams }: PageProps<"
             {error}
           </p>
         )}
-        <form method="post" action={partnerPath(code, "/send")} className="card flex flex-col gap-4 p-5">
+        <form method="post" action={partnerPath(code, "/send/file")} className="card flex flex-col gap-4 p-5">
           <input type="hidden" name="csrf" value={session.csrf} />
           <TextField label="Business name" id="business_name" required maxLength={200} className={field} />
           <div className="grid gap-4 md:grid-cols-2">

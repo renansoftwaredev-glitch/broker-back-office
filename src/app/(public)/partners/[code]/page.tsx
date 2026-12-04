@@ -51,7 +51,7 @@ export default async function PartnerHome({ params }: PageProps<"/partners/[code
                 Send us a business
               </h2>
               <p className="max-w-[60ch] text-sm text-muted-foreground">
-                Send us a business owner's file, with their documents, or share your link so they can send their own details.
+                Send us a business owner&apos;s file, with their documents, or share your link so they can send their own details.
               </p>
             </div>
             <div>

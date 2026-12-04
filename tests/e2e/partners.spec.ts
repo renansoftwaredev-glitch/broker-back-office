@@ -268,7 +268,7 @@ test.describe.serial("partner portal", () => {
     await phone.getByRole("button", { name: "Sign in" }).click();
     await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Welcome, Priya");
     const portal = phone.getByRole("navigation", { name: "Partner portal" });
-    await portal.getByRole("link", { name: "Refer a business" }).click();
+    await phone.goto(phone.url().replace(/(\/partners\/[a-z0-9]+).*$/, "$1/refer")); // broker P1: Refer a business left the menu for Send a file; the page stays
     await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Refer a business");
     await hydrated(phone);
     await axe(phone);
@@ -298,7 +298,7 @@ test.describe.serial("partner portal", () => {
     await expect(phone.getByRole("list", { name: "Referrals" })).toContainText("Received");
 
     // the same partner refers a business the client already knows: a claim, and still "Received"
-    await portal.getByRole("link", { name: "Refer a business" }).click();
+    await phone.goto(phone.url().replace(/(\/partners\/[a-z0-9]+).*$/, "$1/refer")); // broker P1: Refer a business left the menu for Send a file; the page stays
     await hydrated(phone);
     await phone.getByLabel("First name").fill("Kim");
     await phone.getByLabel("Last name").fill("Ortega");
@@ -343,7 +343,7 @@ test.describe.serial("partner portal", () => {
     await fits(phone, 390);
     await shot94b(phone, "partner-home-390");
     const refLink = (await phone.getByText(/\/partners\/[a-z0-9]+\/r\/[a-z0-9]{16}$/).innerText()).trim();
-    await portal.getByRole("link", { name: "Refer a business" }).click();
+    await phone.goto(phone.url().replace(/(\/partners\/[a-z0-9]+).*$/, "$1/refer")); // broker P1: Refer a business left the menu for Send a file; the page stays
     await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Refer a business");
     await shot94b(phone, "partner-refer-390");
     await phone.setViewportSize({ width: 1440, height: 900 });
@@ -470,7 +470,7 @@ test.describe.serial("partner portal", () => {
     const portal = phone.getByRole("navigation", { name: "Partner portal" });
     for (const [name, path, shotName] of [
       ["Home", "", "portal-home-390"],
-      ["Refer a business", "/refer", "portal-refer-390"],
+      ["Send a file", "/send", "portal-send-390"], // broker P1: in place of Refer a business
       ["My referrals", "/referrals", "portal-referrals-390"],
       ["Documents", "/documents", "portal-documents-unpaid-390"],
     ] as const) {

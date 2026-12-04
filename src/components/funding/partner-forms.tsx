@@ -563,17 +563,20 @@ export function WaitingRequests({ clientId, requests, canDecide }: { clientId: n
 export function SignupSwitch({ clientId, on, url }: { clientId: number; on: boolean; url: string }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
+  const [checked, setChecked] = useState(on); // shown at once; put back if the save fails
   async function toggle(next: boolean) {
+    setChecked(next);
     if (await submit(() => setPartnerSignup({ client_id: clientId, on: next }))) router.refresh();
+    else setChecked(!next);
   }
   return (
     <div className="flex flex-col gap-3">
       <label className="flex items-center gap-2 text-sm font-medium">
-        <input type="checkbox" className="size-4" checked={on} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
+        <input type="checkbox" className="size-4" checked={checked} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
         Let agents sign up
       </label>
       <p className="max-w-prose text-sm text-muted-foreground">
-        {on ? `Agents ask to join at ${url}. You approve each one under Waiting for approval.` : "Off: agents join only when you add them."}
+        {checked ? `Agents ask to join at ${url}. You approve each one under Waiting for approval.` : "Off: agents join only when you add them."}
       </p>
       {error && <FormError id="signup-error" message={error} />}
     </div>

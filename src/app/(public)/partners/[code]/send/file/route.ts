@@ -8,7 +8,7 @@ import { smallBody } from "@/lib/vault/link";
 // Broker P1 Task 5 (spec 6.2): "Send a file". The Origin check and the session's CSRF token; then partner_file_submit as the session's
 // agent. A new business lands on its file page (?sent=1) and the owners and admins are emailed after the answer; a known one lands there
 // too (its page says the broker is checking). An agent whose agreement is not on file goes back with the reason. Nothing logged but a code.
-export async function POST(request: Request, { params }: RouteContext<"/partners/[code]/send">) {
+export async function POST(request: Request, { params }: RouteContext<"/partners/[code]/send/file">) {
   const { code } = await params;
   if (!sameOrigin(request, appOrigin())) return forbidden();
   if (!isProgramCode(code)) return new Response("Not found", { status: 404 });
