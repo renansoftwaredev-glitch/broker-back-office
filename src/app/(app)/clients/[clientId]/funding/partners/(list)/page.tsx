@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
-import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, PartnersHeader, ProgramForm, SendAllLinks } from "@/components/funding/partner-forms";
+import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, PartnersHeader, ProgramForm, SendAllLinks, SignupSwitch, WaitingRequests, type WaitingRequest } from "@/components/funding/partner-forms";
 import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
 import { PageHeader } from "@/components/page-header";
 import { appUrl } from "@/lib/app-url";
@@ -31,9 +31,9 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const supabase = await createServerSupabase();
-  const [powers, program, partnerRows, claimRows, templateRows, onFileRows] = await Promise.all([
+  const [powers, program, partnerRows, claimRows, templateRows, onFileRows, requestRows] = await Promise.all([
     getClientPowers(client.id),
-    supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
+    supabase.from("partner_programs").select("code, name, kind, self_signup, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
     supabase.from("partners").select("id, code, name, kind, status, earns_commission, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
     // referrals of contacts the client already had, oldest first (Task 94b)
     supabase
@@ -47,6 +47,8 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
     supabase.from("signing_templates").select("id, name").eq("client_id", client.id).is("archived_at", null).order("name"),
     // what is on file for each partner's current person (Task 94d: the Documents column)
     supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
+    // broker P1 Task 3: agents who asked to join and confirmed their email, oldest first
+    supabase.from("partner_applications").select("id, name, company, email, phone, confirmed_at").eq("client_id", client.id).eq("status", "waiting").order("confirmed_at").limit(100),
   ]);
   const current = row(program, "load the partner program");
 
@@ -85,6 +87,14 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
     business: r.business_name,
     contact: r.contacts ? { id: r.contacts.id, name: contactName(r.contacts) } : null,
   }));
+  const requests: WaitingRequest[] = rows(requestRows, "load the partner requests").map((r) => ({
+    id: r.id,
+    name: r.name,
+    company: r.company,
+    email: r.email,
+    phone: r.phone,
+    date: formatDateTime(r.confirmed_at ?? "", client.timezone),
+  }));
   const { sender } = await businessEmail(scopedDb(createAdminSupabase(), client.id));
 
   return (
@@ -119,6 +129,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
           </span>
         </p>
       )}
+      <WaitingRequests clientId={client.id} requests={requests} canDecide={powers.admin} />
       <ClaimsSection clientId={client.id} claims={claims} canDecide={powers.admin} />
       {powers.admin && active > 0 && <SendAllLinks clientId={client.id} active={active} />}
       {partners.length > 0 ? (
@@ -132,6 +143,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
         <div className="flex max-w-4xl flex-col gap-4">
           <Collapsible title="Program settings">
             <ProgramForm clientId={client.id} program={{ name: current.name, kind: current.kind, isNew: false }} />
+            <SignupSwitch clientId={client.id} on={current.self_signup} url={appUrl(partnerPath(current.code, "/join"))} />
           </Collapsible>
           <Collapsible title="Partner agreement and W-9">
             <p className="max-w-prose text-sm text-muted-foreground">

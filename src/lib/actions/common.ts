@@ -176,6 +176,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   PD009: "This partner earns no commission, so no W-9 is asked for. Switch Earns commission to Yes first.",
   PD010: "This partner earns no commission. Switch Earns commission to Yes first.",
   PD011: "A payout needs the partner agreement with commission and a W-9, both signed by the person who signs in now, and their taxpayer ID.",
+  PD014: "This request was already decided.", // broker P1: a signup request is approved or declined once
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
   // payments (engine Task 24): Stripe is never a funding or credit-repair client's default (EF4, EN3); no credit-repair invoice while
   // credit repair is on hold (EN7)

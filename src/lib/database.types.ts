@@ -9660,6 +9660,9 @@ isOneToOne: false
 "partner_sign_out":
 { Args: { "p_code": string,"p_session_hash": string }; Returns: undefined
                            },
+"partner_signup_set":
+{ Args: { "p_client_id": number,"p_on": boolean }; Returns: boolean
+                           },
 "partner_tin_save":
 { Args: { "p_ciphertext": string,"p_code": string,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_session_hash": string,"p_wrapped_key": string }; Returns: string
                            },

@@ -71,6 +71,10 @@ late fee per business day and for how many days, non-circumvention days), their 
     - Team shows the Trifecta support login;
     - the partner sign-in page (`/partners/<program code>/sign-in`) shows the broker's name, in the page and in the tab;
     - no page says Trifecta (`npm run test:e2e -- brand-guard` checks the same against a local copy).
+13. Optional, when the broker wants agents to sign up on their own: the broker turns on **Let agents sign up** on Partners, Program
+    settings, and chooses the partner agreement and W-9 templates under Partner agreement and W-9 (or adds the starter ones). The join
+    address (`/partners/<program code>/join`) shows there; agents who confirm their email wait under **Waiting for approval**. Approving one
+    emails their sign-in link and sends the agreement and the W-9; they can send files once both are signed.
 
 ## Every release
 

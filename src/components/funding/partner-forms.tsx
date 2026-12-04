@@ -13,6 +13,7 @@ import { useSubmit } from "@/components/use-submit";
 import {
   addPartner,
   type BulkLinks,
+  decidePartnerApplication,
   decidePartnerClaim,
   type LinkOutcome,
   savePartnerDocuments,
@@ -20,6 +21,7 @@ import {
   sendAllPartnerSignInLinks,
   sendPartnerSignInLink,
   setPartnerCommission,
+  setPartnerSignup,
   setPartnerStatus,
   updatePartner,
   updatePartnerPerson,
@@ -480,6 +482,100 @@ export function CopyAddress({ url }: { url: string }) {
       <p role="status" className="meta w-full">
         {copied}
       </p>
+    </div>
+  );
+}
+
+// Broker P1 Task 3 (spec 6.1): agents who asked to join on /partners/<code>/join and confirmed their email. Approve adds them and sends the
+// invite, the agreement and the W-9; Decline emails a short no. Hidden when nothing waits.
+export type WaitingRequest = { id: number; name: string; company: string; email: string; phone: string; date: string };
+
+export function WaitingRequests({ clientId, requests, canDecide }: { clientId: number; requests: WaitingRequest[]; canDecide: boolean }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [said, setSaid] = useState("");
+  const [shown, setShown] = useState(requests.length > 0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  if (requests.length > 0 && !shown) setShown(true);
+  async function decide(request: WaitingRequest, approve: boolean) {
+    setSaid("");
+    const result = await submit(() => decidePartnerApplication({ client_id: clientId, id: request.id, approve }));
+    if (!result) return;
+    const { email, documents } = result as { email: LinkOutcome; documents: boolean };
+    setSaid(
+      approve
+        ? `${request.name} is a partner now.${email === "sent" ? " We emailed their sign-in link." : " Their sign-in link did not go: send it from their page."}${documents ? " The agreement and W-9 are on their way." : " Send the agreement and W-9 from their page."}`
+        : `${request.name}'s request is declined.${email === "sent" ? " We emailed them." : ""}`,
+    );
+    headingRef.current?.focus();
+    router.refresh();
+  }
+  if (!shown) return null;
+  return (
+    <section aria-labelledby="requests-heading" className="card flex flex-col">
+      <div className="flex flex-col gap-1 px-5 pt-5">
+        <h2 id="requests-heading" ref={headingRef} tabIndex={-1} className="section-title outline-none">
+          Waiting for approval
+        </h2>
+        <p className="max-w-prose text-sm text-muted-foreground">These agents asked to join and confirmed their email. Approve them to send their sign-in link, partner agreement and W-9.</p>
+      </div>
+      <p role="status" className="min-h-5 px-5 pt-2 text-sm">
+        {said}
+      </p>
+      {error && (
+        <div className="px-5 pb-2">
+          <FormError id="requests-error" message={error} />
+        </div>
+      )}
+      {requests.length === 0 ? (
+        <p className="meta px-5 pb-5">Nothing waiting.</p>
+      ) : (
+        <ul className="divide-y border-t">
+          {requests.map((request) => (
+            <li key={request.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
+              <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
+                <span className="font-medium">{`${request.name}, ${request.company}`}</span>
+                <span className="meta">{`${request.email} · ${request.phone} · ${request.date}`}</span>
+              </div>
+              {canDecide ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" disabled={busy} onClick={() => decide(request, true)} aria-label={`Approve ${request.name}`}>
+                    <CircleCheck aria-hidden="true" />
+                    Approve
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => decide(request, false)} aria-label={`Decline ${request.name}`}>
+                    <CircleX aria-hidden="true" />
+                    Decline
+                  </Button>
+                </div>
+              ) : (
+                <span className="meta">An owner or admin decides.</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** "Let agents sign up": turns /partners/<code>/join on or off, and shows its address while on. */
+export function SignupSwitch({ clientId, on, url }: { clientId: number; on: boolean; url: string }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  async function toggle(next: boolean) {
+    if (await submit(() => setPartnerSignup({ client_id: clientId, on: next }))) router.refresh();
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" className="size-4" checked={on} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
+        Let agents sign up
+      </label>
+      <p className="max-w-prose text-sm text-muted-foreground">
+        {on ? `Agents ask to join at ${url}. You approve each one under Waiting for approval.` : "Off: agents join only when you add them."}
+      </p>
+      {error && <FormError id="signup-error" message={error} />}
     </div>
   );
 }

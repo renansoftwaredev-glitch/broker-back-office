@@ -3,13 +3,14 @@
 import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
-import { sendPartnerLink } from "@/lib/partners/mail";
+import { sendPartnerLink, sendSignupDeclined } from "@/lib/partners/mail";
 import { newLinkToken } from "@/lib/proposals/token";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, dbFailure, fail, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
+import { sendPartnerDocument } from "./signing";
 
 // The partner portal's staff actions (Task 94a; spec §3, §5). Owners and admins of a funding client's agency run the program and its
 // partners; every change goes through a definer that checks the role again (CR007; aal2) and writes the audit row. "Send a sign-in link"
@@ -102,6 +103,55 @@ export async function addPartner(input: z.input<typeof addSchema>): Promise<Acti
       outcome = "failed"; // the partner is added; Send a sign-in link tries again
     }
     return { ok: true, data: { id: ids.partner_id, email: outcome } };
+  });
+}
+
+// Broker P1 Task 3 (spec 6.1): the "Let agents sign up" switch and the decision on a waiting signup request.
+const signupSchema = z.object({ client_id: recordId(), on: z.boolean() });
+
+/** Turns agent self-signup (/partners/<code>/join) on or off. Owners and admins only (partner_signup_set checks again). */
+export async function setPartnerSignup(input: z.input<typeof signupSchema>): Promise<ActionResult<{ on: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(signupSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { error } = await supabase.rpc("partner_signup_set", { p_client_id: data.client_id, p_on: data.on });
+    if (error) throw dbFailure(error, "save the signup setting");
+    return { ok: true, data: { on: data.on } };
+  });
+}
+
+const decideSchema = z.object({ client_id: recordId(), id: recordId(), approve: z.boolean() });
+
+/**
+ * Approves or declines a waiting signup request. Approve adds the partner (partner_application_decide runs partner_add), emails the invite
+ * with a sign-in link, then sends the partner agreement and the W-9 (the agent earns commission). documents: both went; when one could not
+ * (no templates chosen, no email sender) the partner is still added and the owner sends them from the partner's page. Decline emails a
+ * short no.
+ */
+type Decided = { approved: boolean; email: LinkOutcome; documents: boolean };
+export async function decidePartnerApplication(input: z.input<typeof decideSchema>): Promise<ActionResult<Decided>> {
+  return attempt(async (): Promise<ActionResult<Decided>> => {
+    const { data, supabase, userId } = await begin(decideSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: decided, error } = await supabase.rpc("partner_application_decide", { p_application_id: data.id, p_approve: data.approve });
+    if (error) throw dbFailure(error, "decide the request");
+    const result = decided as { approved: boolean; partner_id: number | null; user_id: number | null; to: string; name: string; program: string };
+    if (!result.approved) {
+      const mail = await sendSignupDeclined({ clientId: data.client_id, to: result.to, name: result.name, program: result.program });
+      return { ok: true, data: { approved: false, email: mail.sent ? "sent" : mail.code === "NO_EMAIL_SENDER" ? "no_sender" : "failed", documents: false } };
+    }
+    let email: LinkOutcome;
+    try {
+      email = await emailLink(supabase, data.client_id, result.user_id!, userId, true);
+    } catch {
+      email = "failed"; // the partner is added; Send a sign-in link tries again
+    }
+    let documents = true;
+    for (const kind of ["agreement", "w9"] as const) {
+      const sent = await sendPartnerDocument({ client_id: data.client_id, partner_id: result.partner_id!, kind });
+      if (!sent.ok) documents = false;
+    }
+    return { ok: true, data: { approved: true, email, documents } };
   });
 }
 

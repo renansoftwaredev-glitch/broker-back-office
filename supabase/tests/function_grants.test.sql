@@ -243,6 +243,7 @@ insert into allowed (fn, role, definer, reason) values
   ('palette_search(text, bigint)', 'authenticated', false, 'security invoker: runs under the caller''s own grants and row-level security'),
   ('partner_add(bigint, text, text, text, text, boolean)', 'authenticated', true, 'definer: owners and admins of the client only (require_client_admin)'),
   ('partner_application_decide(bigint, boolean)', 'authenticated', true, 'definer: owners and admins of the request''s client only (require_client_admin; broker P1)'),
+  ('partner_signup_set(bigint, boolean)', 'authenticated', true, 'definer: owners and admins of the client only (require_client_admin; broker P1)'),
   ('partner_claim_decide(bigint, bigint, boolean)', 'authenticated', true, 'definer: owners and admins of the client only (require_client_admin)'),
   ('partner_document_send(bigint, bigint, text, timestamp with time zone)', 'authenticated', true, 'definer: owners and admins of the client only (require_client_admin)'),
   ('partner_documents_on_file(bigint)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),
