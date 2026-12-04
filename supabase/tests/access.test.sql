@@ -233,6 +233,9 @@ insert into partner_applications (client_id, name, company, email, phone, status
 insert into referrals (client_id, partner_id, source, contact_id, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   select x.client_id, x.id, 'form', (select min(k.id) from contacts k where k.client_id = x.client_id), 'Owner', 'One', 'Business', 'Equipment',
          'existing_contact', 'v2', repeat('a', 64) from partners x;
+-- broker P1 Task 4: an agent's upload per referral (written by the partner side's definers; members read it)
+insert into partner_uploads (client_id, referral_id, vault_document_id)
+  select r.client_id, r.id, (select min(d.id) from vault_documents d where d.client_id = r.client_id) from referrals r;
 -- partner commissions (Task 94d; written by the money definers and the fee trigger): the program rate, a payout and its paid line
 insert into commission_rules (client_id, kind, rate_bp) select id, 'percent', 1000 from clients;
 insert into payouts (client_id, partner_id, total_cents, paid_on, method) select client_id, id, 100, '2026-10-01', 'check' from partners;

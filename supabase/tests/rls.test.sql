@@ -253,6 +253,9 @@ insert into partner_applications (client_id, name, company, email, phone, status
 -- referrals (Task 94b; written by the partner side's definers): one per partner
 insert into referrals (client_id, partner_id, source, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   select client_id, id, 'form', 'Owner', 'One', 'Business', 'Equipment', 'created', 'v2', repeat('a', 64) from partners;
+-- broker P1 Task 4: an agent's upload per referral (written by the partner side's definers; members read it)
+insert into partner_uploads (client_id, referral_id, vault_document_id)
+  select r.client_id, r.id, (select min(d.id) from vault_documents d where d.client_id = r.client_id) from referrals r;
 -- partner commissions (Task 94d; written by the money definers and the fee trigger): the program rate, a payout and its paid line
 insert into commission_rules (client_id, kind, rate_bp) select id, 'percent', 1000 from clients;
 insert into payouts (client_id, partner_id, total_cents, paid_on, method) select client_id, id, 100, '2026-10-01', 'check' from partners;
@@ -859,7 +862,7 @@ select is(
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls', 'call_transcripts',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
-                                 'partner_users', 'partner_applications', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
+                                 'partner_users', 'partner_applications', 'partner_uploads', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
                                  'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions', 'conversations',
                                  'scheduled_messages', 'conversation_notes', 'client_business_hours', 'client_ai_replies', 'conversation_suggestions',
                                  'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members',

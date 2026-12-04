@@ -5375,6 +5375,44 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"partner_uploads": {
+                  Row: {
+                    "client_id": number,"created_at": string,"id": number,"partner_user_id": number | null,"referral_id": number,"updated_at": string,"vault_document_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"id"?: never,"partner_user_id"?: number | null,"referral_id": number,"updated_at"?: string,"vault_document_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"partner_user_id"?: number | null,"referral_id"?: number,"updated_at"?: string,"vault_document_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_uploads_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partner_uploads_client_id_partner_user_id_fkey"
+      columns: ["client_id","partner_user_id"]
+isOneToOne: false
+      referencedRelation: "partner_users"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "partner_uploads_client_id_referral_id_fkey"
+      columns: ["client_id","referral_id"]
+isOneToOne: false
+      referencedRelation: "referrals"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "partner_uploads_client_id_vault_document_id_fkey"
+      columns: ["client_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"partner_users": {
                   Row: {
                     "client_id": number,"created_at": string,"email": string,"id": number,"last_sign_in_at": string | null,"name": string,"partner_id": number,"updated_at": string
@@ -9615,6 +9653,9 @@ isOneToOne: false
 "partner_earnings_read":
 { Args: { "p_code": string,"p_month": string,"p_session_hash": string }; Returns: Json
                            },
+"partner_file_submit":
+{ Args: { "p_code": string,"p_consent": Json,"p_file": Json,"p_ip": string,"p_session_hash": string }; Returns: Json
+                           },
 "partner_link_issue":
 { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
                            },
@@ -9668,6 +9709,14 @@ isOneToOne: false
                            },
 "partner_update":
 { Args: { "p_client_id": number,"p_kind": string,"p_name": string,"p_partner_id": number }; Returns: undefined
+                           },
+"partner_upload_begin":
+{ Args: { "p_code": string,"p_kek_version": string,"p_mime": string,"p_referral_id": number,"p_request_id": number,"p_session_hash": string,"p_size": number,"p_wrapped_key": string }; Returns: {
+              "class": string,"id": number,"storage_path": string
+            }[]
+                           },
+"partner_upload_complete":
+{ Args: { "p_code": string,"p_document_id": number,"p_session_hash": string }; Returns: undefined
                            },
 "partner_user_update":
 { Args: { "p_client_id": number,"p_email": string,"p_name": string,"p_user_id": number }; Returns: undefined
