@@ -247,6 +247,9 @@ insert into ai_rules (client_id, body, status, confirmed_at) select id, 'Call it
 insert into partner_programs (client_id, name) select id, 'Program' from clients;
 insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner', 'iso' from clients;
 insert into partner_users (client_id, partner_id, name, email) select client_id, id, 'Pat', 'pat-' || client_id || '@example.com' from partners;
+-- broker P1 Task 1: an agent's signup request per client (written by its definers; members read it)
+insert into partner_applications (client_id, name, company, email, phone, status, ip_hash)
+  select id, 'Ann Agent', 'Agent Co', 'ann-' || id || '@example.com', '+12125550100', 'waiting', extensions.digest('ip', 'sha256') from clients;
 -- referrals (Task 94b; written by the partner side's definers): one per partner
 insert into referrals (client_id, partner_id, source, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   select client_id, id, 'form', 'Owner', 'One', 'Business', 'Equipment', 'created', 'v2', repeat('a', 64) from partners;
@@ -856,7 +859,7 @@ select is(
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls', 'call_transcripts',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
-                                 'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
+                                 'partner_users', 'partner_applications', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
                                  'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions', 'conversations',
                                  'scheduled_messages', 'conversation_notes', 'client_business_hours', 'client_ai_replies', 'conversation_suggestions',
                                  'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members',

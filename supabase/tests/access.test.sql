@@ -226,6 +226,9 @@ insert into partner_login_links (client_id, partner_user_id, token_hash, expires
   select client_id, id, extensions.digest('link-' || id, 'sha256'), now() + interval '15 minutes' from partner_users;
 insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
   select extensions.digest('session-' || id, 'sha256'), client_id, id, now() + interval '7 days' from partner_users;
+-- broker P1 Task 1: an agent's signup request per client (written by its definers; members read it)
+insert into partner_applications (client_id, name, company, email, phone, status, ip_hash)
+  select id, 'Ann Agent', 'Agent Co', 'ann-' || id || '@example.com', '+12125550100', 'waiting', extensions.digest('ip', 'sha256') from clients;
 -- referrals (Task 94b; written by the partner side's definers): one per partner, for the client's first contact
 insert into referrals (client_id, partner_id, source, contact_id, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   select x.client_id, x.id, 'form', (select min(k.id) from contacts k where k.client_id = x.client_id), 'Owner', 'One', 'Business', 'Equipment',
