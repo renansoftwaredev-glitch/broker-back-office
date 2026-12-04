@@ -459,16 +459,16 @@ test.describe.serial("design pass", () => {
     // Workflows' name carries its needs-attention count once there is one (Task 96 review M11), Conversations its unread count (R4a-1)
     for (const name of ["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Win-back", "Payments", "Documents", "Settings", "Agency HQ"])
       await expect(nav.getByRole("link", name === "Workflows" || name === "Conversations" ? { name: new RegExp(`^${name}`) } : { name, exact: true })).toBeVisible();
-    for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents"])
+    for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Team", "Audit log", "State rules", "Incidents"])
       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", /.*/);
     for (const [group, count] of [["Customers", 5], ["Automate", 3], ["Get paid", 2], ["Settings and agency", 2]] as const) // R6a-8: Win-back (the campaigns module)
       await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveCount(count);
-    await page.goto("/hq"); // the member is an owner, so Team, Audit log, State rules, Site opt-outs and Incidents are there
+    await page.goto("/hq"); // the member is an owner, so Team, Audit log, State rules and Incidents are there
     await expect(nav.getByRole("list", { name: "Agency", exact: true }).getByRole("link")).toHaveCount(3);
     await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveCount(3);
-    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveCount(4); // Audit Task 8: Site opt-outs
+    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveCount(3); // broker P0 Task 4: no Site opt-outs
     await page.goto(`/clients/${clientA}/contacts`);
     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");

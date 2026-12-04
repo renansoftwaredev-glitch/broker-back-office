@@ -25,7 +25,6 @@ import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditDealForm } from "@/components/opportunity-form";
 import { OwnerForm } from "@/components/owner-form";
-import { AuditSection } from "@/components/business-audit/audit-section";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
@@ -874,7 +873,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             {signing}
           </Section>
 
-          {client.pack_key === "ai-agency" && <AuditSection clientId={clientId} opportunityId={id} timeZone={client.timezone} />}
 
           {fieldsSection}
 

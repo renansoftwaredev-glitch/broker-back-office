@@ -9,8 +9,6 @@ import { canManageBilling, getClient, getMemberRoles, getOwnAccount, param, pars
 import { getAiRepliesState } from "@/lib/data/ai-replies";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime, plural } from "@/lib/format";
-import { hasAudits } from "@/lib/nav";
-import { getEntitlements } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -50,7 +48,7 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
     .limit(SHOWN);
   if (door) list = list.eq("door", door);
   if (status) list = list.eq("status", status);
-  const [off, runs, calls, usage, team, jobsOff, replies, demo, entitlements, prospecting, repliesState, rules] = await Promise.all([
+  const [off, runs, calls, usage, team, jobsOff, replies, demo, prospecting, repliesState, rules] = await Promise.all([
     supabase.from("client_ai_off").select("turned_off_at, turned_off_by").eq("client_id", client.id).maybeSingle(),
     list,
     supabase.from("ai_runs").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("month", month),
@@ -59,14 +57,13 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
     supabase.from("client_ai_jobs_off").select("job").eq("client_id", client.id),
     supabase.from("client_ai_replies").select("auto_pilot, auto_suggest").eq("client_id", client.id).maybeSingle(),
     scopedDb(createAdminSupabase(), client.id).select("demo_prospects", "id").limit(1), // read only, after the owners-and-admins check above
-    getEntitlements(client.id),
     getOwnAccount(client.id, client.pack_key),
     getAiRepliesState(client),
     supabase.from("ai_rules").select("id, body, status, active, proposed_by").eq("client_id", client.id).order("id"),
   ]);
   const replied = row(replies, "load Auto-pilot's switch");
   const offJobs = new Set(rows(jobsOff, "load the AI jobs").map((r) => r.job));
-  const has = { every: true, funding: client.pack_key === "funding", audits: hasAudits(client.pack_key, entitlements), prospecting, demo: rows(demo, "load the demo line").length > 0 };
+  const has = { every: true, funding: client.pack_key === "funding", audits: false /* broker P0 Task 4: no audits screens, so no audit AI switches */, prospecting, demo: rows(demo, "load the demo line").length > 0 };
   const jobs = (Object.keys(AI_JOBS) as AiJob[]).filter((job) => has[AI_JOBS[job].shown]);
   const jobOn = Object.fromEntries((Object.keys(AI_JOBS) as AiJob[]).map((job) => [job, job === "autopilot" ? replied?.auto_pilot === true : !offJobs.has(job)])) as Record<AiJob, boolean>;
   const switched = row(off, "load the AI switch");

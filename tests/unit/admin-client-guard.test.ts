@@ -112,10 +112,6 @@ const ALLOWED = [
   // AUDIT_WORKER_DIRECT_CALLS
   "src/app/api/audit-worker/route.ts",
   "src/lib/business-audit/server.ts",
-  // Audit Task 10 (Ruling EN367, refresh §T10; carry C186): the audit's actions sign a screenshot's upload or download in the private
-  // audit-evidence bucket (no storage policy, the vault's pattern) and write the person checks' findings through scopedDb, each only after
-  // the member's own session read the audit or its evidence through row-level security; pinned in AUDIT_ACTION_DIRECT_CALLS
-  "src/lib/actions/business-audits.ts",
   // Task R5b-2: the public booking page has no user, like /c/; one file reaches the service role (the pages and the actions call it), and
   // only through the booking definers, which take the link's parts or the calendar the page resolved and decide everything; pinned in
   // BOOKING_DIRECT_CALLS, with the order of a booking
@@ -630,42 +626,6 @@ test("sender_domain_checked and a mailbox's token and connection are called only
   }
   expect(action.match(/checkAndSave\(/g)).toHaveLength(3); // its definition and the two actions above
 }, 30_000);
-
-// Audit Task 10: the audit actions' service-role uses: the two signed addresses. The findings go through scopedDb for the audit's client.
-const AUDIT_ACTION_DIRECT_CALLS = [
-  "src/lib/actions/business-audits.ts: storage (not a literal name)", // beginEvidenceUpload: <client>/<audit>/<uuid>.<ext>, after openAudit
-  "src/lib/actions/business-audits.ts: storage (not a literal name)", // evidenceFileUrl: the evidence row's own path, read through RLS first
-  "src/lib/actions/business-audits.ts: storage (not a literal name)", // Task AU-1 auditPictures: the screenshot rows' own paths, read through RLS first
-];
-
-test("the audit actions call the service role only for the evidence bucket, each after a row-level security read", () => {
-  const file = "src/lib/actions/business-audits.ts";
-  const text = readFileSync(file, "utf8");
-  expect(serviceRoleUses(file, text).sort()).toEqual(AUDIT_ACTION_DIRECT_CALLS);
-  // a function's text, from its name to the next line that closes a top-level block
-  const body = (name: string) => {
-    const start = text.indexOf(`function ${name}(`);
-    return text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
-  };
-  const before = (name: string, read: string) => {
-    const b = body(name);
-    expect(b.indexOf(read), `${name} reads first`).toBeGreaterThan(-1);
-    expect(b.indexOf(read), `${name} reads before the service role`).toBeLessThan(b.indexOf("createAdminSupabase()"));
-  };
-  before("beginEvidenceUpload", "await openAudit(supabase");
-  before("evidenceFileUrl", 'supabase.from("business_audit_evidence")');
-  before("rebuild", 'supabase.from("business_audit_tests")');
-  before("freezeAuditReport", "await getAudit(supabase"); // Task 13: the report is built from the RLS read, then frozen through scopedDb
-  // Task AU-1: the pictures are signed after the screenshot rows' RLS read; an answer is saved through scopedDb after the finding's
-  before("auditPictures", 'supabase.from("business_audit_evidence")');
-  before("confirmAuditCheck", 'supabase.from("business_audit_findings")');
-  // each person-check action logs its row with the member's session (the definer checks access) before rebuilding with the service role
-  for (const [name, rpc] of [["logAuditTest", "business_audit_test_log"], ["followUpAuditTest", "business_audit_test_follow_up"], ["recordAuditObservation", "business_audit_observe"]] as const) {
-    const b = body(name);
-    expect(b.indexOf(`supabase.rpc("${rpc}"`), name).toBeGreaterThan(-1);
-    expect(b.indexOf(`supabase.rpc("${rpc}"`), name).toBeLessThan(b.indexOf("await rebuild("));
-  }
-});
 
 // Task R6a-6: Call's outcome rebuilds a dialer test call's audit findings through scopedDb only after call_outcome_set ran under the
 // member's own session (it checks the member reaches the call, and names that call's client and audit)

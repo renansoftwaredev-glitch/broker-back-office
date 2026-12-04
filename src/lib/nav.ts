@@ -1,8 +1,7 @@
 import {
-  Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
+  BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
-import type { ModuleAccess } from "@/lib/plans/setup";
 import type { ModuleKey } from "@/lib/proposals/modules";
 
 // The app's menu, by job (Task 96, direction §3.1). The client switcher decides which tree shows: inside a client, that client's work (Home,
@@ -23,12 +22,9 @@ export type NavItem = {
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
-/** Audits run only in the agency's own account on the ai-agency pack (Audit Task 8; refresh G7: own account = every module on). */
-export const hasAudits = (packKey: string | null | undefined, access: ModuleAccess | undefined): boolean => packKey === "ai-agency" && access?.all === true;
-
-/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits.
+/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated).
  *  `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
-export function clientMenu(clientId: number, { funding, audits = false, prospecting = false }: { funding: boolean; audits?: boolean; prospecting?: boolean }): NavGroup[] {
+export function clientMenu(clientId: number, { funding, prospecting = false }: { funding: boolean; prospecting?: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
     {
@@ -62,7 +58,6 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
         // "Deals" on screen; the board and its tables keep "pipelines" and "opportunities" (direction §3.1)
         { href: `${base}/pipelines`, label: "Deals", icon: SquareKanban, below: true, also: [`${base}/opportunities`] },
         // a prospect's website, listing and phone answers checked before a sales call (Audit Task 8): Trifecta's own account only
-        ...(audits ? [{ href: `${base}/business-audits`, label: "Audits", icon: ScanSearch, below: true }] : []),
         // the Calendar (Task R5a-3): a core module (EN368 #5), so every client has it
         { href: `${base}/calendar`, label: "Calendar", icon: CalendarDays, module: "calendar" },
         // the inbox (Task R4a-1): its count is the client's unread conversations; a core module (Ruling EN260), so every client has it
@@ -128,7 +123,6 @@ export function agencyMenu({ offer, owner, demoLine = false }: { offer: boolean;
               { href: "/agency/audit", label: "Audit log", icon: ScrollText },
               { href: "/agency/state-rules", label: "State rules", icon: Landmark },
               // the sites that asked the audit's reader not to read them (Audit Task 8)
-              { href: "/agency/site-optouts", label: "Site opt-outs", icon: Ban },
               ...(owner ? [{ href: "/agency/incidents", label: "Incidents", icon: ShieldAlert }] : []),
             ],
           },

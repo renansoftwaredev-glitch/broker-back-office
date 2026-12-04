@@ -1,6 +1,6 @@
 // Task R6a-6: a person check's findings rebuilt with the service role, for one client's audit, after a change that a definer made and
 // checked: a dialer test call's outcome (call_outcome_set, under the member's session) and the callback job's answer (outreach_callback_set).
-// The same reads and personFindings as the audit actions' own rebuild (src/lib/actions/business-audits.ts), through scopedDb.
+// The same reads and personFindings as the audit actions' own rebuild had (that file is gone in the broker product), through scopedDb.
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";

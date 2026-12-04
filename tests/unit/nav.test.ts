@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, hasAudits, menuHome, NAV_COOKIE, navCookie, readNavCookie, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, menuHome, NAV_COOKIE, navCookie, readNavCookie, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
 
 const labels = (groups: ReturnType<typeof clientMenu>) => groups.flatMap((g) => g.items.map((i) => i.label));
 
@@ -31,6 +31,11 @@ describe("clientMenu", () => {
     const hrefs = [...clientMenu(7, legacy).flatMap((g) => g.items), ...clientFooter(7), ...agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items)].map((i) => i.href);
     expect(hrefs.filter((href) => href.includes("/grants"))).toEqual([]);
   });
+  it("links nowhere to the audits screens or site opt-outs, even with the old audits option (broker P0 Task 4)", () => {
+    const legacy = { funding: true, audits: true, prospecting: true };
+    const hrefs = [...clientMenu(7, legacy).flatMap((g) => g.items), ...clientFooter(7), ...agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items)].map((i) => i.href);
+    expect(hrefs.filter((href) => href.includes("business-audits") || href.includes("site-optouts"))).toEqual([]);
+  });
   it("links nowhere to the agency offer page (broker P0 Task 3)", () => {
     const hrefs = [...agencyMenu({ offer: true, owner: true }), ...agencyMenu({ offer: false, owner: false })].flatMap((g) => g.items).map((i) => i.href);
     expect(hrefs).not.toContain("/agency/offer");
@@ -39,21 +44,11 @@ describe("clientMenu", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
   });
-  it("shows Audits under Customers after Deals only in the agency's own ai-agency account (Audit Task 8)", () => {
-    const customers = clientMenu(7, { funding: false, audits: true })[1]!;
-    expect(customers.items.map((i) => i.label)).toEqual(["Contacts", "Deals", "Audits", "Calendar", "Conversations", "Reviews"]);
-    expect(customers.items[2]).toMatchObject({ href: "/clients/7/business-audits", below: true });
-    expect(labels(clientMenu(7, { funding: false }))).not.toContain("Audits");
-    expect(hasAudits("ai-agency", { all: true, modules: [] })).toBe(true);
-    expect(hasAudits("ai-agency", { all: false, modules: [] })).toBe(false); // a marketing agency on the ai-agency setup (refresh G7)
-    expect(hasAudits("hvac", { all: true, modules: [] })).toBe(false);
-    expect(hasAudits("ai-agency", undefined)).toBe(false);
-  });
   it("shows Find customers with Prospecting after Customers only in Trifecta's own account (Task R6a-7, EN458)", () => {
     const groups = clientMenu(7, { funding: false, prospecting: true });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Find customers", "Automate", "Get paid"]);
     expect(groups[2]!.items).toEqual([expect.objectContaining({ href: "/clients/7/prospecting", label: "Prospecting", below: true, count: "prospecting" })]);
-    expect(labels(clientMenu(7, { funding: false, audits: true }))).not.toContain("Prospecting");
+    expect(labels(clientMenu(7, { funding: false }))).not.toContain("Prospecting");
     expect(clientMenu(7, { funding: false }).map((g) => g.label)).not.toContain("Find customers");
   });
   it("shows Calendar under Customers, before Conversations, on the calendar module (Task R5a-3)", () => {
@@ -75,7 +70,7 @@ describe("clientMenu", () => {
 describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
     expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
-    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
+    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Team", "Industry packs", "Audit log", "State rules"]);
     expect(agencyMenu({ offer: true, owner: true, demoLine: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
     expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
   });
@@ -129,7 +124,7 @@ describe("menuHome", () => {
     }
   };
   walk(root);
-  const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const clientItems = [...clientMenu(1, { funding: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
   const agencyItems = agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
@@ -205,10 +200,10 @@ describe("folding the menu's groups", () => {
     expect(links(funding)).toBe(17);
     expect(opened(funding, null)).toEqual([["Funding", true], ["Customers", false], ["Automate", false], ["Get paid", false]]);
     expect(opened(funding, "Customers")).toEqual([["Funding", false], ["Customers", true], ["Automate", false], ["Get paid", false]]);
-    const own = clientMenu(7, { funding: false, audits: true, prospecting: true });
-    expect(opened(own, null).filter(([, o]) => o).map(([l]) => l)).toEqual(["Customers"]);
+    const own = clientMenu(7, { funding: false, prospecting: true }); // broker P0 Task 4: without Audits, a short menu
+    expect(opened(own, null).every(([, o]) => o)).toBe(true);
     expect(opened(clientMenu(7, { funding: false }), null).every(([, o]) => o)).toBe(true);
-    expect(opened(clientMenu(7, { funding: false, audits: true }), "Automate").every(([, o]) => o)).toBe(true);
+    expect(opened(clientMenu(7, { funding: false }), "Automate").every(([, o]) => o)).toBe(true);
     const agency = agencyMenu({ offer: true, owner: true, demoLine: true });
     expect(opened(agency, null).every(([, o]) => o)).toBe(true);
   });

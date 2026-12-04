@@ -2,15 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
-// Task R6a-3: the printed report's page, read as a member (their session) of the agency's own account (its door, auditClient, passed)
-const page = vi.hoisted(() => ({ client: null as unknown }));
-vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => page.client }));
-vi.mock("@/lib/business-audit/gate", () => ({ auditClient: async () => ({ timezone: "America/Chicago" }) }));
-vi.mock("next/cache", () => ({ refresh: () => undefined })); // carry C214: the start action's import; no page here
-
-import AuditReportPage from "@/app/(print)/clients/[clientId]/business-audits/[auditId]/report/page";
 import { GET, POST } from "@/app/api/audit-worker/route";
-import { startBusinessAudit } from "@/lib/actions/business-audits";
 import { ProviderError } from "@/lib/automation/errors";
 import { createReader } from "@/lib/business-audit/reader";
 import { auditServices } from "@/lib/business-audit/services";
@@ -142,30 +134,6 @@ test("a plain address that never answers gives no 'did not send visitors' findin
   expect((await checks(id)).basics).toBe("done");
   const keys = ok(await admin.from("business_audit_findings").select("key").eq("audit_id", id).eq("check_key", "basics"), "read the findings").map((f) => f.key);
   expect(keys).not.toContain("no_https_redirect");
-});
-
-// Carry C214 (after R6a-5's one shared-host list, EN451; fix round 1, EN454 M6): a person's full audit, started through the start path
-// (startBusinessAudit: the address field, then business_audit_start), still reads a business's own site on a site builder's subdomain; only
-// the builder's bare domain, directories, link pages and social hosts are refused.
-test("a person's full audit reads a business's own site on a site builder's subdomain", { timeout: 120_000 }, async () => {
-  const { own } = await ownAccount();
-  page.client = (await fx.owner()).client;
-  for (const host of ["lumen.wixsite.com", "lumen.godaddysites.com", "lumen.square.site", "lumen.weebly.com"]) {
-    const origin = `https://${host}`;
-    site.pages.clear();
-    site.asked.length = 0;
-    site.pages.set(`${origin}/robots.txt`, { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nAllow: /\n" });
-    site.html(`${origin}/`, `<html><head><title>Lumen Aesthetics</title></head><body><h1>Lumen Aesthetics</h1>${TEXT}</body></html>`);
-    const started = await startBusinessAudit({ clientId: own, url: host, companyName: `Lumen ${host}`, packKey: "med-spa", notOnGoogle: true });
-    if (!started.ok) throw new Error(`${host}: the start was refused: ${JSON.stringify(started)}`);
-    const id = started.data.auditId;
-    expect(ok(await admin.from("business_audits").select("mode, url").eq("id", id).single(), "read the audit"), host).toEqual({ mode: "full", url: `${origin}/` });
-    await runAuditWorker({ admin, services: auditServices(), slow: false });
-    expect(site.asked.map((a) => a.url), host).toContain(`${origin}/`);
-    const status = await checks(id);
-    expect(status.basics, host).toBe("done");
-    expect(Object.values(status).filter((s) => s.includes("PLATFORM")), host).toEqual([]);
-  }
 });
 
 test("a robots-closed home page gets no page fetch and no speed call", { timeout: 60_000 }, async () => {
@@ -353,7 +321,7 @@ async function ownAccount() {
   return { own, company, db: scopedDb(admin, own) };
 }
 
-test("a light audit runs exactly its 7 checks, ends auto_done with no task, and its automatic findings reach v2; it has no printed report", { timeout: 90_000 }, async () => {
+test("a light audit runs exactly its 7 checks, ends auto_done with no task, and its automatic findings reach v2", { timeout: 90_000 }, async () => {
   const { own, company, db } = await ownAccount();
   lumen(); // its pages show texting: a full audit would make the test-text task
   const id = await startLightAudit(db, { companyId: company, url: "https://lumen.example/", packKey: "med-spa" });
@@ -369,10 +337,6 @@ test("a light audit runs exactly its 7 checks, ends auto_done with no task, and 
   const found = await findingsV2(db, company);
   expect(found.map((f) => f.key)).toEqual(expect.arrayContaining(["no_local_data", "speed_poor_lab"]));
   for (const f of found) expect([f.audit_id, f.mode, f.origin, f.status, f.v, f.kind], f.key).toEqual([id, "light", "automatic", "auto_done", 2, "lack"]);
-
-  // the print route answers 404 for it (a member of the account reads it with their own session)
-  page.client = (await fx.owner()).client;
-  await expect(AuditReportPage({ params: Promise.resolve({ clientId: String(own), auditId: String(id) }) })).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
 });
 
 test("a positive reply starts a full audit of the company's site, its person tasks the run owner's and marked optional (EN428 C28)", async () => {

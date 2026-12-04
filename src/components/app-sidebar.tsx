@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, hasAudits, menuHome, NAV_COOKIE, type NavItem, navCookie, readNavCookie } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, menuHome, NAV_COOKIE, type NavItem, navCookie, readNavCookie } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
@@ -142,7 +142,7 @@ export function SidebarContent({ clients, rail, offer, owner, demoLine, navGroup
   const menu =
     id === undefined
       ? agencyMenu({ offer, owner, demoLine })
-      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true })
+      : clientMenu(id, { funding: client?.packKey === "funding", prospecting: client?.trifecta === true })
           .map((g) => ({ label: g.label, items: clientNav(g.items, client) }));
   const footer = id === undefined ? [] : clientFooter(id);
   // only the page's menu home is marked, the most specific item (Task 21)
