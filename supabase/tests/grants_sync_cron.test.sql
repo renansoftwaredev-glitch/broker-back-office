@@ -93,27 +93,23 @@ insert into ids select 'extract', j.id from grant_jobs j where j.dedupe_key = 'e
 
 -- ---------------------------------------------------------------- the schedule
 
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-sync-daily'),
-  $$0 7 * * * select private.grant_job_enqueue('sync_grants_gov', '{"page":1}', null, 'sync_grants_gov:daily', now())$$,
-  'grants-sync-daily queues page 1 of the Grants.gov sync at 07:00 UTC, once a day');
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-sam-daily'),
-  $$30 7 * * * select private.grant_job_enqueue('sync_sam', '{}', null, 'sync_sam:daily', now())$$,
-  'grants-sam-daily queues the SAM.gov sync at 07:30 UTC');
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-expire-daily'),
-  $$0 6 * * * select private.grant_job_enqueue('expire_facts', '{}', null, 'expire_facts:daily', now())$$,
-  'grants-expire-daily queues the fact expiry at 06:00 UTC');
+select is((select count(*)::int from cron.job where jobname = 'grants-sync-daily'), 0, 'the broker product does not schedule grants-sync-daily');
+select is((select count(*)::int from cron.job where jobname = 'grants-sam-daily'), 0, 'the broker product does not schedule grants-sam-daily');
+select is((select count(*)::int from cron.job where jobname = 'grants-expire-daily'), 0, 'the broker product does not schedule grants-expire-daily');
 -- Release 10.23 gate finding 3: a day's enqueue adds nothing while the kind's job still waits (no worker URL yet): one job, never a backlog
 delete from public.grant_jobs where kind = 'sync_sam';
-do $$ begin execute (select command from cron.job where jobname = 'grants-sam-daily'); end $$;
+-- the job's command, run by hand: the broker product does not schedule it
+select private.grant_job_enqueue('sync_sam', '{}', null, 'sync_sam:daily', now());
 update public.grant_jobs set created_at = created_at - interval '3 days', run_after = run_after - interval '3 days' where kind = 'sync_sam';
-do $$ begin execute (select command from cron.job where jobname = 'grants-sam-daily'); end $$;
+-- the job's command, run by hand: the broker product does not schedule it
+select private.grant_job_enqueue('sync_sam', '{}', null, 'sync_sam:daily', now());
 select is((select count(*)::int from public.grant_jobs where kind = 'sync_sam' and status = 'queued'), 1, 'a waiting SAM.gov sync is not queued again on a later day');
 update public.grant_jobs set status = 'done', finished_at = now() where kind = 'sync_sam';
-do $$ begin execute (select command from cron.job where jobname = 'grants-sam-daily'); end $$;
+-- the job's command, run by hand: the broker product does not schedule it
+select private.grant_job_enqueue('sync_sam', '{}', null, 'sync_sam:daily', now());
 select is((select count(*)::int from public.grant_jobs where kind = 'sync_sam' and status = 'queued'), 1, 'once it ran, the next day queues it again');
 delete from public.grant_jobs where kind = 'sync_sam';
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-jobs-trim'), '30 5 * * * select private.grant_jobs_trim()',
-  'grants-jobs-trim runs daily at 05:30 UTC');
+select is((select count(*)::int from cron.job where jobname = 'grants-jobs-trim'), 0, 'the broker product does not schedule grants-jobs-trim');
 select is((select private.grant_job_enqueue('sync_grants_gov', '{"page":1}', null, 'sync_grants_gov:' || current_date, now())
            = private.grant_job_enqueue('sync_grants_gov', '{"page":1}', null, 'sync_grants_gov:' || current_date, now())), true,
   'the day''s dedupe key queues the sync once while it waits');

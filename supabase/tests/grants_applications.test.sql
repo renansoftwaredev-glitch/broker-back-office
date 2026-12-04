@@ -495,7 +495,7 @@ select is(private.grant_rechecks_retry(), 2, 'the daily retry queues the failed 
 select is((select array_agg(r order by r) from unnest(pg_temp.rechecks()) r where r like '% queued'),
   array['appX fact_change recheck:application:# queued', 'opp recheck:# queued'],
   'not the withdrawn one, nor one checked since, nor a bad payload, nor a failure older than two days');
-select is((select schedule from cron.job where jobname = 'grants-recheck-retry'), '0 7 * * *', 'it runs with the daily sync, at 07:00 UTC');
+select is((select count(*)::int from cron.job where jobname = 'grants-recheck-retry'), 0, 'the broker product does not schedule grants-recheck-retry');
 
 -- ---------------------------------------------------------------- a staff rule approved for an older version counts as pending
 

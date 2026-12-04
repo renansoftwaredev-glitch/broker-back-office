@@ -88,7 +88,7 @@ test("no page the owner can reach by a link breaks the policy", async ({ browser
   });
   await loginWithMfa(page);
 
-  const queue = ["/hq", "/", `/clients/${hvac}`, `/clients/${funding}`].map((path) => new URL(path, APP_URL));
+  const queue = ["/tasks", "/", `/clients/${hvac}`, `/clients/${funding}`].map((path) => new URL(path, APP_URL));
   const seen = new Set(queue.map(shape));
   const broken: string[] = [];
   let visited = 0;
@@ -190,7 +190,7 @@ test("the main flows break nothing: sign-in, MFA, HQ, a client, the funding deal
     // sign-in and the second factor, then HQ, the client and its funding deal page
     await loginWithMfa(page);
     await check("sign-in and MFA");
-    for (const path of ["/hq", `/clients/${funding}`, `/clients/${funding}/contacts`, `/clients/${funding}/pipelines`, `/clients/${funding}/opportunities/${deal}`]) {
+    for (const path of ["/tasks", `/clients/${funding}`, `/clients/${funding}/contacts`, `/clients/${funding}/pipelines`, `/clients/${funding}/opportunities/${deal}`]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
       await check(path);

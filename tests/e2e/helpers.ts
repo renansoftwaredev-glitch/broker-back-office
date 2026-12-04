@@ -16,6 +16,8 @@ export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", 
 // assertion gets. Only for a wait on a page load, never on a UI change. 45 s, the navigation budget of the editors and writer configs (EN844:
 // a game keeps the CPU at 100% during gates); 20 s ran out there. In the main config the test's timeout (30 s by default) can end it first.
 export const PAGE_LOAD_MS = 45_000;
+// Broker P0 Task 7: sign-in lands on the funding desk, on New client when there is none yet, and staff on My tasks.
+export const LANDING = /\/(clients\/\d+\/funding|clients\/new|tasks)$/;
 
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>
@@ -129,7 +131,7 @@ export async function loginWithMfa(page: Page, { email, password, totpSecret }: 
   await signIn(page, email, password);
   await expect(page).toHaveURL(/\/mfa$/, { timeout: PAGE_LOAD_MS });
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/(clients\/\d+\/funding|clients\/new|tasks)$/, { timeout: PAGE_LOAD_MS });
+  await expect(page).toHaveURL(LANDING, { timeout: PAGE_LOAD_MS });
 }
 
 // Runs SQL on the LOCAL database with the Supabase CLI (never a linked one) and returns the rows: for what no API role may read or change,

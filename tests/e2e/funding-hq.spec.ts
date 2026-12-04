@@ -17,14 +17,14 @@ import {
 } from "./users";
 
 // Funding HQ and Dave's path (Funding Task 29, spec §9.3, §12). This spec's own owner (Dave, an owner) and staff member S (assigned, no
-// money grant), each with a TOTP factor of their own and signed in once in a context of their own. Dave makes the funding client on the
-// New client form; S takes the application and asks for the documents and the five authorizations; the client answers on the link in a
+// money grant), each with a TOTP factor of their own and signed in once in a context of their own. Dave makes the funding client (through
+// create_client_with_pack); S takes the application and asks for the documents and the five authorizations; the client answers on the link in a
 // context with no login; Dave takes the file through every gate built since the plan: an active lender with its signed agreement (FR45),
 // the package check, the disclosure opened before the choice (FR48), the client's choice before the lender's acceptance (FR47), accepted
 // before funded (FR46b) and the funded figures locked once marked (FR50). The authorizations are removed as the superuser before the
 // client is (FR26); no step sets a legal hold (FR22).
 // F1-9 (funding spec §17.2, rewritten): Funding HQ as a route on F1-2c's reads: the month's sentence (dollars for a money holder, a count
-// for everyone else), the facts and each stop's line, All processors, the needs-you cards (the stuck file the one Agency HQ names),
+// for everyone else), the facts and each stop's line, All processors, the needs-you cards (the stuck file and its reason),
 // commissions by month and the scorecard's money columns hidden without the grant (absent from the HTML and the RSC payload), the
 // scorecard's period, New deal to the staff form with a client's own required field (C453), and the page at 390 px, 200% text and axe.
 const CLIENT = "E2E Funding HQ";
@@ -171,16 +171,10 @@ test.describe.serial("Funding HQ", () => {
     browser,
   }) => {
     test.setTimeout(5 * 60_000);
-    // Dave makes the funding client on the New client form
-    let page = await open("owner", "/clients/new");
-    await page.getByLabel("Name (required)", { exact: true }).fill(CLIENT);
-    await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    const pack = page.getByLabel("Industry pack (required)");
-    await pack.selectOption((await pack.locator("option[value^='funding@']").getAttribute("value"))!);
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+$/); // its Home (QA-1 G4)
-    clientId = Number(/\/clients\/(\d+)$/.exec(page.url())![1]);
+    // Dave's funding client. Broker P0 Task 7: New client leads to the funding desk once one exists, and the suite's single agency has one
+    // already, so the client is made through the same create_client_with_pack call the form makes (broker-landing covers the first desk)
+    clientId = await createPackClient(people.owner, CLIENT, "funding");
+    let page = await open("owner", `/clients/${clientId}`);
     today = localDate(new Date(), "America/Chicago");
     lenderId = (await seedFundingLenders(clientId)).active;
     await stateExampleSoftPull(clientId);
@@ -430,7 +424,7 @@ test.describe.serial("Funding HQ", () => {
     await axe(page);
   });
 
-  test("staff without the money grant: counts, never dollars; the stuck file is the one Agency HQ names, with the same reason", async () => {
+  test("staff without the money grant: counts, never dollars; the stuck file and its reason", async () => {
     // a file 10 days in Docs Needed, and a burst of 21 vault opens by Dave this hour (as the superuser: the log is append-only)
     stalledId = await seedDeal(clientId, {
       name: STALLED, stageKey: "docs_needed", pipelineKey: "business_funding", company: "Acme Bakery Two LLC", contactFirst: "Robin", contactLast: "Slow",
@@ -495,13 +489,7 @@ test.describe.serial("Funding HQ", () => {
     await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
     await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);
     await shot(owner, "hq-money-1440");
-
-    // Agency HQ flags the client for staff, who still see no money there, and names the same file with the same reason (§17.2, F1-2c parity)
-    const hq = await open("staff", "/hq");
-    const row = hq.getByRole("row").filter({ has: hq.getByRole("rowheader", { name: CLIENT }) });
-    await expect(row).toContainText("Funding files stuck");
-    await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: CLIENT }).filter({ hasText: STALLED })).toContainText(`${STALLED}: 10 days in Docs Needed.`);
-    await expect(hq.getByRole("link", { name: /^Monthly recurring revenue/ })).toHaveCount(0);
+    // broker P0 Task 7: no Agency HQ, so no second page names the stuck file; Funding HQ above is the one place
   });
 
   test("All processors: one owner's route, sentence, stuck file and needs; the money and the scorecard stay client-wide", async () => {

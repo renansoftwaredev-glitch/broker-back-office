@@ -176,8 +176,7 @@ select is(array[has_function_privilege('anon', 'public.grant_ops_daily(timestamp
                 has_function_privilege('authenticated', 'private.grant_ops_remind(bigint, uuid[], text, text, text)', 'execute'),
                 has_function_privilege('service_role', 'private.grant_ops_remind(bigint, uuid[], text, text, text)', 'execute')],
   array[false, false, true, false, false], 'only the service role runs it; its helper is SQL''s only');
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-ops-daily'), '0 12 * * * select public.grant_ops_daily(now())',
-  'grants-ops-daily runs it at 12:00 UTC, once a day');
+select is((select count(*)::int from cron.job where jobname = 'grants-ops-daily'), 0, 'the broker product does not schedule grants-ops-daily');
 
 -- ---------------------------------------------------------------- T0
 

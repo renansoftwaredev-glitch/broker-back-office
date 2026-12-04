@@ -35,11 +35,9 @@ test.describe.serial("clients and contacts", () => {
 
   test("creates a client with the HVAC pack, a contact with a custom field, and a note", async ({ page }) => {
     await page.goto("/");
-    await expect(page).toHaveURL(/\/hq$/); // the home page is HQ
-    await page.goto("/clients");
+    await expect(page).toHaveURL(/\/clients\/new$/); // Broker P0 Task 7: with no funding desk yet, the home page is New client
 
     // client
-    await page.getByRole("link", { name: "New client" }).click();
     await hydrated(page);
     contactsUrl = await createClientInUi(page, clientName);
     await expect(page.getByRole("button", { name: `Switch client. Current client: ${clientName}` })).toBeVisible(); // the switcher names it (Task 96)
@@ -47,8 +45,6 @@ test.describe.serial("clients and contacts", () => {
     await expect(page.getByRole("region", { name: `Get ${clientName} ready to run on its own` })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(clientName);
     await expect(page.locator('[data-slot="page-header"] h1 + p')).toHaveText(/^Good (morning|afternoon|evening) · /);
-    await page.goto("/clients");
-    await expect(page.getByRole("link", { name: clientName })).toBeVisible();
 
     // contact, with fields the HVAC pack defined
     await open(page, contactsUrl);

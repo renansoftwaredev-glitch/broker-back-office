@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { hydrated, owner, PAGE_LOAD_MS, savePassword, script, signIn, submitCode } from "./helpers";
+import { hydrated, LANDING, owner, PAGE_LOAD_MS, savePassword, script, signIn, submitCode } from "./helpers";
 import { clearMail, createMember, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
 
 test("unauthenticated visits to /clients and /set-password land on /login", async ({ page }) => {
@@ -17,13 +17,13 @@ test("wrong password shows a plain error and stays on /login", async ({ page }) 
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("password login, then a TOTP code, reaches /hq", async ({ page }) => {
+test("password login, then a TOTP code, reaches the landing page", async ({ page }) => {
   const { email, password, totpSecret } = owner();
   await signIn(page, email, password);
   await expect(page).toHaveURL(/\/mfa$/);
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/hq$/);
-  await expect(page.getByRole("heading", { name: "Agency HQ" })).toBeVisible();
+  await expect(page).toHaveURL(LANDING);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });
 
 test("a password-only session cannot open /clients", async ({ page }) => {
@@ -65,7 +65,7 @@ test("a failed authenticator read keeps the code page, and Verify reads it again
   drop = false;
   await page.getByLabel("6-digit code").fill(totp(totpSecret).generate());
   await page.getByRole("button", { name: /^Verify/ }).click();
-  await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
+  await expect(page).toHaveURL(LANDING, { timeout: PAGE_LOAD_MS });
 });
 
 // C172 review M1: in the server's HTML (before the page runs) Verify is off, so an early press cannot post the form as plain HTML and
@@ -122,14 +122,14 @@ test.describe("members who need a link, a password or an authenticator", () => {
     for (const email of emails) await deleteUserByEmail(email);
   });
 
-  test("first sign-in without an authenticator enrolls TOTP from the QR page and reaches /hq", async ({ page }) => {
+  test("first sign-in without an authenticator enrolls TOTP from the QR page and reaches the landing page", async ({ page }) => {
     const { email, password } = await createMember("e2e-enroll@example.com");
     await signIn(page, email, password);
     await expect(page).toHaveURL(/\/mfa\/enroll$/);
     await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
-    await expect(page).toHaveURL(/\/hq$/);
+    await expect(page).toHaveURL(LANDING);
   });
 
   // C172: the setup page's read of the authenticators getting no answer is not a sign-out either
@@ -146,7 +146,7 @@ test.describe("members who need a link, a password or an authenticator", () => {
     await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
   });
 
-  test("an invited member sets a password, enrolls TOTP and reaches /hq", async ({ page }) => {
+  test("an invited member sets a password, enrolls TOTP and reaches the landing page", async ({ page }) => {
     const email = "e2e-invited@example.com";
     await deleteUserByEmail(email);
     await clearMail(email);
@@ -159,7 +159,7 @@ test.describe("members who need a link, a password or an authenticator", () => {
     await expect(page).toHaveURL(/\/mfa\/enroll$/);
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
-    await expect(page).toHaveURL(/\/hq$/);
+    await expect(page).toHaveURL(LANDING);
 
     // The link works once.
     await page.goto(link);
@@ -185,7 +185,7 @@ test.describe("members who need a link, a password or an authenticator", () => {
     await expect(page).toHaveURL(/\/set-password$/);
     const newPassword = randomPassword();
     await savePassword(page, newPassword);
-    await expect(page).toHaveURL(/\/hq$/);
+    await expect(page).toHaveURL(LANDING);
 
     await page.context().clearCookies();
     await signIn(page, email, password);

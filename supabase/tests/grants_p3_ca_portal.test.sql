@@ -120,15 +120,16 @@ select is((select min(n.text) from public.notifications n where n.engine_key lik
 
 -- ---------------------------------------------------------------- the daily schedule
 
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-ca-portal-daily'),
-  '30 9 * * * select private.grant_job_enqueue(''sync_ca_portal'', ''{"offset":0}'', null, ''sync_ca_portal:daily'', now()) where private.grant_source_usable(''ca_grants_portal'')',
-  'grants-ca-portal-daily queues the California sync at 09:30 UTC, once a day');
+select is((select count(*)::int from cron.job where jobname = 'grants-ca-portal-daily'), 0, 'the broker product does not schedule grants-ca-portal-daily');
 delete from public.grant_jobs;
-do $$ begin execute (select command from cron.job where jobname = 'grants-ca-portal-daily'); end $$;
+-- the job's command, run by hand: the broker product does not schedule it
+select private.grant_job_enqueue('sync_ca_portal', '{"offset":0}', null, 'sync_ca_portal:daily', now()) where private.grant_source_usable('ca_grants_portal');
 select is((select count(*)::int from public.grant_jobs where kind = 'sync_ca_portal'), 0, 'not approved: nothing is queued');
 update public.grant_sources set approved_at = now(), approved_by = gen_random_uuid() where key = 'ca_grants_portal';
-do $$ begin execute (select command from cron.job where jobname = 'grants-ca-portal-daily'); end $$;
-do $$ begin execute (select command from cron.job where jobname = 'grants-ca-portal-daily'); end $$;
+-- the job's command, run by hand: the broker product does not schedule it
+select private.grant_job_enqueue('sync_ca_portal', '{"offset":0}', null, 'sync_ca_portal:daily', now()) where private.grant_source_usable('ca_grants_portal');
+-- the job's command, run by hand: the broker product does not schedule it
+select private.grant_job_enqueue('sync_ca_portal', '{"offset":0}', null, 'sync_ca_portal:daily', now()) where private.grant_source_usable('ca_grants_portal');
 select is((select array_agg(payload::text || ' ' || dedupe_key || ' ' || status) from public.grant_jobs where kind = 'sync_ca_portal'),
   array['{"offset": 0} sync_ca_portal:daily queued'], 'approved: one job from offset 0, once a day');
 

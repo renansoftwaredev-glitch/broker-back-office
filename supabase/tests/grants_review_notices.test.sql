@@ -196,8 +196,7 @@ select is(pg_temp.told('grant_review:recheck:' || pg_temp.id('g1')),
   '4 | F | Harbor arts grant is due for its re-check. Staff check its official page again and record what it says; an owner or admin then approves it on Review. | /clients/#/grants/'
   || pg_temp.id('g1'), 'the author is told, linking to the grant (Task 43b fix round 1, M-5: g1 is Open, so a new check of its page comes first)');
 select is(private.grant_staff_recheck_notices(), 0, 'the next run tells nobody again for the same due date');
-select is((select count(*)::int from cron.job where jobname = 'grants-staff-recheck-due' and command = 'select private.grant_staff_recheck_notices()'), 1,
-  'the daily cron runs it');
+select is((select count(*)::int from cron.job where jobname = 'grants-staff-recheck-due'), 0, 'the broker product does not schedule grants-staff-recheck-due');
 
 -- ---------------------------------------------------------------- the client a notice is filed under
 select is(private.grant_agency_client((select ag1 from fx), '44444444-4444-4444-4444-444444444444'), (select f from fx), 'the first funding client the person reaches');

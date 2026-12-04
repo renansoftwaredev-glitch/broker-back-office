@@ -103,8 +103,7 @@ grant execute on function pg_temp.as_user(text), pg_temp.read_urls() to authenti
 
 -- ---------------------------------------------------------------- the schedule (carries 3 and 8)
 
-select is((select schedule || ' ' || command from cron.job where jobname = 'grants-watch-hourly'), '20 * * * * select private.grant_watch_due()',
-  'grants-watch-hourly runs at 20 past every hour');
+select is((select count(*)::int from cron.job where jobname = 'grants-watch-hourly'), 0, 'the broker product does not schedule grants-watch-hourly');
 select ok((select p.prosecdef and p.proconfig = array['search_path=""'] and not has_function_privilege('authenticated', p.oid, 'execute')
                   and not has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
            from pg_proc p where p.oid = 'private.grant_watch_due()'::regprocedure), 'grant_watch_due: security definer, empty search path, no API role');

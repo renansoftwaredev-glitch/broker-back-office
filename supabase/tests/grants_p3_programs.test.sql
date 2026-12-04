@@ -348,7 +348,7 @@ select is((select array[count(*), max(repeats)]::int[] from notifications where 
 update grant_opportunities set recheck_due = now() - interval '1 hour' where id = pg_temp.opp();
 select is(private.grant_staff_recheck_notices(), 0, 'M-5: the staff-grant re-check job tells nobody of a program past its re-check');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:recheck:%'), 0, 'so its author gets this job''s one reminder only');
-select is((select schedule from cron.job where jobname = 'grants-programs-daily'), '30 6 * * *', 'the reminders run daily at 06:30 UTC');
+select is((select count(*)::int from cron.job where jobname = 'grants-programs-daily'), 0, 'the broker product does not schedule grants-programs-daily');
 
 -- ---------------------------------------------------------------- re-check windows (spec §12.3)
 

@@ -229,7 +229,7 @@ select grant_check_save(pg_temp.id('appB'), pg_temp.chk(now() - interval '26 hou
 select grant_check_save(pg_temp.id('appR'), pg_temp.chk(now() - interval '2 hours'));
 reset role;
 update grant_applications set created_at = now() - interval '3 days' where id in (pg_temp.id('appM'), pg_temp.id('appC')); -- never checked, started 3 days ago
-select is((select schedule from cron.job where jobname = 'grants-recheck-daily'), '0 8 * * *', 'the daily re-check runs every morning after the syncs');
+select is((select count(*)::int from cron.job where jobname = 'grants-recheck-daily'), 0, 'the broker product does not schedule grants-recheck-daily');
 select pg_temp.clear_jobs();
 select is(private.grant_rechecks_daily(2), 2, 'it takes the oldest checks first, up to its limit');
 select is(pg_temp.queued(), array['appF', 'appM'], 'the never-checked one started 3 days ago, then the one checked 30 hours ago');

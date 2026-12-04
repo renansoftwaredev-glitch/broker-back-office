@@ -260,7 +260,7 @@ select pg_temp.stored('lic-ok');
 
 -- ---------------------------------------------------------------- the daily research run
 
-select is((select schedule from cron.job where jobname = 'grants-research-daily'), '0 8 * * *', 'the research run is scheduled daily at 08:00 UTC');
+select is((select count(*)::int from cron.job where jobname = 'grants-research-daily'), 0, 'the broker product does not schedule grants-research-daily');
 update grant_sources set approved_at = null, approved_by = null where key = 'usaspending';
 delete from grant_jobs;
 select private.grant_research_daily();

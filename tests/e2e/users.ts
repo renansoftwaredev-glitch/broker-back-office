@@ -5,8 +5,6 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
-import type { ProposalContent } from "../../src/lib/proposals/build";
-import type { ProposalDraft } from "../../src/lib/proposals/draft";
 import type { ModuleKey } from "../../src/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "../../src/lib/proposals/offer";
 import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
@@ -582,69 +580,6 @@ export async function seedDeal(
   );
   const row = { client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: deal.name, custom: deal.custom, company_id: company.id, contact_id: contact.id, owner_user_id: owner.id };
   return must(await admin.from("opportunities").insert(row).select("id").single(), `make deal ${deal.name}`).id;
-}
-
-// A proposal on the deal, sent as version 1 by `senderEmail` with `build(proposalId)` as its content, and a live link that lasts to the end
-// of `validUntil` in the client's time zone (as proposal_send sets it). Service role, so no app code runs. `draft` is the proposal's saved
-// draft (none: the table's empty default). Returns the id and the token.
-export async function seedSentProposal(
-  clientId: number,
-  dealId: number,
-  senderEmail: string,
-  build: (proposalId: number) => ProposalContent,
-  validUntil: string,
-  draft?: ProposalDraft,
-): Promise<{ proposalId: number; token: string }> {
-  const admin = adminClient();
-  const sender = await findUserByEmail(admin, senderEmail);
-  if (!sender) throw new Error(`No user ${senderEmail} to send the proposal`);
-  const client = must(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the client's time zone");
-  const expires = wallClockToIso(`${addDays(validUntil, 1)}T00:00`, client.timezone);
-  if (!expires) throw new Error(`Could not read the end of ${validUntil} in ${client.timezone}`);
-  const { token, hash } = newLinkToken();
-  // the link is written with the row: once a proposal exists, its hash changes only through proposal_issue_token (Ruling EN154)
-  const proposal = must(
-    await admin
-      .from("proposals")
-      .insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id, link_token_hash: hash, link_expires_at: expires, ...(draft ? { draft: draft as unknown as NonNullable<Json> } : {}) })
-      .select("id")
-      .single(),
-    "make the proposal",
-  );
-  must(
-    await admin
-      .from("proposal_versions")
-      .insert({ proposal_id: proposal.id, client_id: clientId, version: 1, content: build(proposal.id) as unknown as NonNullable<Json>, valid_until: validUntil, sent_by: sender.id })
-      .select("id")
-      .single(),
-    "send version 1",
-  );
-  return { proposalId: proposal.id, token };
-}
-
-// What an open of the link left behind: the visit count, the deal's system timeline texts and the deal's tasks.
-export async function proposalState(proposalId: number): Promise<{ visit_count: number; activities: string[]; tasks: { title: string; assignee_user_id: string | null }[] }> {
-  const admin = adminClient();
-  const proposal = must(await admin.from("proposals").select("visit_count, client_id, opportunity_id").eq("id", proposalId).single(), "read the proposal");
-  const deal = { client_id: proposal.client_id, opportunity_id: proposal.opportunity_id };
-  const activities = must(await admin.from("activities").select("body").match({ ...deal, type: "system" }).order("id"), "read the timeline");
-  const tasks = must(await admin.from("tasks").select("title, assignee_user_id").match(deal).order("id"), "read the tasks");
-  return { visit_count: proposal.visit_count, activities: activities.map((a) => String((a.body as { text?: unknown }).text)), tasks };
-}
-
-// Turns the link off (as "Turn off" does), moves its expiry into the past, or replaces it with a new token (as "New link" does), so the
-// old token is dead.
-export async function setProposalLink(proposalId: number, change: { revoked?: true; expired?: true; replaced?: true }): Promise<void> {
-  const admin = adminClient();
-  if (change.replaced) {
-    // a new token, issued as the server issues it (Ruling EN154: the hash changes only through proposal_issue_token)
-    const { client_id } = must(await admin.from("proposals").select("client_id").eq("id", proposalId).single(), "read the proposal");
-    const { error } = await admin.rpc("proposal_issue_token", { p_client_id: client_id, p_proposal_id: proposalId, p_token_hash: newLinkToken().hash });
-    if (error) throw new Error(`Could not replace the link: ${error.code}`);
-  }
-  const past = new Date(Date.now() - 60_000).toISOString();
-  const set = { ...(change.revoked ? { link_revoked_at: past } : {}), ...(change.expired ? { link_expires_at: past } : {}) };
-  if (Object.keys(set).length > 0) must(await admin.from("proposals").update(set).eq("id", proposalId).select("id").single(), "change the link");
 }
 
 // ---- the document link (Funding Task 12)

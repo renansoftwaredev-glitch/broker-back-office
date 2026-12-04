@@ -317,11 +317,10 @@ test.describe.serial("design pass", () => {
   });
 
   test("tables: 40 px header, 52 px rows", async ({ page }) => {
-    await page.goto("/clients");
+    await page.goto(`/clients/${clientA}/contacts`); // broker P0 Task 8: the Clients list is gone, so the contacts table
     await expect(page.locator("table.data-table thead th").first()).toBeVisible(); // the list streams in after its loading state
     expect(Math.round((await page.locator("table.data-table thead th").first().boundingBox())!.height)).toBe(40);
-    // the empty client's row, whose name is short (a row with a long name can wrap to more lines)
-    const row = page.locator("table.data-table tbody tr").filter({ hasText: "E2E Design Empty" }).first();
+    const row = page.locator("table.data-table tbody tr").first();
     expect(Math.round((await row.boundingBox())!.height)).toBe(52);
   });
 
@@ -455,9 +454,9 @@ test.describe.serial("design pass", () => {
   test("sidebar: one Main navigation, current page marked", async ({ page }) => {
     await page.goto(`/clients/${clientA}/contacts`);
     const nav = page.getByRole("navigation", { name: "Main" });
-    // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and Agency HQ pinned; no agency item
+    // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and the Funding desk pinned; no agency item
     // Workflows' name carries its needs-attention count once there is one (Task 96 review M11), Conversations its unread count (R4a-1)
-    for (const name of ["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Win-back", "Payments", "Documents", "Settings", "Agency HQ"])
+    for (const name of ["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Win-back", "Payments", "Documents", "Settings", "Funding desk"])
       await expect(nav.getByRole("link", name === "Workflows" || name === "Conversations" ? { name: new RegExp(`^${name}`) } : { name, exact: true })).toBeVisible();
     for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Team", "Audit log", "State rules", "Incidents"])
       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
@@ -465,13 +464,13 @@ test.describe.serial("design pass", () => {
     await expect(nav.getByRole("link", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", /.*/);
     for (const [group, count] of [["Customers", 5], ["Automate", 3], ["Get paid", 2], ["Settings and agency", 2]] as const) // R6a-8: Win-back (the campaigns module)
       await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveCount(count);
-    await page.goto("/hq"); // the member is an owner, so Team, Audit log, State rules and Incidents are there
-    await expect(nav.getByRole("list", { name: "Agency", exact: true }).getByRole("link")).toHaveCount(3);
-    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveCount(3);
-    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveCount(3); // broker P0 Task 4: no Site opt-outs
+    await page.goto("/tasks"); // the member is an owner, so Team and Audit log are there (broker P0 Task 7)
+    await expect(nav.getByRole("link", { name: "My tasks", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Team"]);
+    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveText(["Audit log"]);
     await page.goto(`/clients/${clientA}/contacts`);
     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");
+    await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/");
     // the link to a section is "true" below it; Home is "page" on Home itself
     await page.goto(`/clients/${clientA}/settings/locations`);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");
@@ -499,9 +498,9 @@ test.describe.serial("design pass", () => {
   });
 
   test("outside a client the sidebar shows the Agency group only", async ({ page }) => {
-    await page.goto("/clients");
+    await page.goto("/tasks");
     const nav = page.getByRole("navigation", { name: "Main" });
-    await expect(nav.getByRole("link", { name: "Clients", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "My tasks", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Home", exact: true })).toHaveCount(0);
     await expect(nav.getByRole("list", { name: "Customers" })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0); // a client's Settings is pinned inside a client only
@@ -630,7 +629,7 @@ test.describe.serial("design pass", () => {
       }
     }
     await page.setViewportSize({ width: 1280, height: 720 });
-    for (const path of ["/clients", "/tasks", "/packs"]) {
+    for (const path of ["/tasks", "/agency/team", "/agency/audit"]) {
       await page.goto(path);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
     }
@@ -868,7 +867,7 @@ test("an agency with no clients: the shell still renders and the switcher says s
   try {
     await loginWithMfa(page, { email, password, totpSecret: await enrollTotp(email, password) });
     await hydrated(page);
-    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "My tasks", exact: true })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Choose a client" }).click();
     const none = page.getByRole("menuitem", { name: "No clients yet" });
@@ -962,14 +961,12 @@ test.describe("screenshots", () => {
       const base = `/clients/${shotClient}`;
       const apps = [
         ["dashboard", base, shotClientName, [page.getByRole("region", { name: "Key numbers" })]],
-        ["clients", "/clients", "Clients", []],
         ["contacts", `${base}/contacts`, "Contacts", []],
         ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design", []],
         ["pipeline", `${base}/pipelines`, "Deals", []],
         ["deal", `${base}/opportunities/${shotSeed.dealId}`, "Design open A", []],
         ["tasks", "/tasks", "My tasks", []],
         ["settings", `${base}/settings/locations`, "Settings", []],
-        ["packs", "/packs", "Industry packs", []], // Task 98-1a: the menu's word
       ] as const;
       for (const [i, [name, path, h1, extra]] of apps.entries()) {
         await capture(page, i + 1, name, h1, true, async () => void (await page.goto(path)), extra);
@@ -1026,7 +1023,6 @@ test.describe("screenshots", () => {
       // sideways at 375 px. Soft, so one screen's overflow does not hide the others.
       await page.setViewportSize({ width: 375, height: 812 });
       for (const [name, path, h1] of [
-        ["clients", "/clients", "Clients"],
         ["contacts", `${base}/contacts`, "Contacts"],
         ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design"],
         ["tasks", "/tasks", "My tasks"],

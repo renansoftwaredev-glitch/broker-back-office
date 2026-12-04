@@ -43,16 +43,15 @@ test.describe.serial("demo data badge", () => {
 
   test("an ordinary agency shows no badge", async ({ page }) => {
     await loginWithMfa(page, plain);
-    await expect(page.getByRole("link", { name: PLAIN_CLIENT }).first()).toBeVisible(); // the client list loaded, with its agency embed
+    await page.goto(`/clients/${plainClientId}`); // Broker P0 Task 7: staff land on My tasks, so open the client
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(badge(page)).toHaveCount(0);
   });
 
-  // The badge must never sit over real data. A person who reaches both agencies sees it only on the demo client's pages, not on HQ, which lists both.
+  // The badge must never sit over real data. A person who reaches both agencies sees it only on the demo client's pages.
   test("a user of a demo and an ordinary agency sees the badge only on the demo client's pages", async ({ page }) => {
     await addToSingleAgency(demoEmail, [plainClientId]);
     await loginWithMfa(page, demo);
-    await expect(page.getByRole("link", { name: PLAIN_CLIENT }).first()).toBeVisible(); // HQ lists both clients
-    await expect(badge(page)).toHaveCount(0);
     await page.goto(`/clients/${demoClientId}`);
     await expect(badge(page)).toBeVisible();
     await page.goto(`/clients/${plainClientId}`);

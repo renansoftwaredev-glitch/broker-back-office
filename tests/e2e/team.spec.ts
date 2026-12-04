@@ -18,6 +18,7 @@ let admin: Credentials;
 let zero: Credentials;
 let mock: MockGhl;
 let clientA = 0;
+let clientB = 0;
 
 const memberRow = (page: Page, email: string) => page.getByRole("table", { name: "Team members" }).getByRole("row").filter({ hasText: email });
 // a field's "Details" (its key, to read: Task 98-4e) is the one disclosure staff may open
@@ -75,6 +76,7 @@ test.describe.serial("team and audit log", () => {
       await hydrated(page);
       await createClientInUi(page, name, { zone: "America/Chicago" });
       if (name === CLIENT_A) clientA = Number(/\/clients\/(\d+)/.exec(page.url())![1]);
+      if (name === CLIENT_B) clientB = Number(/\/clients\/(\d+)/.exec(page.url())![1]);
     }
 
     await page.goto(`/clients/${clientA}/settings/pipelines`);
@@ -125,11 +127,9 @@ test.describe.serial("team and audit log", () => {
     await expect(page).toHaveURL(/\/mfa\/enroll$/);
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
-    await expect(page).toHaveURL(/\/hq$/);
-    await expect(page.getByText("1 active client", { exact: true })).toBeVisible();
-
-    await page.goto("/clients");
-    await expect(page.getByRole("table", { name: "Clients" }).getByRole("rowheader")).toHaveText([CLIENT_A]);
+    await expect(page).toHaveURL(/\/tasks$/); // Broker P0 Task 7: staff land on My tasks
+    expect((await page.goto(`/clients/${clientA}`))?.status()).toBe(200);
+    expect((await page.goto(`/clients/${clientB}`))?.status()).toBe(404); // only the client they were given
     await expect(page.getByRole("link", { name: "New client" })).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Team", exact: true })).toHaveCount(0);
 
@@ -177,14 +177,13 @@ test.describe.serial("team and audit log", () => {
   });
 
   test("staff with no assignment sees the empty state", async ({ page }) => {
-    await loginWithMfa(page, zero); // lands on /hq
-    for (const path of ["/hq", "/clients"]) {
-      if (path !== "/hq") await page.goto(path);
-      await expect(page.getByText("No clients are assigned to you yet", { exact: true })).toBeVisible();
-      await expect(page.getByText("Ask an owner or admin.", { exact: true })).toBeVisible();
+    await loginWithMfa(page, zero);
+    // Broker P0 Task 7: every home path, New client included, takes staff to My tasks
+    for (const path of ["/", "/hq", "/clients", "/clients/new"]) {
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/tasks$/);
     }
     await expect(page.getByRole("link", { name: "New client" })).toHaveCount(0);
-    expect((await page.goto("/clients/new"))?.status()).toBe(404);
     expect((await page.goto("/agency/team"))?.status()).toBe(404);
     expect((await page.goto("/agency/audit"))?.status()).toBe(404);
   });

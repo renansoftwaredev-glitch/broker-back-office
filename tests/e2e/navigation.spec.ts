@@ -52,7 +52,7 @@ test.describe.serial("find your way", () => {
       ["Customers", ["Contacts", "Deals", "Calendar", "Conversations", "Reviews"]], // Conversations (Ruling EN260) and the Calendar (EN368 #5) are core
       ["Automate", ["Workflows", "Approvals"]],
       ["Get paid", ["Payments", "Documents"]],
-      ["Settings and agency", ["Settings", "Agency HQ"]],
+      ["Settings and agency", ["Settings", "Funding desk"]],
     ] as const) {
       await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveText([...links]);
     }
@@ -64,18 +64,19 @@ test.describe.serial("find your way", () => {
     // a funding client has its own group
     await page.goto(`/clients/${fundingId}`);
     await expect(nav.getByRole("list", { name: "Funding" }).getByRole("link", { name: "Funding HQ", exact: true })).toBeVisible();
-    // Agency HQ leaves the client: the agency's menu, by role (the suite's owner sees every item)
-    await nav.getByRole("link", { name: "Agency HQ", exact: true }).click();
-    await expect(page).toHaveURL(/\/hq$/);
-    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Team", "Industry packs"]);
-    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveText(["Audit log", "State rules", "Incidents"]); // broker P0 Task 4: no Site opt-outs
+    // Funding desk leads to the desk (broker P0 Task 7); the agency's menu, by role, is on agency pages (the suite's owner sees every item)
+    await nav.getByRole("link", { name: "Funding desk", exact: true }).click();
+    await expect(page).toHaveURL(/\/clients\/\d+\/funding$/);
+    await page.goto("/tasks");
+    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Team"]);
+    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveText(["Audit log"]);
   });
 
   test("staff at agency level see no admin items", async ({ page }) => {
     await loginWithMfa(page, staff);
     await page.goto("/tasks");
     const nav = page.getByRole("navigation", { name: "Main" });
-    await expect(nav.getByRole("link", { name: "Industry packs", exact: true })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "My tasks", exact: true })).toBeVisible();
     for (const name of ["Team", "Audit log", "State rules", "Incidents"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
   });
 
@@ -89,9 +90,8 @@ test.describe.serial("find your way", () => {
       // fix round 1, M1: also true of a deleted client, which owners cannot see either
       await expect(header.locator("h1 + p"), path).toHaveText("You do not have access to this client, or it was deleted. Ask an owner or admin of your agency.");
       for (const name of ["Home", "Contacts", "Deals", "Funding HQ", "Settings"]) await expect(nav.getByRole("link", { name, exact: true }), `${path}: ${name}`).toHaveCount(0);
-      await expect(nav.getByRole("link", { name: "Clients", exact: true }), path).toBeVisible(); // the agency menu
-      await expect(page.getByRole("main").getByRole("link", { name: "Agency HQ", exact: true })).toHaveAttribute("href", "/hq");
-      await expect(page.getByRole("main").getByRole("link", { name: "Clients", exact: true })).toHaveAttribute("href", "/clients");
+      await expect(nav.getByRole("link", { name: "My tasks", exact: true }), path).toBeVisible(); // the agency menu
+      await expect(page.getByRole("main").getByRole("link", { name: "Funding desk", exact: true })).toHaveAttribute("href", "/"); // broker P0 Task 7
     };
     // the address opened as a page: the list came with it
     for (const path of [`/clients/${fundingId}`, `/clients/${fundingId}/contacts`]) {
@@ -160,8 +160,7 @@ test.describe.serial("find your way", () => {
       await expect(header.getByRole("heading", { level: 1 })).toHaveText("We could not find that page");
       await expect(header.locator("h1 + p")).toHaveText("The link may be old or mistyped, or what it opened was deleted.");
       await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Contacts", exact: true })).toBeVisible(); // the shell is there
-      await expect(page.getByRole("main").getByRole("link", { name: "Agency HQ", exact: true })).toBeVisible();
-      await expect(page.getByRole("main").getByRole("link", { name: "Clients", exact: true })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Funding desk", exact: true })).toBeVisible(); // broker P0 Task 7
       await expectColor(page.locator("body"), "background-color", theme === "dark" ? "oklch(0.165 0.026 263)" : "oklch(0.982 0.004 260)");
       await axe(page);
       await page.setViewportSize({ width: 390, height: 844 });
@@ -187,7 +186,7 @@ test.describe.serial("find your way", () => {
   });
 
   // QA-1 G3 and G19 (C488): the funding client's menu is the tallest; on a short page at laptop sizes and in the icon rail
-  test("QA-1 G3, G19: Settings and Agency HQ stay in view, the ink column reaches the page's end, and the menu's scrollbar is thin and inked", async ({ page }) => {
+  test("QA-1 G3, G19: Settings and Funding desk stay in view, the ink column reaches the page's end, and the menu's scrollbar is thin and inked", async ({ page }) => {
     await loginWithMfa(page);
     const nav = page.getByRole("navigation", { name: "Main" });
     for (const [width, height] of [[1366, 768], [1440, 900], [1280, 720], [1024, 768]] as const) {
@@ -195,7 +194,7 @@ test.describe.serial("find your way", () => {
       await page.setViewportSize({ width, height });
       await page.goto(`/clients/${fundingId}/reviews`);
       await hydrated(page);
-      for (const name of ["Settings", "Agency HQ"]) await expect(nav.getByRole("link", { name, exact: true }), `${size}: ${name}`).toBeInViewport({ ratio: 1 });
+      for (const name of ["Settings", "Funding desk"]) await expect(nav.getByRole("link", { name, exact: true }), `${size}: ${name}`).toBeInViewport({ ratio: 1 });
       // scrolled to the page's end, the aside's ink reaches it: no light strip under the column
       const strip = await page.evaluate(() => {
         window.scrollTo(0, document.documentElement.scrollHeight);
@@ -347,7 +346,7 @@ test.describe.serial("find your way", () => {
     };
     expect(await scrolls()).toBe(false);
     expect(await expanded()).toEqual({ Funding: "true", Customers: "false", Automate: "false", "Get paid": "false" });
-    await expect(nav.getByRole("link", { name: "Agency HQ", exact: true })).toBeInViewport();
+    await expect(nav.getByRole("link", { name: "Funding desk", exact: true })).toBeInViewport();
     const smallest = await nav.evaluate((el) => Math.min(...[...el.querySelectorAll("a, button")].map((a) => a.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.min(r.width, r.height))));
     expect(smallest).toBeGreaterThanOrEqual(24);
     await axe(page);
@@ -393,7 +392,7 @@ test.describe.serial("find your way", () => {
     await expect(group("Get paid")).toHaveAttribute("aria-expanded", "true");
     // the HVAC client's shorter menu and the agency's start open, and fit too
     await page.context().clearCookies({ name: "nav-groups" });
-    for (const path of [`/clients/${clientId}`, "/hq"]) {
+    for (const path of [`/clients/${clientId}`, "/tasks"]) {
       await page.goto(path);
       await hydrated(page);
       expect(await scrolls(), path).toBe(false);
@@ -495,8 +494,6 @@ test.describe.serial("find your way", () => {
       [`/clients/${clientId}/documents`, "Documents", "Templates"],
       [`/clients/${clientId}/reviews`, "Reviews", null],
       [`/clients/${clientId}/settings`, "Settings", null],
-      ["/hq", "Agency HQ", null],
-      ["/clients", "Clients", "New client"],
       ["/tasks", "My tasks", null],
     ] as const) {
       await page.goto(path);
@@ -551,21 +548,15 @@ test.describe.serial("find your way", () => {
   });
 
   // Task 98-1d (audit S2): every agency page opens with the shared page header (title, one sentence, the primary action on the right);
-  // with Industry packs, a pack's page and HQ, none scrolls sideways at 390 px, and axe passes at both widths.
+  // none scrolls sideways at 390 px, and axe passes at both widths. Broker P0 Tasks 4 and 7 took State rules, Incidents, Industry packs, HQ
+  // and (with a funding desk in the suite's agency) New client off this list.
   test("agency pages: a page header each, no sideways scroll at 390 px, axe at 1440 and 390", async ({ page }) => {
     test.setTimeout(240_000);
     await loginWithMfa(page);
-    const hvac = localQuery<{ version: number }>("select max(version) as version from public.packs where key = 'hvac'")[0]!.version;
     const pages: [string, string, string | null][] = [
       ["/agency/team", "Team", "Invite member"],
       ["/agency/audit", "Audit log", null],
-      ["/agency/state-rules", "State rules", "Load the rules from the research"],
-      ["/agency/incidents", "Incidents", "Record an incident"],
       ["/alerts", "Alerts", "Mark all read"],
-      ["/clients/new", "New client", null],
-      ["/packs", "Industry packs", "New client"],
-      [`/packs/hvac/${hvac}`, "HVAC", "Use for a new client"],
-      ["/hq", "Agency HQ", "New client"],
     ];
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -575,7 +566,7 @@ test.describe.serial("find your way", () => {
         const header = page.locator('[data-slot="page-header"]');
         await expect(header.getByRole("heading", { level: 1 }), path).toHaveText(title);
         await expect(header.locator("h1 + p"), path).not.toBeEmpty(); // one sentence on what the page is for
-        if (action) await expect(header.getByRole(["Invite member", "Record an incident", "Mark all read"].includes(action) || action.startsWith("Load") ? "button" : "link", { name: action }), path).toBeVisible();
+        if (action) await expect(header.getByRole("button", { name: action }), path).toBeVisible();
         if (width === 390) expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
         await axe(page);
       }

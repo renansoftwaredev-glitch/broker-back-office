@@ -40,9 +40,8 @@ const CASES: Case[] = [
     title: "Settings",
     inside: "settings",
   },
-  { from: home, click: menu("Agency HQ"), title: "Agency HQ" },
-  { from: () => "/hq", click: menu("Clients"), title: "Clients" },
-  { from: () => "/hq", click: (page) => page.getByRole("link", { name: /^My tasks/ }).first(), title: "My tasks" },
+  // broker P0 Task 7: Agency HQ and the Clients list are gone; My tasks is the agency page left to time
+  { from: () => "/alerts", click: (page) => nav(page).getByRole("link", { name: /^My tasks/ }), title: "My tasks" },
   // inside the Funding pages, whose layout (the funding pack's 404 check) stays; entering them, a prefetched link shows the same state
   { from: () => `${funding()}/funding/lenders`, click: menu("Funding HQ"), title: "Funding HQ" },
   { from: hq, click: menu("Lenders"), title: "Lenders" },

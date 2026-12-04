@@ -158,14 +158,11 @@ for (const width of WIDTHS) {
       if (width === WIDTHS.at(-1)) script("seed-demo", "reset"); // a fresh demo for the specs after
     });
 
-    // Funding HQ from the client's menu; from Agency HQ (where signing in lands), All clients and the client first
+    // Funding HQ from the client's menu; off the client's pages, the home page first, which is the funding desk (broker P0 Task 7)
     async function fundingHq() {
       if (!/\/clients\/\d+/.test(page.url())) {
-        await page.getByRole("link", { name: "All clients" }).click();
-        await expect(page).toHaveURL(/\/clients$/, { timeout: PAGE_LOAD_MS });
-        await hydrated(page);
-        await page.getByRole("main").getByRole("link", { name: CLIENT, exact: true }).click();
-        await expect(page).toHaveURL(/\/clients\/\d+$/, { timeout: PAGE_LOAD_MS });
+        await page.goto("/");
+        await expect(page).toHaveURL(/\/clients\/\d+\/funding$/, { timeout: PAGE_LOAD_MS });
         await hydrated(page);
       }
       await menu(page, "Funding", "Funding HQ");
