@@ -194,6 +194,31 @@ Each gets its own short spec, with a Flow section, before its plan.
   - Formulas and rules on custom fields: a custom field can be worked out from other fields (for example monthly payment against monthly revenue), and a rule on a field can warn the processor or stop a stage move until it is met. A stopped move goes through the P2 exceptions path.
 - P5 Lender suite, for brokers who lend their own money. Business-purpose loans only; no consumer loan servicing. Servicing with daily interest, payment order (fees, then interest, then principal), late fees and default interest, payoff quotes, extensions and changes, statements, a borrower servicing portal and portfolio reports. MCA remittance tracking against the purchased amount. ACH collections through the broker's own Stripe or Authorize.net, where every pull waits in an approvals queue until a person approves it. Draw management with budget lines, draw requests, line-item review, holdbacks and an inspector upload link.
 
+### 7.1 Use before build
+
+Renan, 2026-12-04: before building a feature, use a well-starred open-source project that already does it; build only when none fits. Checked on GitHub the same day (stars, license, last activity, fit with Next.js, Supabase and TypeScript). The license must be MIT, Apache-2.0, BSD or ISC, because every broker copy is closed-source software we sell. GPL, AGPL and "source-available" licenses are out: they would force us to publish the copy's code or buy a license.
+
+| Feature (part) | Use | Why |
+|---|---|---|
+| MCP server (P3) | `modelcontextprotocol/typescript-sdk` (13.9k stars, MIT moving to Apache-2.0) | The official SDK. |
+| Open API description (P3) | `asteasolutions/zod-to-openapi` (1.6k, MIT) | Builds the API description from the zod schemas the actions already use. |
+| Formulas on custom fields (P4) | `josdejong/mathjs` (15.1k, Apache-2.0) | A safe parser and evaluator, used with a limited set of functions. `handsontable/hyperformula` is out: proprietary license. |
+| Rules on custom fields (P4) | `jwadhams/json-logic-js` (1.5k, MIT) | Rules stored as JSON, checked again in the server action before a stage move. |
+| Report builder filters (P4) | `react-querybuilder/react-querybuilder` (1.8k, MIT) | The filter editor. Charts and saved reports are ours. Metabase (AGPL) and Superset (a separate Python service for every copy) are out. |
+| AI document review (P2) | Claude through the existing `@anthropic-ai/sdk` | Claude reads PDFs and images directly, like the statement reader. `docling` (71k, MIT) is a Python service and adds nothing here. |
+| Address lookup (P2) | Google Places API, called directly | Needs a paid address service in any case; no open-source project gives US addresses without hosting a large dataset. |
+
+Built ourselves, because nothing on GitHub fits:
+
+- Pricing engine, MCA remittance tracking, draw management: the best GitHub results have under 10 stars.
+- Forms per branch, agent and loan officer: these are versions of our own application form and custom fields. `rjsf` (16k, Apache-2.0) and SurveyJS (4.9k, MIT) would mean rebuilding the application form.
+- Bulk email campaigns: built on our own email sending. `listmonk` (24.6k) is AGPL and a separate Go service.
+- Custom roles: these must be enforced by row-level security in Postgres. `casl` (7.1k, MIT) checks only in JavaScript.
+- Data import: extends the existing contacts CSV import (`src/lib/actions/import.ts`, papaparse).
+- API keys: a hashed key table in Postgres. The key libraries found have few stars.
+- Soft credit pull, ID and fraud checks: vendors only (open question 2); there is no open-source option.
+- Loan servicing (P5): `apache/fineract` (2.7k, Apache-2.0, active) is a full core-banking server. It would add a Java server and a second database to every broker copy, sit outside our row-level security, and still lack MCA remittance and draws. Recommendation: build servicing in Postgres. The P5 spec makes the final call.
+
 ## 8. Risks
 
 - Two codebases drift. Shared git history and a cherry-pick habit keep fixes moving; proven features merge back into our CRM.
