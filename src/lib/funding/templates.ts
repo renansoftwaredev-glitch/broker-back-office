@@ -15,7 +15,8 @@ export type TemplateKey =
 // Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. The applicant asked for them a moment ago, they
 // carry the link and nothing of the file, and only their service-role definers queue them (funding_intake_submit, link_new_link_request),
 // to the email on file; the send adds their token (src/lib/connectors/client-messages.ts). No member queues one.
-export const SYSTEM_TEMPLATES = ["application_continue", "link_new"] as const;
+// Broker P1 Task 5: application_from_partner, the owner's link when an agent sends their file (partner_file_submit queues it).
+export const SYSTEM_TEMPLATES = ["application_continue", "link_new", "application_from_partner"] as const;
 export type SystemTemplate = (typeof SYSTEM_TEMPLATES)[number];
 export const isSystemTemplate = (key: string): key is SystemTemplate => (SYSTEM_TEMPLATES as readonly string[]).includes(key);
 
@@ -74,6 +75,11 @@ export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_c
     content_class: "document",
     subject: "Your new link from {business}",
     body: "Hi {first_name}, here is a new link to your file with {business}: {link}",
+  },
+  application_from_partner: {
+    content_class: "document",
+    subject: "Finish your funding application with {business}",
+    body: "Hi {first_name}, your funding request with {business} is started. Finish the application, sign it, and add any missing documents here: {link}",
   },
   // Task F2-A0 (funding spec §5.2 h): the fee agreement (§5.4), an owner's signature (§6.5; the owner is the message's contact), a renewal
   // (§10.4) and the growth steps (§11.4). The last two are class offer: a won or lost business funding deal, email marketing consent.

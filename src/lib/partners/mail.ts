@@ -76,6 +76,14 @@ export function signupDeclinedEmail(m: Omit<DeclinedMail, "clientId" | "to">): {
 }
 export const sendSignupDeclined = (m: DeclinedMail) => sendPlain(m.clientId, m.to, m.program, signupDeclinedEmail(m), "partner decline email failed");
 
+// Broker P1 Task 5 (spec 6.3): the broker's "a file came in from an agent".
+export type NewFileMail = { clientId: number; to: string; program: string; partner: string; business: string; link: string };
+export function newAgentFileEmail(m: Omit<NewFileMail, "clientId" | "to" | "program">): { subject: string; body: string } {
+  const body = [`${m.partner} sent a file for ${m.business}.`, "", `Open the deal: ${m.link}`].join("\n");
+  return { subject: `New file from ${m.partner}: ${m.business}`, body };
+}
+export const sendNewAgentFile = (m: NewFileMail) => sendPlain(m.clientId, m.to, m.program, newAgentFileEmail(m), "new agent file email failed");
+
 // One plain-text email through the client's own sender, from the program's name. Never throws; a failure is logged by its code only.
 async function sendPlain(clientId: number, to: string, program: string, mail: { subject: string; body: string }, what: string): Promise<PartnerMail> {
   try {

@@ -42,9 +42,9 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">My referrals</h1>
           <p className="text-[0.9375rem] leading-6 text-muted-foreground">Every business you referred and where it stands. This updates as we work on each one.</p>
         </div>
-        <Link href={partnerPath(code, "/refer")} className={buttonVariants() + " min-h-10"}>
+        <Link href={partnerPath(code, "/send")} className={buttonVariants() + " min-h-10"}>
           <Send aria-hidden="true" />
-          Refer a business
+          Send a file
         </Link>
       </div>
       {query.sent === "1" && (

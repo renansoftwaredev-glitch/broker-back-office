@@ -97,6 +97,7 @@ export const APP_ROUTES: readonly string[] = [
   "/partners/[code]/r/[ref]",
   "/partners/[code]/refer",
   "/partners/[code]/referrals",
+  "/partners/[code]/send",
   "/partners/[code]/sign-in",
   "/partners/[code]/sign-in/[token]",
   "/s/[token]",

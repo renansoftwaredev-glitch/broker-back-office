@@ -290,8 +290,9 @@ test("a texted template carries only the business, a plain first name and, for t
 
 // Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. They carry the link and nothing else of the file:
 // no amount, offer or figure; only the two service-role definers queue them, so a member's queue is refused before anything is written.
-test("the two system templates carry the link and no amount, offer or figure", () => {
-  expect(SYSTEM_TEMPLATES).toEqual(["application_continue", "link_new"]);
+// broker P1 Task 5: application_from_partner is the third (an agent sent the owner's file)
+test("the system templates carry the link and no amount, offer or figure", () => {
+  expect(SYSTEM_TEMPLATES).toEqual(["application_continue", "link_new", "application_from_partner"]);
   for (const key of SYSTEM_TEMPLATES) {
     const t = CLIENT_TEMPLATES[key];
     expect(t.body).toContain("{link}");

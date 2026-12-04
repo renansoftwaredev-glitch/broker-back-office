@@ -36,11 +36,11 @@ export function PublicFrame({ brand, children }: { brand: Brand; children: React
   );
 }
 
-export type PortalPage = "home" | "refer" | "referrals" | "documents" | "earnings";
+export type PortalPage = "home" | "refer" | "send" | "files" | "referrals" | "documents" | "earnings";
 // [page, label, the label below 640 px (the five fit at 390 px: Task 94c review I1), path, icon]
 const LINKS: [PortalPage, string, string, string, typeof House][] = [
   ["home", "Home", "Home", "", House],
-  ["refer", "Refer a business", "Refer", "/refer", Send],
+  ["send", "Send a file", "Send", "/send", Send], // broker P1 Task 5: in place of Refer a business (the page stays for old links)
   ["referrals", "My referrals", "Referrals", "/referrals", List],
   ["documents", "Documents", "Documents", "/documents", FilePenLine], // Task 94c
   ["earnings", "Earnings", "Earnings", "/earnings", Wallet], // Task 94d: only for a partner who earns commission

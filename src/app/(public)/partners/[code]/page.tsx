@@ -51,13 +51,13 @@ export default async function PartnerHome({ params }: PageProps<"/partners/[code
                 Send us a business
               </h2>
               <p className="max-w-[60ch] text-sm text-muted-foreground">
-                Refer a business owner who asked to hear about funding, or share your link so they can send their own details.
+                Send us a business owner's file, with their documents, or share your link so they can send their own details.
               </p>
             </div>
             <div>
-              <Link href={partnerPath(code, "/refer")} className={buttonVariants({ size: "lg" }) + " min-h-11 px-5"}>
+              <Link href={partnerPath(code, "/send")} className={buttonVariants({ size: "lg" }) + " min-h-11 px-5"}>
                 <Send aria-hidden="true" />
-                Refer a business
+                Send a file
               </Link>
             </div>
             <div className="flex flex-col gap-1.5 border-t pt-4">
