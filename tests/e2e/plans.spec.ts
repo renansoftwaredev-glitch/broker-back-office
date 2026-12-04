@@ -293,7 +293,7 @@ test.describe.serial("plans and entitlements", () => {
     await own.check();
     await page.getByRole("button", { name: "Save the own-account setting" }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
-    await expect(page.getByText("This is Trifecta's own business account: every module is on and nothing is capped.")).toBeVisible();
+    await expect(page.getByText("This is the platform's own business account: every module is on and nothing is capped.")).toBeVisible();
     await expect(page.getByRole("row", { name: new RegExp(`^${LENDER_HUB} Own account`) })).toBeVisible();
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 No cap" })).toBeVisible();
     await page.goto("/agency/audit");
@@ -351,7 +351,7 @@ test.describe.serial("plans and entitlements", () => {
     const client = idFromUrl(page);
 
     await page.goto(planTab(client));
-    await expect(page.getByText("This is Trifecta's own business account: every module is on and nothing is capped.")).toBeVisible();
+    await expect(page.getByText("This is the platform's own business account: every module is on and nothing is capped.")).toBeVisible();
     await page.goto(`/clients/${client}/settings/billing`);
     await expect(page.getByLabel(MONEY)).toHaveValue("0.00"); // never a plan fee: it would count in Agency HQ's revenue
     await expect(page.getByText("Plan price now")).toHaveCount(0);
@@ -395,7 +395,7 @@ test.describe.serial("plans and entitlements", () => {
     // An owner marked it since: neither is true
     for (const asked of ["plan", "own"]) {
       await page.goto(`${planTab(own)}?notice=${asked}`);
-      await expect(page.getByText("This is Trifecta's own business account")).toBeVisible();
+      await expect(page.getByText("This is the platform's own business account")).toBeVisible();
       await expect(notice).toHaveCount(0);
     }
     for (const other of ["gold", "toString", "__proto__"]) {
