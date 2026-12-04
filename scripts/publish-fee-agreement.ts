@@ -9,12 +9,14 @@ import { parseArgs } from "node:util";
 import { type FeeAgreementInput, renderFeeAgreement } from "@/lib/funding/fee-agreement";
 import { serviceClient } from "./shared";
 
+const WATCH_DAYS = 120;
+
 const NUMBERS = {
   "fee-percent": { key: "feePercent", min: 0.01, max: 50 },
   "due-days": { key: "dueBusinessDays", min: 1, max: 30, whole: true },
   "late-dollars": { key: "lateDollarsPerBusinessDay", min: 0.01, max: 1000 },
   "late-max-days": { key: "lateMaxBusinessDays", min: 1, max: 365, whole: true },
-  "non-circumvention-days": { key: "nonCircumventionDays", min: 1, max: 3650, whole: true },
+  "non-circumvention-days": { key: "nonCircumventionDays", min: 1, max: 3650, whole: true }, // 120 only for now: see WATCH_DAYS
 } as const;
 
 /** The broker's input from the command line; throws in words on a missing or out-of-range value. */
@@ -34,6 +36,10 @@ export function parsePublishArgs(argv: string[]): FeeAgreementInput {
       throw new Error(`--${flag} needs ${"whole" in rule ? "a whole number" : "a number"} from ${rule.min} to ${rule.max}`);
     }
     input[rule.key] = value;
+  }
+  // the non-circumvention watch runs 120 days (funding_watches checks ends_on = starts_on + 120), so the agreement must say the same
+  if (input.nonCircumventionDays !== WATCH_DAYS) {
+    throw new Error(`--non-circumvention-days is ${WATCH_DAYS} in this version: the watch that guards it runs ${WATCH_DAYS} days`);
   }
   return input as FeeAgreementInput;
 }

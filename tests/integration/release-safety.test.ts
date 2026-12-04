@@ -62,7 +62,7 @@ test("an injected cron failure raises one alert, kept open without a second aler
   healthCheck();
   healthCheck(); // the next check (15 minutes later in production) finds it again
   expect(await healthAlerts()).toEqual([
-    { text: `Health problem: The scheduled job ${JOB} failed the last time it ran. Open Agency HQ for what to do.`, repeats: 1, link: null },
+    { text: `Health problem: The scheduled job ${JOB} failed the last time it ran. Open Alerts, System health, for what to do.`, repeats: 1, link: null },
   ]);
   expect(await healthAlerts(secondOwner)).toHaveLength(1); // review I1
   // the owner reads it on Agency HQ, with what to do
@@ -95,7 +95,7 @@ test("Stripe: anonymous posts raise nothing; five real refusals raise one proble
     expect(await webhookFailures("stripe", "platform", 5)).toBe(5);
     healthCheck();
     const problem = ok(await owner.client.from("health_problems").select("words, todo").eq("key", key).is("resolved_at", null), "read the problem");
-    expect(problem).toEqual([{ words: "Stripe webhooks for Trifecta's own account failed their signature check 5 times in a row.", todo: expect.stringMatching(/STRIPE_WEBHOOK_SECRET.*did not come from Stripe/) }]);
+    expect(problem).toEqual([{ words: "Stripe webhooks for the platform's own account failed their signature check 5 times in a row.", todo: expect.stringMatching(/STRIPE_WEBHOOK_SECRET.*did not come from Stripe/) }]);
     for (const member of [owner, secondOwner]) {
       const alerts = ok(await member.client.from("notifications").select("text").eq("client_id", alertClient).like("text", "%Stripe webhooks%"), "read the alerts");
       expect(alerts).toHaveLength(1);

@@ -68,7 +68,7 @@ reset role;
 select is((select array_agg(words order by words) from health_problems where key like 'payment\_unrecorded:%'),
   array['A payment notification from Authorize.net for Clearflow could not be recorded (code 22001).',
         'A payment notification from Stripe for Clearflow could not be recorded (code 23505).',
-        'A payment notification from Stripe for Trifecta''s own account could not be recorded (code 23514).'],
+        'A payment notification from Stripe for the platform''s own account could not be recorded (code 23514).'],
   'each notification is its own problem; one with no client is Trifecta''s own account''s');
 
 -- the health check closes what it no longer finds, but never these: only a person does
@@ -151,7 +151,7 @@ select ok((pg_temp.problem('evt_dea1')).todo like 'Open Clearflow, Settings, Con
   '... and to check the Stripe card');
 select is((pg_temp.problem('evt_oth1')).words, 'A notification from Stripe for Clearflow could not be recorded (code 23514).', 'any other notice is a notification');
 select ok((pg_temp.problem('evt_oth1')).todo like 'Open Clearflow, Payments, and check what Stripe''s notification evt_oth1 names, by hand.%', '... and to check what it names');
-select is((pg_temp.problem('evt_psub1')).words, 'A subscription update from Stripe for Trifecta''s own account could not be recorded (code 23514).',
+select is((pg_temp.problem('evt_psub1')).words, 'A subscription update from Stripe for the platform''s own account could not be recorded (code 23514).',
   'Trifecta''s own account''s subscription update says so too');
 
 select * from finish();

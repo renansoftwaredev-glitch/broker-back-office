@@ -195,7 +195,7 @@ select is(pg_temp.health_alerts((select m3 from fx)), 2::bigint, 'and the same f
 select ok((select words from health_problems where key like 'webhook_failing:%') = 'Twilio webhooks for A failed their signature check 5 times in a row.'
           and (select todo from health_problems where key like 'webhook_failing:%') like '%Twilio card%Auth Token%',
   'a Twilio refusal names the client and sends the owner to its Twilio card, not to Vercel');
-select ok((select bool_and(text like 'Health problem: %Open Agency HQ for what to do.' and link is null) from notifications where engine_key like 'health:%'),
+select ok((select bool_and(text like 'Health problem: %Open Alerts, System health, for what to do.' and link is null) from notifications where engine_key like 'health:%'),
   'the alert says what it is and where to look');
 select ok(not exists (select 1 from notifications where user_id = (select m2 from fx)), 'an agency without an alert client gets no alert');
 
@@ -251,7 +251,7 @@ insert into health_problems (key, words, todo, opened_at, alerted_at, resolved_a
   values ('webhook_failing:stripe.platform', 'x', 'y', now() - interval '9 hours', now() - interval '9 hours', now() - interval '1 minute');
 insert into private.webhook_health (provider, account, failures_in_row) values ('stripe', 'platform', 5);
 select private.health_check();
-select is((select count(*) from notifications where user_id = (select m from fx) and text like '%Stripe webhooks for Trifecta''s own account%'), 1::bigint,
+select is((select count(*) from notifications where user_id = (select m from fx) and text like '%Stripe webhooks for the platform''s own account%'), 1::bigint,
   'a real failure soon after a long forged episode still alerts');
 delete from private.webhook_health;
 

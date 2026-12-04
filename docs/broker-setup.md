@@ -51,7 +51,8 @@ late fee per business day and for how many days, non-circumvention days), their 
    npm run publish:fee-agreement -- --company "<legal name>" --fee-percent 10 --due-days 2 --late-dollars 25 --late-max-days 100 --non-circumvention-days 120
    ```
 
-   It prints the version and the SHA-256 of the text the broker's clients will sign. Until this runs, the copy refuses every funding link
+   `--non-circumvention-days` must be 120 for now: the watch that guards it runs 120 days. It prints the version and the SHA-256 of the
+   text the broker's clients will sign. Until this runs, the copy refuses every funding link
    that would ask for the agreement ("Publish your fee agreement first."). The template's wording is in `src/lib/funding/fee-agreement.ts`
    and goes in the lawyer packet.
 8. **Renan:** create the Vercel project from this repository. Set the environment variables from `.env.example` with the copy's values: a

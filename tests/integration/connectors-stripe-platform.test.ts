@@ -173,7 +173,7 @@ test("an event that fails the same way on every retry answers 200 with a logged 
     expect(await webhookFailures("stripe", "app", 2)).toBe(2);
     // fix round 2 (EN240): one lasting Health problem, for Trifecta's own account (no client), in the words of its kind (fix round 3, R1-m4)
     const problems = await webhookFailureProblems(1);
-    expect(problems.map((p) => p.words)).toEqual(["A subscription update from Stripe for Trifecta's own account could not be recorded (code 23514)."]);
+    expect(problems.map((p) => p.words)).toEqual(["A subscription update from Stripe for the platform's own account could not be recorded (code 23514)."]);
     expect(problems[0]!.todo).toContain(`open ${e.id} and check the subscription or payment it names`);
   } finally {
     clearWebhookFailures();

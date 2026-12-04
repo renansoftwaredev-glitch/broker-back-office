@@ -20,3 +20,10 @@ it("refuses a missing, fractional or out-of-range number, and a missing or odd c
   expect(() => parsePublishArgs([...without("--company"), "--company", "Acme {company}"])).toThrow("--company");
   expect(() => parsePublishArgs([...OK, "--surprise", "1"])).toThrow();
 });
+
+// Final review, Important 5: the non-circumvention watch runs 120 days (funding_watches, a check on ends_on), so the agreement says 120
+it("takes only the 120 non-circumvention days the watch runs", () => {
+  const without = OK.slice(0, -2);
+  expect(() => parsePublishArgs([...without, "--non-circumvention-days", "90"])).toThrow("--non-circumvention-days is 120 in this version");
+  expect(parsePublishArgs(OK).nonCircumventionDays).toBe(120);
+});

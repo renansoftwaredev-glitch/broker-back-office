@@ -2,7 +2,9 @@ import { Bell } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { AlertLine, type AlertRow, MarkAllRead } from "@/components/notification-bell";
 import { PageHeader } from "@/components/page-header";
-import { rows } from "@/lib/data/load";
+import { SystemHealth } from "@/components/system-health";
+import { getMemberRoles, rows } from "@/lib/data/load";
+import { loadHealth } from "@/lib/hq/health";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Alerts" };
@@ -13,6 +15,8 @@ const ALERT_LIMIT = 200;
 // only, never a Deleted client's). Texts to the team are not built yet (EN136), so this page has no phone settings.
 export default async function AlertsPage() {
   const supabase = await createServerSupabase();
+  // System health (broker P0 final review): the health check's problems, each with what to do, for owners, as Agency HQ showed them
+  const health = getMemberRoles().then((all) => (all.some((member) => member.role === "owner") ? loadHealth() : null));
   const [list, unread] = await Promise.all([
     supabase
       .from("notifications")
@@ -25,6 +29,7 @@ export default async function AlertsPage() {
   const found = rows(list, "load the alerts") as AlertRow[];
   if (unread.error) console.error("could not count the unread alerts", { code: unread.error.code });
   const alerts = found.slice(0, ALERT_LIMIT);
+  const system = await health;
 
   return (
     <div className="flex flex-col gap-6">
@@ -33,6 +38,7 @@ export default async function AlertsPage() {
         intro="What your workflows flagged for the team, newest first, across the clients you work on."
         actions={<MarkAllRead unread={unread.count ?? 0} />}
       />
+      {system && <SystemHealth problems={system.problems} errors={system.errors} notApp={system.notApp} />}
       {alerts.length === 0 ? (
         <EmptyState icon={Bell} title="No alerts">
           A workflow&apos;s &quot;Notify the team&quot; step can send you alerts here, newest first.

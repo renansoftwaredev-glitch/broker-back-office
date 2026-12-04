@@ -270,7 +270,7 @@ select is((select count(*)::int from health_problems where key like 'outreach\_r
           'C262: only Trifecta''s own account''s rounds');
 select is(pg_temp.stalled_todo(),
   'This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts. '
-  || 'Open Sending today in Trifecta''s own account: approve and send first emails to the ready leads (for strength 4, a person''s call or seen reviews makes a lead '
+  || 'Open Sending today in the platform''s own account: approve and send first emails to the ready leads (for strength 4, a person''s call or seen reviews makes a lead '
   || 'strength 4), or an owner chooses Stop email on the domain. This clears by itself once a first email goes in this round or the round is decided.',
   'C262: what to do, after what the round waits for');
 -- a first email 25 days ago: none since for 10 business days, still stalled; one 2 days ago: it clears

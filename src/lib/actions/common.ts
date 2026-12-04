@@ -92,7 +92,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   FN012: "Send offers and amounts by email, not text.",
   FN013: "A funding or credit-repair contact's date of birth is kept in the vault: save it under Numbers on the contact's page.", // SEC-1
   FN014: NO_AGREEMENT, // broker P0 Task 12: fee_agreement_text_id before the broker publishes its agreement
-  FN015: "A client still has an unsigned fee agreement request. Wait until it is signed or closed, then publish again.", // broker P0 Task 12
+  FN015: "A client can still sign the current fee agreement on a live link. Wait until it is signed, or turn that link off, then publish again.", // broker P0 Task 12; final review
   FN011: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.", // F2-B: "Another fee" never takes the agreement's
   FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
   FN006: "This file is over 60 pages. Upload each statement on its own.",
