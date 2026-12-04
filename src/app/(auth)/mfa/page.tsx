@@ -19,7 +19,7 @@ const noop = () => () => {};
 function CodeForm() {
   const router = useRouter();
   // A fixed internal step, not a free-form return address: recovery needs the code before the password can change.
-  const nextPath = useSearchParams().get("step") === "set-password" ? "/set-password" : "/hq";
+  const nextPath = useSearchParams().get("step") === "set-password" ? "/set-password" : "/"; // broker P0: the funding desk
   const [factorId, setFactorId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

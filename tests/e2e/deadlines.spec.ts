@@ -44,28 +44,13 @@ test.describe.serial("state deadlines", () => {
     await deleteUserByEmail(ownerEmail);
   });
 
-  test("C482: neither HQ shows a state deadline, though the client has deadlines due, one not applying and one marked done", async ({ page }) => {
+  test("C482: Funding HQ shows no state deadline, though the client has deadlines due, one not applying and one marked done", async ({ page }) => {
     // the data is still there: the deadlines the HQs showed before (Texas's registration and Virginia's yearly fee) are due for this client
     const due = localQuery<{ state: string }>(`select state from private.state_deadlines_open(array[${Number(clientId)}]::bigint[], current_date) order by state`);
     expect(due.map((d) => d.state)).toEqual(expect.arrayContaining(["TX", "VA"]));
 
     await loginWithMfa(page, owner);
-    await page.goto("/hq");
-    await hydrated(page);
-    const agencyNeeds = page.getByRole("region", { name: /^Needs you/ });
-    await expect(agencyNeeds).toBeVisible();
-    await expect(agencyNeeds).not.toContainText(DEADLINE_WORDS);
-    await expect(agencyNeeds.getByRole("link", { name: /^Open deadlines/ })).toHaveCount(0);
-    await expect(page.locator(`a[href$="/clients/${clientId}/funding#needs"]`)).toHaveCount(0);
-    // the install words moved from the foot of HQ to the account menu
-    await expect(page.locator("main")).not.toContainText("Install the app");
-    await page.getByRole("button", { name: ownerEmail }).click();
-    await page.getByText("Install the app on your phone").click();
-    await expect(page.getByText("On iPhone, open this page in Safari, tap Share, then Add to Home Screen.", { exact: false })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByText("Install the app on your phone")).toBeHidden(); // the menu has closed before the check
-    await axe(page);
-    await shot(page, "agency-hq-1440");
+    // broker P0 Task 7: no Agency HQ; the funding desk below is the only HQ
 
     await page.goto(`/clients/${clientId}/funding`);
     await hydrated(page);

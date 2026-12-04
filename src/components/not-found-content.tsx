@@ -21,14 +21,10 @@ export function NotFoundContent({ clientIds }: { clientIds: number[] | null }) {
           : "The link may be old or mistyped, or what it opened was deleted."
       }
       actions={
-        <>
-          <Link href="/hq" className={buttonVariants()}>
-            Agency HQ
-          </Link>
-          <Link href="/clients" className={buttonVariants({ variant: "outline" })}>
-            Clients
-          </Link>
-        </>
+        // broker P0 Task 7: one way back, the funding desk
+        <Link href="/" className={buttonVariants()}>
+          Funding desk
+        </Link>
       }
     />
   );

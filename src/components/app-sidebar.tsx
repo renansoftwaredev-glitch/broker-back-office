@@ -202,7 +202,7 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
 
 function Logo({ rail }: { rail: boolean }) {
   return (
-    <Link href="/hq" className={cn("flex h-9 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
+    <Link href="/" className={cn("flex h-9 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
       <Image
         src="/brand/logo-horizontal-white.png"
         alt="Trifecta home"

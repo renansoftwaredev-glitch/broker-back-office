@@ -1,6 +1,6 @@
 import {
-  BadgeCheck, Building2, CalendarDays, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScrollText,
-  Settings, ShieldAlert, SquareKanban, Star, Undo2, UserCog, Users, Workflow,
+  BadgeCheck, CalendarDays, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, ListChecks, type LucideIcon, MessageSquareText, Receipt, ScrollText,
+  Settings, SquareKanban, Star, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/proposals/modules";
 
@@ -84,41 +84,21 @@ export function clientMenu(clientId: number, { funding }: { funding: boolean }):
   ];
 }
 
-/** Pinned at the bottom of a client's menu. Agency HQ leaves the client. */
+/** Pinned at the bottom of a client's menu. Broker P0: Funding desk (`/`) opens the copy's funding desk from anywhere. */
 export const clientFooter = (clientId: number): NavItem[] => [
   { href: `/clients/${clientId}/settings`, label: "Settings", icon: Settings, below: true },
-  { href: "/hq", label: "Agency HQ", icon: Gauge },
+  { href: "/", label: "Funding desk", icon: Gauge },
 ];
 
-/** The agency's menu. `offer`: an owner or admin somewhere (Team, Records and compliance); `owner`: Incidents too. */
-export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean }): NavGroup[] {
+/** The agency's menu (broker P0: no Agency HQ, client list, packs, state rules or incidents). The old /hq, /clients and /clients/new
+ *  addresses open the funding desk, so My tasks is their menu home. `offer`: an owner or admin somewhere (Team, Audit log). */
+export function agencyMenu({ offer }: { offer: boolean; owner: boolean }): NavGroup[] {
   return [
-    {
-      label: null,
-      items: [
-        { href: "/hq", label: "HQ", icon: Gauge, also: ["/alerts"] },
-        { href: "/clients", label: "Clients", icon: Building2, also: ["/clients/new"] },
-        { href: "/tasks", label: "My tasks", icon: ListChecks },
-      ],
-    },
-    {
-      label: "Run the agency",
-      items: [
-        ...(offer ? [{ href: "/agency/team", label: "Team", icon: UserCog }] : []),
-        { href: "/packs", label: "Industry packs", icon: Package, below: true },
-      ],
-    },
+    { label: null, items: [{ href: "/tasks", label: "My tasks", icon: ListChecks, also: ["/hq", "/clients", "/alerts"] }] },
     ...(offer
       ? [
-          {
-            label: "Records and compliance",
-            items: [
-              { href: "/agency/audit", label: "Audit log", icon: ScrollText },
-              { href: "/agency/state-rules", label: "State rules", icon: Landmark },
-              // the sites that asked the audit's reader not to read them (Audit Task 8)
-              ...(owner ? [{ href: "/agency/incidents", label: "Incidents", icon: ShieldAlert }] : []),
-            ],
-          },
+          { label: "Run the agency", items: [{ href: "/agency/team", label: "Team", icon: UserCog }] },
+          { label: "Records and compliance", items: [{ href: "/agency/audit", label: "Audit log", icon: ScrollText }] },
         ]
       : []),
   ];

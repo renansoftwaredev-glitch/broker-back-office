@@ -1,6 +1,7 @@
-import { notFound } from "next/navigation";
+import { redirect } from "next/navigation";
 import { NewClientForm } from "@/components/new-client-form";
 import { PageHeader } from "@/components/page-header";
+import { getDeskPath } from "@/lib/broker/desk";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
 import { HELD_PACKS } from "@/lib/packs/schema";
 import { loadOffer } from "@/lib/proposals/load";
@@ -15,9 +16,12 @@ export const metadata = { title: "New client" };
 const TIME_ZONES = zoneChoices([...Intl.supportedValuesOf("timeZone"), "UTC"]);
 
 export default async function NewClientPage({ searchParams }: PageProps<"/clients/new">) {
-  // Only owners and admins create clients (the database refuses anyone else); staff get a 404, as the link is not shown to them.
+  // Broker P0: one copy holds one funding client; once it exists, setup is done and this address opens its desk
+  const desk = await getDeskPath();
+  if (desk !== "/clients/new") redirect(desk);
+  // Only owners and admins create clients (the database refuses anyone else). Broker P0: staff who reach no desk land on My tasks here.
   const admin = (await getMemberRoles()).find((member) => canManageBilling([member]));
-  if (!admin) notFound();
+  if (!admin) redirect("/tasks");
   const supabase = await createServerSupabase();
   // Highest version first, so the first row seen for a key is its latest version. The saved offer (for the plan names below) is read alongside.
   const [packRows, savedOffer] = await Promise.all([

@@ -38,7 +38,7 @@ describe("pageEntries", () => {
   });
   it("lists the agency's pages at agency level", () => {
     const agency = pageEntries({ clientId: null, funding: false, admin: false, packKey: null, offer: false, owner: false }).map((e) => e.label);
-    expect(agency).toEqual(expect.arrayContaining(["HQ", "Clients", "My tasks", "Industry packs"]));
+    expect(agency).toEqual(["My tasks"]); // broker P0 Task 7: no HQ, client list or packs; staff see My tasks only
     expect(agency).not.toContain("Contacts");
   });
 });

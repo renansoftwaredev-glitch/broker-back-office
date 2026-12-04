@@ -10,7 +10,7 @@ describe("clientMenu", () => {
     const groups = clientMenu(7, { funding: false });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
     expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Win-back", "Payments", "Documents"]);
-    expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
+    expect(clientFooter(7).map((i) => [i.label, i.href])).toEqual([["Settings", "/clients/7/settings"], ["Funding desk", "/"]]); // broker P0 Task 7
   });
   it("shows Win-back under Automate on the campaigns module (Task R6a-8)", () => {
     expect(clientMenu(7, { funding: false })[2]!.items.at(-1)).toMatchObject({ href: "/clients/7/win-back", label: "Win-back", module: "campaigns" });
@@ -69,10 +69,11 @@ describe("clientMenu", () => {
 
 describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
-    expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
-    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Team", "Industry packs", "Audit log", "State rules"]);
+    // broker P0 Task 7: no Agency HQ, client list, packs, state rules or incidents; Team and Audit log for owners and admins
+    expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["My tasks"]);
+    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["My tasks", "Team", "Audit log"]);
     expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Run the agency", "Records and compliance"]);
-    expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
+    expect(labels(agencyMenu({ offer: true, owner: true }))).toEqual(["My tasks", "Team", "Audit log"]);
   });
   it("links nowhere under /agency/demo, even with the old demoLine option (broker P0 Task 6)", () => {
     const legacy = { offer: true, owner: true, demoLine: true };
@@ -131,7 +132,7 @@ describe("menuHome", () => {
     expect(menuHome("/clients/1/funding/lenders/4", clientItems)?.label).toBe("Lenders");
     expect(menuHome("/clients/1/funding", clientItems)?.label).toBe("Funding HQ");
     expect(menuHome("/clients/1/settings/tags", clientItems)?.label).toBe("Settings");
-    expect(menuHome("/alerts", agencyItems)?.label).toBe("HQ");
+    expect(menuHome("/alerts", agencyItems)?.label).toBe("My tasks"); // broker P0 Task 7: no HQ
   });
 });
 

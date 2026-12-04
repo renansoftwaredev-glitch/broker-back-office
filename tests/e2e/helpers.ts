@@ -122,14 +122,14 @@ export async function savePassword(page: Page, password: string) {
   await page.getByRole("button", { name: "Save password" }).click();
 }
 
-// Password, then the TOTP code: ends on /hq with a full (aal2) session.
+// Password, then the TOTP code: ends on the funding desk (broker P0: a client's Funding HQ, else setup or My tasks) with a full (aal2) session.
 // C86: each step's wait is a sign-in, not a UI change: Auth's password hash check (or the code's challenge and verify), then the next
 // page, which HQ reads in full.
 export async function loginWithMfa(page: Page, { email, password, totpSecret }: Credentials = owner()) {
   await signIn(page, email, password);
   await expect(page).toHaveURL(/\/mfa$/, { timeout: PAGE_LOAD_MS });
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
+  await expect(page).toHaveURL(/\/(clients\/\d+\/funding|clients\/new|tasks)$/, { timeout: PAGE_LOAD_MS });
 }
 
 // Runs SQL on the LOCAL database with the Supabase CLI (never a linked one) and returns the rows: for what no API role may read or change,

@@ -54,7 +54,7 @@ export default function EnrollMfaPage() {
       setBusy(false);
       return;
     }
-    router.push("/hq");
+    router.push("/"); // broker P0: the funding desk
   }
 
   return (

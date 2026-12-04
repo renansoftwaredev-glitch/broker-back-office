@@ -4,8 +4,6 @@
 export const APP_ROUTES: readonly string[] = [
   "/",
   "/agency/audit",
-  "/agency/incidents",
-  "/agency/state-rules",
   "/agency/team",
   "/alerts",
   "/apply/[client]",
@@ -90,8 +88,6 @@ export const APP_ROUTES: readonly string[] = [
   "/login",
   "/mfa",
   "/mfa/enroll",
-  "/packs",
-  "/packs/[key]/[version]",
   "/partners/[code]",
   "/partners/[code]/confirm/[token]",
   "/partners/[code]/documents",
