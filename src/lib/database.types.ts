@@ -5257,6 +5257,32 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"partner_applications": {
+                  Row: {
+                    "client_id": number,"company": string,"confirmed_at": string | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string,"id": number,"ip_hash": string,"name": string,"partner_id": number | null,"phone": string,"status": string,"token_expires_at": string | null,"token_hash": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"company": string,"confirmed_at"?: string | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email": string,"id"?: never,"ip_hash": string,"name": string,"partner_id"?: number | null,"phone": string,"status"?: string,"token_expires_at"?: string | null,"token_hash"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"company"?: string,"confirmed_at"?: string | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string,"id"?: never,"ip_hash"?: string,"name"?: string,"partner_id"?: number | null,"phone"?: string,"status"?: string,"token_expires_at"?: string | null,"token_hash"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_applications_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partner_applications_client_id_partner_id_fkey"
+      columns: ["client_id","partner_id"]
+isOneToOne: false
+      referencedRelation: "partners"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"partner_login_links": {
                   Row: {
                     "client_id": number,"created_at": string,"expires_at": string,"id": number,"partner_user_id": number,"token_hash": string,"updated_at": string,"used_at": string | null
@@ -5279,14 +5305,14 @@ isOneToOne: false
                   ]
                 },"partner_programs": {
                   Row: {
-                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"unpaid_agreement_template_id": number | null,"updated_at": string,"w9_template_id": number | null
+                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"self_signup": boolean,"unpaid_agreement_template_id": number | null,"updated_at": string,"w9_template_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
+                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"self_signup"?: boolean,"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
                   }
                   Update: {
-                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
+                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"self_signup"?: boolean,"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -9559,6 +9585,15 @@ isOneToOne: false
                            },
 "partner_add":
 { Args: { "p_client_id": number,"p_earns_commission"?: boolean,"p_email": string,"p_kind": string,"p_name": string,"p_person_name": string }; Returns: Json
+                           },
+"partner_application_confirm":
+{ Args: { "p_code": string,"p_token_hash": string }; Returns: Json
+                           },
+"partner_application_decide":
+{ Args: { "p_application_id": number,"p_approve": boolean }; Returns: Json
+                           },
+"partner_application_submit":
+{ Args: { "p_code": string,"p_company": string,"p_email": string,"p_ip": string,"p_name": string,"p_phone": string,"p_token_hash": string }; Returns: Json
                            },
 "partner_claim_decide":
 { Args: { "p_approve": boolean,"p_client_id": number,"p_referral_id": number }; Returns: undefined

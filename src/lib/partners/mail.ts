@@ -36,6 +36,46 @@ export async function sendPartnerLink(m: LinkMail): Promise<PartnerMail> {
   return sendPlain(m.clientId, m.to, m.program, partnerLinkEmail(m), "partner sign-in email failed");
 }
 
+// Broker P1 Task 2 (spec 6.1): the agent's confirm link, the broker's "new partner request" and the decline.
+export type SignupConfirmMail = { clientId: number; to: string; name: string; program: string; code: string; token: string };
+export function signupConfirmEmail(m: Omit<SignupConfirmMail, "clientId" | "to">): { subject: string; body: string } {
+  const body = [
+    `Hello ${m.name.trim() || "there"},`,
+    "",
+    `To finish your request to become a partner of ${m.program}, open this page and press the button:`,
+    "",
+    appUrl(partnerPath(m.code, `/join/${m.token}`)),
+    "",
+    "The link works once, for 24 hours. If you did not ask to become a partner, you can ignore this email.",
+    "",
+    m.program,
+  ].join("\n");
+  return { subject: `Confirm your partner request for ${m.program}`, body };
+}
+export const sendSignupConfirm = (m: SignupConfirmMail) => sendPlain(m.clientId, m.to, m.program, signupConfirmEmail(m), "partner signup email failed");
+
+export type PartnerRequest = { clientId: number; name: string; company: string; email: string; phone: string };
+export function partnerRequestEmail(m: PartnerRequest): { subject: string; body: string } {
+  const body = [
+    `${m.name} of ${m.company} asked to become a partner.`,
+    "",
+    `Email: ${m.email}`,
+    `Phone: ${m.phone}`,
+    "",
+    `Approve or decline it on the Partners page: ${appUrl(`/clients/${m.clientId}/funding/partners`)}`,
+  ].join("\n");
+  return { subject: `New partner request: ${m.name}, ${m.company}`, body };
+}
+export const sendPartnerRequest = (m: PartnerRequest & { to: string; program: string }) =>
+  sendPlain(m.clientId, m.to, m.program, partnerRequestEmail(m), "partner request email failed");
+
+export type DeclinedMail = { clientId: number; to: string; name: string; program: string };
+export function signupDeclinedEmail(m: Omit<DeclinedMail, "clientId" | "to">): { subject: string; body: string } {
+  const body = [`Hello ${m.name.trim() || "there"},`, "", `Thanks for your interest. ${m.program} is not adding new partners right now.`, "", m.program].join("\n");
+  return { subject: "Your partner request", body };
+}
+export const sendSignupDeclined = (m: DeclinedMail) => sendPlain(m.clientId, m.to, m.program, signupDeclinedEmail(m), "partner decline email failed");
+
 // One plain-text email through the client's own sender, from the program's name. Never throws; a failure is logged by its code only.
 async function sendPlain(clientId: number, to: string, program: string, mail: { subject: string; body: string }, what: string): Promise<PartnerMail> {
   try {
