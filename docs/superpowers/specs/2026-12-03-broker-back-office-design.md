@@ -41,26 +41,26 @@ The whole product is too big for one plan. Each part below gets its own plan; P2
 | P1 Agents | Agent self-signup and agents sending full files | An agent signs up, gets approved, sends a file, and sees it through to a paid commission |
 | P2 Processor desk | The broker gaps found in the LendingWise check that sit on the processor's daily path | Items in section 4 marked P2 are built and tested |
 | P3 Integrations | Soft credit pull, ID and fraud check, open API with keys, MCP server | Items marked P3 are built and tested |
-| P4 Team and reports | Branches, loan officer role, custom roles, IP allowlist, report builder, data import | Items marked P4 are built and tested |
+| P4 Team and reports | Branches, loan officer role, custom roles, IP allowlist, report builder, data import, application forms per branch, agent and loan officer, formulas and rules on custom fields | Items marked P4 are built and tested |
 | P5 Lender suite | Loan servicing, MCA remittance tracking, ACH collections with approval, draw management | Items marked P5 are built and tested |
 
 ## 4. LendingWise feature map
 
-Source: https://www.lendingwise.com/pricing/ (read 2026-12-03; plans $119, $600, $1,595 a month and custom), checked against origin/main of our CRM. "Have" means it exists in the code we copy.
+Source: https://www.lendingwise.com/pricing/ (read 2026-12-03; plans $119, $600, $1,595 a month and custom), checked against origin/main of our CRM. Read again 2026-12-04: four features missing from this map were added at Renan's request (AI document review and the pricing engine in P2; forms per branch, agent and loan officer, and field formulas and rules in P4). Property analytics stays out: it serves real-estate loans, and this product does business funding. "Have" means it exists in the code we copy.
 
 | Area | Have | Build (part) | Later, on a buyer's order |
 |---|---|---|---|
 | Users and access | Team seats, owner/admin/staff roles, MFA | Branches, loan officer role, custom roles, IP allowlist (P4) | |
 | CRM and messages | Pipeline and dashboard, contacts, tasks, inbox, SMS, follow-ups, workflows | Bulk edit of deals and contacts, bulk email campaigns (P2) | |
-| Intake and portals | Quick and full application, borrower status and upload link, agent portal, per-agent referral links | Agent self-signup (P1), agents send full files (P1), mobile checks of funding screens (P2) | Website template with hosting, branch self-registration |
-| Origination | Loan programs, lender criteria and matching, conditions (stips), offers | Address lookup on the application, borrower quote app, numeric match score (P2), exceptions with recorded approval (P2), soft credit pull, ID and fraud check (P3) | Lender overlays layered on criteria |
-| Documents and AI | Document chasing, application and term-sheet PDFs, unlimited e-sign, document templates, AI bank-statement reader | Required documents per program, stage hard stops until documents are in (P2) | Legal document vendors |
+| Intake and portals | Quick and full application, borrower status and upload link, agent portal, per-agent referral links | Agent self-signup (P1), agents send full files (P1), mobile checks of funding screens (P2), application forms per branch, agent and loan officer (P4) | Website template with hosting, branch self-registration |
+| Origination | Loan programs, lender criteria and matching, conditions (stips), offers | Address lookup on the application, borrower quote app, pricing engine from lender rate sheets, numeric match score (P2), exceptions with recorded approval (P2), soft credit pull, ID and fraud check (P3) | Lender overlays layered on criteria |
+| Documents and AI | Document chasing, application and term-sheet PDFs, unlimited e-sign, document templates, AI bank-statement reader | Required documents per program, stage hard stops until documents are in, AI review of every uploaded document (P2) | Legal document vendors |
 | Servicing | Records of outside advances, renewals | Servicing, interest, payment order, late fees, payoffs, extensions, statements, borrower servicing portal, portfolio reports, MCA remittance tracking, ACH collections with approval queue (P5) | |
 | Draws | | Budget lines, draw requests, line-item review, holdbacks, inspector upload link (P5) | Inspection vendor integration |
 | Funds | | | Investor funds, investor portal, distributions, K-1 packages (securities and tax law; goes in the lawyer packet) |
 | Marketplace | Lender match with reasons | | Cross-company lender marketplace (needs a central hub across all broker copies; separate product decision) |
 | Integrations | Webhooks in and out, Twilio, email, Google, Stripe, Authorize.net, Calendly, GHL import | Open API with self-serve keys, MCP server (P3), import of deals and files from other systems (P4) | Credit tri-merge, flood, AVM, insurance, background vendors |
-| Platform | Vault encryption (AES-256-GCM), activity log and field history, custom fields | Report builder (P4) | |
+| Platform | Vault encryption (AES-256-GCM), activity log and field history, custom fields | Report builder, formulas and rules on custom fields (P4) | |
 | White label | Email sender domains | Own web address per copy (P0) | |
 
 ## 5. P0 Copy and setup (detailed)
@@ -186,8 +186,12 @@ Our CRM's portal shows agents only "one of five words; never a stage name, an am
 Each gets its own short spec, with a Flow section, before its plan.
 
 - P2 Processor desk: required documents per program; stage hard stops until required documents are in; exceptions that move a file past a failed rule with who approved it and why; bulk edit of deals and contacts; bulk email campaigns; address lookup on the application; borrower quote app (an estimate from lender criteria); numeric match score; mobile checks of every funding screen.
+  - AI document review: every document a client or agent uploads is read by AI on the broker's own Anthropic key and checked against what was asked for (right kind of document, the business's name, dates in range, every page there, readable). The processor sees "Looks right" or "Check this" with the reason. AI never accepts or rejects a document; the processor still presses Accept or Please replace. Bank statements keep the existing statement reader.
+  - Pricing engine: the broker enters each lender's rate sheet (factor rate or rate, points, terms, by credit band, monthly revenue and time in business). The quote app and the Lenders step show priced estimates (amount, term, payment and total cost), each marked as an estimate because the lender sets the final terms. A lender with no rate sheet shows match reasons only, as today.
 - P3 Integrations: soft credit pull, ID and fraud check through one vendor (vendor choice and per-pull cost are open question 2); open API with self-serve keys per copy; MCP server over that API.
 - P4 Team and reports: branches with their own users, forms and reports; loan officer role that sees only their own files; custom roles; IP allowlist; report builder; import of deals and files from other systems.
+  - Application forms per branch, agent and loan officer: each can have its own version of the application (questions added or hidden, its own intro text), picked by the link the client opens. The fee agreement, authorizations and required documents stay the same for every form.
+  - Formulas and rules on custom fields: a custom field can be worked out from other fields (for example monthly payment against monthly revenue), and a rule on a field can warn the processor or stop a stage move until it is met. A stopped move goes through the P2 exceptions path.
 - P5 Lender suite, for brokers who lend their own money. Business-purpose loans only; no consumer loan servicing. Servicing with daily interest, payment order (fees, then interest, then principal), late fees and default interest, payoff quotes, extensions and changes, statements, a borrower servicing portal and portfolio reports. MCA remittance tracking against the purchased amount. ACH collections through the broker's own Stripe or Authorize.net, where every pull waits in an approvals queue until a person approves it. Draw management with budget lines, draw requests, line-item review, holdbacks and an inspector upload link.
 
 ## 8. Risks
