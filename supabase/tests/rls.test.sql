@@ -968,8 +968,8 @@ select is(
 -- function migration must `revoke execute ... from public, anon` itself. This guard fails until it does.
 -- Ruling 52 (amends ruling 12): the only public function anon may execute. Adding one needs a security review and a new ruling.
 create temp table anon_allowed (fn regprocedure);
-insert into anon_allowed values ('public.proposal_view(text, boolean)');
-select is((select count(*) from anon_allowed), 1::bigint, 'the anon allow-list has exactly one entry (ruling 52)');
+insert into anon_allowed values ('public.proposal_view(text, boolean)'), ('public.platform_brand()'); -- broker P0 Task 9: the brand on the sign-in page
+select is((select count(*) from anon_allowed), 2::bigint, 'the anon allow-list has exactly two entries (ruling 52; broker P0 Task 9)');
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace and has_function_privilege('anon', p.oid, 'execute')

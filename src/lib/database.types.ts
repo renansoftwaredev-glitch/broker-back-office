@@ -8209,6 +8209,12 @@ isOneToOne: false
 "fee_agreement_ask":
 { Args: { "p_opportunity_id": number }; Returns: number
                            },
+"fee_agreement_current":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"fee_agreement_publish":
+{ Args: { "p_clauses": (string)[],"p_terms": Json }; Returns: string
+                           },
 "fee_invoice":
 { Args: { "p_due_on": string,"p_fee_id": number }; Returns: number
                            },

@@ -13,6 +13,12 @@ do $$ begin
   end if;
   delete from public.agencies;
 end $$;
+-- broker P0 Task 12: the fee agreement is each broker's own; this file publishes one (rolled back with the file)
+do $$ begin
+  update private.platform_settings set fee_agreement = null where id;
+  perform public.fee_agreement_publish(array['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.', 'Seven.'],
+    '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}');
+end $$;
 
 -- Task F2-C2 (funding F-2 spec §6.3, §6.6, §6.7): every owner with 20% or more gets their own link and signs their own copy. Agency 1: M its
 -- owner, S staff who reaches no client. Client K (funding): Brightline Plumbing LLC with Dana (the applicant, 60%), Luis (40%), Ana (15%),

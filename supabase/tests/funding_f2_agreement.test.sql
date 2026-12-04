@@ -12,7 +12,12 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
+  update private.platform_settings set fee_agreement = null where id; -- broker P0 Task 12: this file publishes its own (rolled back)
 end $$;
+create function pg_temp.acme_clauses() returns text[] language sql as $$
+  select array['I agree that Acme Funding LLC has a loan funding contingency fee of 10% of the total loan amount.', 'Clause two.', 'Clause three.',
+               'Clause four.', 'Clause five.', 'Clause six.', 'I understand that there will be a late fee of $25.00 per business day.']
+$$;
 
 -- F2-B (funding F-2 spec §5.2 (a) to (c), §5.6): the Fee Agreement's text and terms, the request on every applicant link, "Another fee",
 -- fee_agreement_ask and the request guard, and C574 (the fee figures behind the money grant). Agency 1: M its owner, S staff with no
@@ -75,12 +80,14 @@ grant execute on function pg_temp.fees(bigint) to authenticated;
 
 -- ---------------------------------------------------------------- (a) the text and the terms
 
-select is(encode(sha256(convert_to(private.fee_agreement_body(), 'UTF8')), 'hex'), '4c1447ea87c939aa86d3b9ace34d478c7b4f062e8d845ddd87c6c3b75f61c18c',
-  'the body''s SHA-256 is the spec''s');
-select is(private.fee_agreement_sha256(), encode(sha256(convert_to(private.fee_agreement_body(), 'UTF8')), 'hex'), 'fee_agreement_sha256 is the body''s hex');
-select is(char_length(private.fee_agreement_body()), 2515, 'the body is 2,515 characters');
-select is(private.fee_agreement_terms(),
+-- Broker P0 Task 12: the agreement is each broker's own; an Acme one is published first, on the fixture's terms
+create temp table acme as select public.fee_agreement_publish(pg_temp.acme_clauses(),
   -- fee-agreement-terms.json (tests/unit/funding/fee-agreement.test.ts holds this literal to the file)
+  '{ "fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1 }'::jsonb) as hex;
+select is((select hex from acme), encode(sha256(convert_to(private.fee_agreement_body(), 'UTF8')), 'hex'), 'an Acme agreement is published, and the returned hex is its body''s');
+select is(private.fee_agreement_sha256(), encode(sha256(convert_to(private.fee_agreement_body(), 'UTF8')), 'hex'), 'fee_agreement_sha256 is the body''s hex');
+select is(private.fee_agreement_body(), array_to_string(pg_temp.acme_clauses(), E'\n\n'), 'the body is the clauses joined by a blank line');
+select is(private.fee_agreement_terms(),
   '{ "fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1 }'::jsonb,
   'fee_agreement_terms() is the fixture');
 
@@ -90,7 +97,7 @@ select is((select count(*) from authorization_texts where client_id = (select p 
 select ok(exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and granted),
   'making it took the per-client transaction lock (so two links made at once share one text)');
 select is((select row(t.title, t.published_by, t.body = private.fee_agreement_body())::text from authorization_texts t where t.client_id = (select p from fx) and t.kind = 'fee_terms'),
-  '("Fee agreement 2026",,t)', 'titled Fee agreement 2026, published by nobody, its body the agreement''s');
+  '("Fee agreement",,t)', 'titled Fee agreement, published by nobody, its body the agreement''s');
 
 -- ---------------------------------------------------------------- scope keys (both twins, authorization_scope_valid)
 
@@ -306,11 +313,11 @@ reset role;
 -- M8: another fee's texts read only with the money grant (the agreement's text by everyone), and only a money holder revokes another fee
 select pg_temp.s();
 select is((select array_agg(t.title order by t.title) from authorization_texts t where t.client_id = (select k from fx) and t.kind = 'fee_terms'),
-  array['Fee agreement 2026'], 'M8: S reads the agreement''s text and not another fee''s');
+  array['Fee agreement'], 'M8: S reads the agreement''s text and not another fee''s');
 reset role;
 select pg_temp.g();
 select is((select array_agg(t.title order by t.title) from authorization_texts t where t.client_id = (select k from fx) and t.kind = 'fee_terms'),
-  array['Fee agreement 2026', 'Fee terms'], '... G reads both');
+  array['Fee agreement', 'Fee terms'], '... G reads both');
 reset role;
 -- I1: Eli's 3% fee (3 days ago) and his fee agreement (2 days ago); the 3% revoked now
 create temp table eli as

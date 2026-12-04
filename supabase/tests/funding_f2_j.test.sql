@@ -13,6 +13,12 @@ do $$ begin
   end if;
   delete from public.agencies;
 end $$;
+-- broker P0 Task 12: the fee agreement is each broker's own; this file publishes one (rolled back with the file)
+do $$ begin
+  update private.platform_settings set fee_agreement = null where id;
+  perform public.fee_agreement_publish(array['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.', 'Seven.'],
+    '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}');
+end $$;
 
 -- Task F2-J (ruling EN941): the walk-through's friction, the database's part. The lenders' consent is read before the press
 -- (lender_consents_missing) and package_check's consent tasks close on the consent; each other owner's photo ID is asked on their own link

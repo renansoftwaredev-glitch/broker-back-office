@@ -15,6 +15,12 @@ do $$ begin
   end if;
   delete from public.agencies;
 end $$;
+-- broker P0 Task 12: the fee agreement is each broker's own; this file publishes one (rolled back with the file)
+do $$ begin
+  update private.platform_settings set fee_agreement = null where id;
+  perform public.fee_agreement_publish(array['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.', 'Seven.'],
+    '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}');
+end $$;
 
 -- Task F2-F (funding F-2 spec §10, review I6 and I7; C569): renewals at a fixed 50% paid down. The dates and the estimate are pinned on fixed
 -- days (I7's values); the rest runs on days counted from the client's today, so nothing depends on the day the file runs.

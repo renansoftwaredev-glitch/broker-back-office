@@ -263,6 +263,8 @@ insert into allowed (fn, role, definer, reason) values
   ('pipeline_stage_totals(bigint, bigint)', 'authenticated', false, 'security invoker: runs under the caller''s own grants and row-level security'),
   ('place_records_for_area(bigint, text)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),
   ('postmaster_entry_save(bigint, bigint, date, numeric)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),
+  ('platform_brand()', 'anon', true, 'broker P0 Task 9: the brand every page shows, the sign-in page included: four columns of the settings row'),
+  ('platform_brand()', 'authenticated', true, 'broker P0 Task 9: the same brand, for signed-in pages'),
   ('postmaster_weeks(bigint)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),
   ('program_mark_submitted(bigint)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),
   ('proposal_send(bigint, jsonb, date)', 'authenticated', false, 'security invoker: runs under the caller''s own grants and row-level security'),

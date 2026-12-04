@@ -27,8 +27,6 @@ const ALLOWED = [
   "afterTrifecta", // a function name
 ];
 
-// Trifecta's own fee agreement, word for word: Task 12 replaces it with a template each broker publishes, and drops this line.
-const UNTIL_TASK_12 = "src/lib/funding/fee-agreement.ts";
 // Trifecta's own prospecting engine: its prompts, review sources and sending name. It cannot run in the broker product (prospecting runs
 // only in the platform's own account, which no broker copy names, and Task 5 removed its screens); its sending name may hold no "fund*"
 // word, so the brand cannot stand in. Removing the engine is a follow-up; until then these files are skipped.
@@ -57,7 +55,7 @@ function code(line: string): string {
 }
 
 function offendingLines(): string[] {
-  const skipped = new Set([UNTIL_TASK_12, ...DORMANT_OUTREACH]);
+  const skipped = new Set(DORMANT_OUTREACH);
   return files("src").filter((path) => !skipped.has(path.replaceAll("\\", "/"))).flatMap((path) =>
     readFileSync(path, "utf8")
       .split(/\r?\n/) // some files keep Windows line ends: a stray \r would hide a trailing comment from code()

@@ -17,6 +17,12 @@ do $$ begin
   end if;
   delete from public.agencies;
 end $$;
+-- broker P0 Task 12: the fee agreement is each broker's own; this file publishes one (rolled back with the file)
+do $$ begin
+  update private.platform_settings set fee_agreement = null where id;
+  perform public.fee_agreement_publish(array['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.', 'Seven.'],
+    '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}');
+end $$;
 
 -- Task F1-2a (funding spec §11, §13, §15.5, §18.2, §21): the online application's data and the portal's. Fixtures (superuser; rolled back
 -- at the end): agency 1 with owner M and staff S (assigned, no vault grant). Client F (funding, booking slug trifecta-funding, an own

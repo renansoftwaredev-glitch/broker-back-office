@@ -17,6 +17,12 @@ do $$ begin
   end if;
   delete from public.agencies;
 end $$;
+-- broker P0 Task 12: the fee agreement is each broker's own; this file publishes one (rolled back with the file)
+do $$ begin
+  update private.platform_settings set fee_agreement = null where id;
+  perform public.fee_agreement_publish(array['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.', 'Seven.'],
+    '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}');
+end $$;
 
 -- F2-E (funding F-2 spec §8.6): the 120-day watch on a lost or closed business funding file. Fixtures (superuser; rolled back at the end).
 -- Agency 1: M its owner, S staff with no grant, G staff with the money grant (S and G assigned to K). K (funding, Chicago, internal plan:
