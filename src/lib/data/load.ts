@@ -215,22 +215,6 @@ export const getDemoAgency = cache(
     ),
 );
 
-// Task DS-4 (demo-sprint-spec.md §8): the clients of the demo prospects the member reads (owners only: the rows' row-level security), for the
-// switcher to leave out. Throws when the read fails; the app layout then marks none.
-export const getDemoProspectClientIds = cache(async (): Promise<Set<number>> => {
-  const supabase = await createServerSupabase();
-  const { data, error } = await supabase.from("demo_prospects").select("client_id");
-  if (error) throw Object.assign(new Error(`could not read the demo line (${error.code})`), { code: error.code });
-  return new Set((data ?? []).map((row) => row.client_id));
-});
-
-// AIO-1 fix round 1: whether the signed-in member owns our own agency, so the shell shows the Demo line (demo_line_open, as its page asks).
-export const getDemoLineOpen = cache(async (): Promise<boolean> => {
-  const { data, error } = await (await createServerSupabase()).rpc("demo_line_open");
-  if (error) throw Object.assign(new Error(`could not read the demo line (${error.code})`), { code: error.code });
-  return data === true;
-});
-
 // The clients the user can see, by name. One query per request (none with the shell), shared by the app shell's sidebar and the client
 // list. The raw result is returned so that each caller decides what a failure means: the list shows the error page.
 // `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy; named by its foreign key, as agencies.alert_client_id

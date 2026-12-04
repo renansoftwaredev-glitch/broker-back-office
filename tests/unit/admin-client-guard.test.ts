@@ -153,12 +153,6 @@ const ALLOWED = [
   // keeps each to their own, aal2); only then is that client reached through scopedDb, to read their token for one call and revoke it at
   // Google (person_google_secret_read, service role only); my_google_disconnect then runs with their own session
   "src/lib/actions/my-calendar.ts",
-  // Task DS-2 (demo-sprint-spec.md §2 D-c, §9): the demo line. Every action and page loads the prospect with the member's own session first
-  // (loadProspect: row-level security, owners of its agency only, aal2); only then is that prospect's client reached through scopedDb, for
-  // the typed chat's service-role definers (demo_chat_begin, receptionist_text_save, receptionist_session_end, receptionist_message_take,
-  // the live tools, ai_usage_add) and the setup's knowledge pages (DS-3, DS-4)
-  "src/lib/demo/**",
-  "src/lib/actions/demo-*.ts",
   // Task F2-P (Ruling EN970): the one read of whether a client is our own agency's (public.own_agency_client, the service role's only), for
   // a page or action that has already reached the client with the member's own session, through scopedDb
   "src/lib/clients/own-agency.ts",
@@ -217,19 +211,6 @@ test("Settings, AI: after the owners-and-admins check, the service role only rea
   expect(page).toContain(`scopedDb(createAdminSupabase(), client.id).select("demo_prospects", "id").limit(1)`);
   expect(page.indexOf("if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();")).toBeGreaterThan(-1);
   expect(page.indexOf("notFound();")).toBeLessThan(page.indexOf("scopedDb(createAdminSupabase()"));
-});
-
-test("demo line (DS-4): Start checks the owner and reads the prospect as the member before the pre-fill, the one service-role reach, through scopedDb", () => {
-  const actions = readFileSync("src/lib/actions/demo-prospects.ts", "utf8");
-  const prefill = readFileSync("src/lib/demo/prefill.ts", "utf8");
-  expect(SERVICE_ROLE.test(actions)).toBe(false);
-  expect(prefill.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
-  expect(prefill).toMatch(/scopedDb\(createAdminSupabase\(\), p\.clientId\)/);
-  const start = actions.slice(actions.indexOf("export async function startProspect("));
-  expect(start.indexOf("await ownerSession()")).toBeGreaterThan(-1);
-  expect(start.indexOf("await ownerSession()")).toBeLessThan(start.indexOf("await ownProspect(supabase, agencyId, id)"));
-  expect(start.indexOf("await ownProspect(supabase, agencyId, id)")).toBeLessThan(start.indexOf("prefillFromSite("));
-  expect(actions.match(/prefillFromSite\(/g)).toHaveLength(1); // Start's one call
 });
 
 test("calls (Task 83): the voicemail route reads the call as the member before it reaches the service role, only through scopedDb", () => {
@@ -810,29 +791,3 @@ test("outreach_yes_start, outreach_reply_wait and outreach_answer_send_later are
   }
 }, 30_000);
 
-// Task DS-3 (EN812, DS-2 review M7): the demo line is allowed the service role only behind the member's own read of the prospect. In every
-// src/lib/actions/demo-*.ts file, each exported action that reaches the service role reads the prospect with the member's session
-// (loadProspect(supabase, ...)) before its first createAdminSupabase(), and uses it only through scopedDb, for the prospect's own client;
-// the src/lib/demo/** modules never reach the service role themselves (the action hands them that client's scopedDb).
-test("the demo line (DS-3): the member reads the prospect before the service role, only through scopedDb, and src/lib/demo never makes the client", () => {
-  const actions = globSync("src/lib/actions/demo-*.ts").map((f) => f.replaceAll("\\", "/"));
-  expect(actions).toContain("src/lib/actions/demo-chat.ts");
-  for (const file of actions) {
-    const text = readFileSync(file, "utf8");
-    if (!SERVICE_ROLE.test(text)) continue;
-    // each function body: from one top-level function to the next
-    const parts = text.split(/\r?\n(?=(?:export )?(?:async )?function )/);
-    const reaching = parts.filter((part) => part.includes("createAdminSupabase()"));
-    expect(reaching.length, file).toBeGreaterThan(0);
-    for (const part of reaching) {
-      const name = /function (\w+)/.exec(part)?.[1] ?? "?";
-      expect(part.indexOf("loadProspect(supabase,"), `${file} ${name}`).toBeGreaterThan(-1);
-      expect(part.indexOf("loadProspect(supabase,"), `${file} ${name}`).toBeLessThan(part.indexOf("createAdminSupabase()"));
-      expect(part.match(/createAdminSupabase\(\)/g)?.length, `${file} ${name}`).toBe((part.match(/scopedDb\(createAdminSupabase\(\), prospect\.client_id\)/g) ?? []).length);
-    }
-  }
-  // the pre-fill is the one exception, pinned by the DS-4 test above (one scopedDb reach, after the owner check and the member read)
-  const demoFiles = globSync("src/lib/demo/**/*.{ts,tsx}").filter((f) => f.replaceAll("\\", "/") !== "src/lib/demo/prefill.ts");
-  expect(demoFiles.length).toBeGreaterThan(3);
-  for (const file of demoFiles) expect(/createAdminSupabase\(|SUPABASE_SERVICE_ROLE_KEY|supabase\/admin["']/.test(readFileSync(file, "utf8")), file).toBe(false);
-});

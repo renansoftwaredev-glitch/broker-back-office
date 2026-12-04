@@ -374,9 +374,6 @@ const FUNDING_FALSE: Record<string, string> = {
   "src/lib/outreach/replies/labels.ts": "prospecting replies: Trifecta's own ai-agency account only (OB001)",
   "src/lib/automation/outreach-draft.ts": "prospecting emails: Trifecta's own ai-agency account only (OB001)",
   "src/lib/outreach/fact-check.ts": "a prospecting email's Fact check: Trifecta's own ai-agency account only (OB001)",
-  "src/lib/demo/prefill.ts": "a demo prospect's own website pages, before any client record exists",
-  // fix round 2 (m5): receptionistSystem takes the flag too; a typed demo is never a funding client's (aiBlocked refuses status-only lines first)
-  "src/lib/demo/context.ts": "a typed demo's system prompt: a demo prospect's line, never a funding client's",
 };
 // Ruling FR-aw (merge review I-1): the kinds whose funding strip is grantSafe, each with its reason; every other kind gets fundingSafe
 const GRANT_STRIP: Record<string, string> = {
@@ -743,7 +740,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     const calls = SRC.flatMap((s) =>
       ["runAiStep", "runAiStructured", "streamReceptionist", "receptionistSystem"].flatMap((name) => callsOf(s.text, name).map((args) => ({ file: s.file, name, args }))),
     );
-    expect(calls.length).toBeGreaterThanOrEqual(11); // runAiStep 6, runAiStructured 3, streamReceptionist 1, receptionistSystem 1
+    expect(calls.length).toBeGreaterThanOrEqual(10); // runAiStep 6, runAiStructured 3, streamReceptionist 1 (broker P0 Task 6: the demo line's receptionistSystem call is gone)
     expect(calls.filter((c) => !/\bfunding\s*[:,}]/.test(c.args)).map((c) => `${c.file} ${c.name}`)).toEqual([]);
     const literalFalse = [...new Set(calls.filter((c) => /\bfunding\s*:\s*false\b/.test(c.args)).map((c) => c.file))].sort();
     expect(literalFalse).toEqual(Object.keys(FUNDING_FALSE).sort());
@@ -792,7 +789,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     const doors = calls("aiRun").map(({ file, node }) => ({ file, names: literals(node.arguments[1]!) }));
     expect(doors.filter((d) => d.names.length === 0 || d.names.some((n) => !(n in AI_DOORS))).map((d) => d.file)).toEqual([]);
     const blocked = calls("aiBlocked").map(({ file, node }) => ({ file, job: node.arguments[2] }));
-    expect(blocked.length).toBeGreaterThanOrEqual(10);
+    expect(blocked.length).toBeGreaterThanOrEqual(8); // broker P0 Task 6: the demo line's two are gone
     expect(blocked.filter((b) => !b.job || !((ts.isStringLiteral(b.job) && b.job.text in AI_JOBS) || b.job.getText() === "job")).map((b) => b.file)).toEqual([]);
   });
 });

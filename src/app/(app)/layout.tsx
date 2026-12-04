@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { canManageBilling, getClaims, getDemoLineOpen, getDemoProspectClientIds, getShell } from "@/lib/data/load";
+import { canManageBilling, getClaims, getShell } from "@/lib/data/load";
 import { NAV_COOKIE, readNavCookie } from "@/lib/nav";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
@@ -25,20 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const offer = canManageBilling(roles);
   const owner = roles.some((member) => member.role === "owner");
   const clients = shell?.clients ?? [];
-  // Task P-1 (EN867): the asks below go out together, one round trip instead of several.
-  const [prospects, demoLine] = await Promise.all([
-    // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with
-    // its code and marks none
-    owner && clients.length > 0
-      ? getDemoProspectClientIds().catch((error: unknown) => {
-          console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-          return new Set<number>();
-        })
-      : new Set<number>(),
-    // AIO-1 fix round 1: the Demo line link only for an owner of our own agency (demo_line_open, as the page asks); a failed ask hides it
-    owner ? getDemoLineOpen().catch(() => false) : false,
-  ]);
-  const listed = toSidebarClients(clients, shell?.packs ?? [], prospects);
+  const listed = toSidebarClients(clients, shell?.packs ?? []);
   const entitlements = new Map((shell?.entitlements ?? []).map((row) => [row.client_id, toEntitlements(row)]));
   const approvals = new Map<number, number>();
   for (const clientId of shell?.approvals ?? []) approvals.set(clientId, (approvals.get(clientId) ?? 0) + 1);
@@ -64,9 +51,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex flex-1">
         {/* null: the shell read failed, so the list is unknown, not empty (a client page keeps its menu: QA-1 fix round 1, M2) */}
         {/* UI-1 (EN858): the menu's groups as the person folded or opened them */}
-        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} demoLine={demoLine} navGroups={navGroups} />
+        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} navGroups={navGroups} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} demoLine={demoLine} tasks={shell ? shell.open_tasks : null} navGroups={navGroups} />
+          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} navGroups={navGroups} />
           {/* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). A utility, so it wins
               over pb-10 (as a component rule it never applied: QA-1 G20). */}
           <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none max-md:has-[[data-pinned-bar]]:pb-24 md:px-8">

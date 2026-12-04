@@ -245,14 +245,13 @@ describe("keptPage strips control characters (fix round 1, I2)", () => {
 // Fix round 1 (EN537, review m5): the loader is the only way to the model, so only it, the Knowledge page and the actions read the table.
 // Task DS-4: the demo line's Save reads the id of its own "Service area" note, to save it again in place (no text reaches anyone from it).
 describe("the table's readers (fix round 1, m5)", () => {
-  it("only knowledge.ts, the Knowledge page, the knowledge actions and the demo line's Save name receptionist_knowledge in src", () => {
+  it("only knowledge.ts, the Knowledge page and the knowledge actions name receptionist_knowledge in src (broker P0 Task 6: no demo line)", () => {
     const readers = globSync("src/**/*.{ts,tsx}")
       .map((f) => f.replaceAll("\\", "/"))
       .filter((f) => f !== "src/lib/database.types.ts" && /["'`]receptionist_knowledge["'`]/.test(readFileSync(f, "utf8")))
       .sort();
     expect(readers).toEqual([
       "src/app/(app)/clients/[clientId]/settings/receptionist-knowledge/page.tsx",
-      "src/lib/actions/demo-prospects.ts",
       "src/lib/actions/receptionist-knowledge.ts",
       "src/lib/receptionist/knowledge.ts",
     ]);

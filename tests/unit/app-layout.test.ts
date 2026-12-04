@@ -137,24 +137,6 @@ test("no client is marked as Trifecta's own account, and nothing is asked", asyn
   expect(read.ownAsks).toBe(0);
 });
 
-// Task DS-4 (demo-sprint-spec.md §8): an owner's demo prospects' clients are marked, so the switcher leaves them out; the rows are owners'
-// only, so no one else asks. A failed read is logged with its code and marks none.
-test("an owner's demo prospects' clients are marked for the switcher, from one read made for owners only; a failed read marks none", async () => {
-  read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 7, name: "Valley Heating (Demo)" }] });
-  read.prospects = [7];
-  const marked = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.prospect === true]);
-  expect(await marked()).toEqual([[3, false], [7, true]]);
-  expect(read.prospectAsks).toBe(1);
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-  read.prospects = Object.assign(new Error("could not read the demo line (PGRST301)"), { code: "PGRST301" });
-  expect(await marked()).toEqual([[3, false], [7, false]]);
-  expect(logged).toHaveBeenCalledWith("could not mark the demo line's clients", { code: "PGRST301" });
-  read.shell = shell({ clients: [{ ...acme, id: 7, name: "Valley Heating (Demo)" }], roles: [{ agency_id: 1, role: "admin" }] });
-  read.prospectAsks = 0;
-  await AppLayout({ children: "page" });
-  expect(read.prospectAsks).toBe(0);
-});
-
 // Task 32: the sidebar's "Approvals" count, per client
 test("each client carries the approvals waiting for the user", async () => {
   read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 4, name: "Real Co" }], approvals: [3, 3] });
@@ -183,23 +165,12 @@ test("the owner flag goes to the sidebar and the top bar for owners only", async
   expect(await flags()).toEqual([false, false, false, false]);
 });
 
-// AIO-1 fix round 1 (security side note): the Demo line link only for an owner of our own agency (demo_line_open), asked for owners only;
-// a failed ask hides it
-test("the Demo line flag goes to the sidebar and the top bar for owners of our own agency only; a failed ask hides it", async () => {
-  const flags = async () => {
-    const tree = await AppLayout({ children: "page" });
-    return [find(tree, AppSidebar)?.props.demoLine, find(tree, TopBar)?.props.demoLine];
-  };
-  expect(await flags()).toEqual([true, true]);
-  read.demoLine = false;
-  expect(await flags()).toEqual([false, false]);
-  read.demoLine = new Error("down");
-  expect(await flags()).toEqual([false, false]);
-  const asked = read.demoLineAsks;
-  read.demoLine = true;
-  read.shell = shell({ roles: [{ agency_id: 1, role: "admin" }] });
-  expect(await flags()).toEqual([false, false]);
-  expect(read.demoLineAsks).toBe(asked); // never asked for someone who owns no agency
+// Broker P0 Task 6: no demo line, so the layout passes no demoLine flag and never asks for it
+test("the sidebar and the top bar get no Demo line flag, and the demo line is never asked", async () => {
+  const tree = await AppLayout({ children: "page" });
+  expect(find(tree, AppSidebar)?.props).not.toHaveProperty("demoLine");
+  expect(find(tree, TopBar)?.props).not.toHaveProperty("demoLine");
+  expect(read.demoLineAsks).toBe(0);
 });
 
 test("each listed client carries its entitlements, in the sidebar and the top bar; one with no plan row keeps the core items", async () => {
