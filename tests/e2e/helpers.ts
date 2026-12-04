@@ -218,14 +218,6 @@ export async function openConnection(card: Locator) {
 // Every button in a Connections row but its "Details for …" (what staff may press to read).
 export const changeButtons = (card: Locator) => card.getByRole("button", { name: /^(?!Details for )/ });
 
-// Task 98-4a: a part of Plans and prices (a plan by its name, or "Add-ons", "Terms" …), opened by its Edit (or an admin's View) button;
-// opening one closes the one open before. A part already open stays open.
-export async function openPart(page: Page, name: string) {
-  const button = page.getByRole("button", { name: new RegExp(`^(Edit|View|Close) ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
-  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  await expect(button).toHaveAttribute("aria-expanded", "true");
-}
-
 // Task 98-2b: an invoice row on a contact's or deal's page: its state is a chip (`state`), its amounts the line under its name.
 export async function expectInvoiceRow(row: Locator, state: string, amounts: string | RegExp) {
   await expect(row.locator('[data-slot="chip"]').first()).toHaveText(state);

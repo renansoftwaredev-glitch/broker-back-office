@@ -66,18 +66,17 @@ describe("hiding", () => {
 });
 
 describe("agencyChecklist", () => {
-  it("has the agency's four steps, from its own data", () => {
-    const list = agencyChecklist({ offer: true, team: 1, clients: 2, firstClientId: 4, alerts: false });
+  it("has the agency's three steps, from its own data (broker P0 Task 3: no plans and prices)", () => {
+    const list = agencyChecklist({ team: 1, clients: 2, firstClientId: 4, alerts: false });
     expect(list.steps.map((s) => [s.title, s.done])).toEqual([
-      ["Save your plans and prices", true],
       ["Invite your team", false],
       ["Create your first client", true],
       ["Choose where agency alerts come from", false],
     ]);
     expect(list.current).toBe("team");
-    expect(list.steps[3]!.action.href).toBe("/clients/4/settings/connections");
+    expect(list.steps[2]!.action.href).toBe("/clients/4/settings/connections");
   });
   it("sends the alerts step to the clients list while there is no client", () => {
-    expect(agencyChecklist({ offer: false, team: 1, clients: 0, firstClientId: null, alerts: false }).steps[3]!.action.href).toBe("/clients");
+    expect(agencyChecklist({ team: 1, clients: 0, firstClientId: null, alerts: false }).steps[2]!.action.href).toBe("/clients");
   });
 });

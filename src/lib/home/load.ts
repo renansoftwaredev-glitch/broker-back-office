@@ -45,21 +45,19 @@ export async function loadHome(clientId: number, packKey: string | null) {
   };
 }
 
-// HQ's "Get the agency ready" (Task 96d), for owners and admins (the agency they own, else the one they administer): the plans and prices
-// saved, a second member, a first client, and a client chosen to send the agency's alert emails. null for anyone else. `clients` may still
-// be loading (HQ's list): the three reads here start without waiting for it.
+// HQ's "Get the agency ready" (Task 96d), for owners and admins (the agency they own, else the one they administer): a second
+// member, a first client, and a client chosen to send the agency's alert emails. null for anyone else. `clients` may still
+// be loading (HQ's list): the two reads here start without waiting for it.
 export async function loadAgencyChecklist(roles: MemberRole[], clientList: { client_id: number }[] | Promise<{ client_id: number }[]>) {
   const mine = roles.find((m) => m.role === "owner") ?? roles.find((m) => m.role === "admin");
   if (!mine) return null;
   const supabase = await createServerSupabase();
-  const [offer, team, agency, clients] = await Promise.all([
-    supabase.from("agency_offer").select("agency_id").eq("agency_id", mine.agency_id).maybeSingle(),
+  const [team, agency, clients] = await Promise.all([
     supabase.from("agency_members").select("user_id", { count: "exact", head: true }).eq("agency_id", mine.agency_id),
     supabase.from("agencies").select("alert_client_id").eq("id", mine.agency_id).maybeSingle(),
     clientList,
   ]);
   return agencyChecklist({
-    offer: row(offer, "load the plans and prices") !== null,
     team: row({ data: team.count, error: team.error }, "count the team") ?? 0,
     clients: clients.length,
     firstClientId: clients[0]?.client_id ?? null,

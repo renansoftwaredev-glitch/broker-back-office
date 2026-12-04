@@ -87,19 +87,11 @@ export const gettingStartedCookie = (clientId: number) => `getting-started-${cli
 export const isHidden = (cookie: string | undefined, userId: string) => cookie !== undefined && cookie === userId;
 
 /** What HQ needs to know about the agency (owners and admins). `alerts`: a client is chosen to send the agency's alert emails. */
-export type AgencyFacts = { offer: boolean; team: number; clients: number; firstClientId: number | null; alerts: boolean };
-export type AgencyStepKey = "offer" | "team" | "client" | "alerts";
+export type AgencyFacts = { team: number; clients: number; firstClientId: number | null; alerts: boolean };
+export type AgencyStepKey = "team" | "client" | "alerts";
 
 export function agencyChecklist(facts: AgencyFacts): Checklist<AgencyStepKey> {
   return finish<AgencyStepKey>([
-    {
-      key: "offer",
-      title: "Save your plans and prices",
-      sentence: "Proposals with options use them. Until then the launch prices are shown.",
-      time: "About 10 minutes",
-      done: facts.offer,
-      action: { label: "Open plans and prices", href: "/agency/offer" },
-    },
     {
       key: "team",
       title: "Invite your team",

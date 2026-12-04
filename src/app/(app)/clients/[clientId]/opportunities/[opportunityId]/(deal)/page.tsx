@@ -25,7 +25,6 @@ import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditDealForm } from "@/components/opportunity-form";
 import { OwnerForm } from "@/components/owner-form";
-import { ProposalSection } from "@/components/proposal-section";
 import { AuditSection } from "@/components/business-audit/audit-section";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
@@ -50,7 +49,7 @@ import type { DealRenewal } from "@/lib/funding/renewals";
 import { watchRowsOf } from "@/lib/funding/watch";
 import { isRecord } from "@/lib/record";
 import { loadDealLenders } from "@/lib/data/lenders";
-import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getDemoClient, getUserId, one, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { DEMO_WORDS } from "@/lib/demo/words";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
@@ -60,9 +59,6 @@ import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phon
 import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
 import { dayIn, formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
-import { loadOffer } from "@/lib/proposals/load";
-import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
-import { acceptPlanKeys } from "@/lib/proposals/status";
 import { copyLinkReason } from "@/lib/funding/copy-link";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
@@ -248,10 +244,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady, demo] = await Promise.all([
+  const [client, userId, dealResult, stageRows, defs, taskRows, history, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady, demo] = await Promise.all([
     getClient(clientId),
     getUserId(),
-    getMemberRoles(),
     supabase
       .from("opportunities")
       .select(
@@ -263,8 +258,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
     supabase.from("tasks").select("id, title, due_at, done_at, assignee_user_id").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
-    // Owners and admins only: row-level security gives anyone else no row (spec §3).
-    supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until, option_a:content->options->a->>key)").match({ ...mine, opportunity_id: id }).maybeSingle(),
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
     // this deal's own appointments only, so two jobs for one customer stay apart (GHL row B21)
     supabase.from("appointments").select("id, title, starts_at, ends_at, status, custom_status_id, calendar_id, assigned_user_id").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
@@ -293,8 +286,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
   // Unwrapped before any promise below starts, so a failed read here leaves none of them unawaited.
   const documents = rows(vaultDocs, "load the documents");
-  const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
-  const proposal = row(proposalResult, "load the proposal");
   // The lender sections (matching, submissions, offers, the commission) need the lender hub on the client's plan (plans spec §9.4); the fee
   // line, the documents and Mark funded stay on the funding pack (ruling PL16: without the hub it asks for no lender and keeps no commission).
   const lenderHubP = lenderDeal ? moduleOn(clientId, "lender_hub") : Promise.resolve(false);
@@ -310,7 +301,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // surfaces there
   const applicationsP = lenderDeal ? applicationRequests(supabase, clientId, id) : null;
   applicationsP?.catch(() => {});
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead, renewalRead, copyNames] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, creditRows, funding, watchRead, renewalRead, copyNames] = await Promise.all([
     // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
     timelineMessages(supabase, clientId, historyRows),
     timelineSignings(supabase, clientId, historyRows),
@@ -367,7 +358,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       : Promise.all([lendersP, applicationsP]).then(([dl, apps]) =>
           loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents, signedCopies(apps ?? [])), pipelineKey),
         ),
-    proposals && proposal && proposal.proposal_versions.length > 0 ? loadOffer(supabase, client.agency_id) : null,
     // the contact's newest business credit deal, where the tradelines and the business bureau score the readiness card reads are kept
     // (Task 98-3 review m1: its blockers link there from another deal)
     readinessContact !== null && !businessCredit
@@ -482,14 +472,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const fee = feeLine ? feeFigures(feeLine, rows(money[3], "load the fees owed")) : null;
   const commission = money?.[1] ? row(money[1], "load the commission") : null;
   const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
-  // Once a version is sent, the deal offers to create the client on the accepted option's plan: Option A's plan from the latest sent version
-  // (not the draft, which may have changed since), then Starter (Option B). A version that names no plan leaves only Starter. Names are the
-  // saved ones.
-  let acceptPlans: { key: PlanKey; name: string }[] = [];
-  if (proposals && proposal && proposal.proposal_versions.length > 0) {
-    const { plans } = offer ?? DEFAULT_OFFER;
-    acceptPlans = acceptPlanKeys(proposal.proposal_versions).map((key) => ({ key, name: plans[key].name }));
-  }
   const values = {
     name: deal.name,
     value: customFormValue("money", deal.value_cents) as string,
@@ -892,7 +874,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             {signing}
           </Section>
 
-          {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} acceptPlans={acceptPlans} />}
           {client.pack_key === "ai-agency" && <AuditSection clientId={clientId} opportunityId={id} timeZone={client.timezone} />}
 
           {fieldsSection}

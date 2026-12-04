@@ -56,7 +56,7 @@ test.describe.serial("find your way", () => {
     ] as const) {
       await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveText([...links]);
     }
-    for (const name of ["Plans and prices", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents", "Funding HQ"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+    for (const name of ["Team", "Audit log", "State rules", "Site opt-outs", "Incidents", "Funding HQ"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
     // Reviews has a menu home now
     await nav.getByRole("link", { name: "Reviews", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/reviews$`));
@@ -67,7 +67,7 @@ test.describe.serial("find your way", () => {
     // Agency HQ leaves the client: the agency's menu, by role (the suite's owner sees every item)
     await nav.getByRole("link", { name: "Agency HQ", exact: true }).click();
     await expect(page).toHaveURL(/\/hq$/);
-    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Plans and prices", "Team", "Industry packs"]);
+    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Team", "Industry packs"]);
     await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveText(["Audit log", "State rules", "Site opt-outs", "Incidents"]); // Audit Task 8: Site opt-outs
   });
 
@@ -76,7 +76,7 @@ test.describe.serial("find your way", () => {
     await page.goto("/tasks");
     const nav = page.getByRole("navigation", { name: "Main" });
     await expect(nav.getByRole("link", { name: "Industry packs", exact: true })).toBeVisible();
-    for (const name of ["Plans and prices", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+    for (const name of ["Team", "Audit log", "State rules", "Site opt-outs", "Incidents"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
   });
 
   // QA-1 G1 (C6): an old link, a typed address or a colleague's link to a client the staff member is not assigned to
@@ -562,7 +562,6 @@ test.describe.serial("find your way", () => {
       ["/agency/state-rules", "State rules", "Load the rules from the research"],
       ["/agency/site-optouts", "Site opt-outs", null], // Audit Task 8
       ["/agency/incidents", "Incidents", "Record an incident"],
-      ["/agency/offer", "Plans and prices", null],
       ["/alerts", "Alerts", "Mark all read"],
       ["/clients/new", "New client", null],
       ["/packs", "Industry packs", "New client"],

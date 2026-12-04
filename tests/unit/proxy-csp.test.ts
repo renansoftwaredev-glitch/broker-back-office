@@ -39,7 +39,7 @@ test("a page gets a fresh nonce in its policy, and the render gets the same one"
 
 test("the sign-in, second-factor and public link pages get the nonce with no session check and no cookie read", async () => {
   ssr.aal = null;
-  for (const path of ["/login", "/mfa", "/mfa/enroll", "/auth/confirm", "/p/tok", "/d/tok", "/s/tok", "/i/tok", "/e/tok", "/c/tok", "/partners/a", "/b/northside/visit", "/apply/northside", "/verify", "/u/tok", "/r/tok"]) {
+  for (const path of ["/login", "/mfa", "/mfa/enroll", "/auth/confirm", "/d/tok", "/s/tok", "/i/tok", "/e/tok", "/c/tok", "/partners/a", "/b/northside/visit", "/apply/northside", "/verify", "/u/tok", "/r/tok"]) {
     const answer = await proxy(new NextRequest(`http://localhost:3200${path}`));
     expect(answer.headers.get("location"), path).toBeNull();
     const nonce = nonceOf(answer.headers.get("content-security-policy"));

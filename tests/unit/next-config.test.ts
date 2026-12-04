@@ -35,11 +35,10 @@ const SIGNING_DOCUMENT = [
 
 const BOOKING = [...PRIVATE.filter((h) => h.key !== "X-Robots-Tag" && h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
 
-test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+test("the /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
     { source: "/:path*", headers: APP }, // first: a later rule's header of the same name wins (the link rules below)
     { source: "/api/:path*", headers: [{ key: "Content-Security-Policy", value: API_CSP }] }, // QF-4: the routes the proxy skips
-    { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
     { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off|fit)", headers: PRIVATE }, // Task 87: hand-off; Task ES-2a: fit

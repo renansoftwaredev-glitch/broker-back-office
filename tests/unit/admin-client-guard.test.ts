@@ -60,8 +60,6 @@ const ALLOWED = [
   // only then is its token issued, through scopedDb, with document_link_issue_token (issueDocumentLink)
   "src/lib/actions/links.ts",
   "src/lib/actions/offers.ts",
-  // Task 84c fix round 1 (Ruling EN154): the same for a proposal link, after the owner's send or "New link" (proposal_issue_token)
-  "src/lib/actions/proposals.ts",
   // Task 85b (I25): a template's PDF for the field editor. The member's own session checks the owner or admin role and vault_open the
   // fresh MFA and the reason, and logs the open; only then is the sealed file fetched from Storage with the service role
   "src/app/(app)/clients/*/documents/templates/*/pdf/route.ts", // [clientId] and [templateId] read as glob classes, so *
@@ -234,18 +232,6 @@ test("Twilio (Task 27): the status route and the connections actions are on the 
   expect(actions.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
   expect(actions).toMatch(/scopedDb\(createAdminSupabase\(\), client\)/);
   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
-});
-
-// Audit Task 14 (refresh §T14): proposals.ts is on the allow-list for the link's token. The send reads the audit a draft uses with the
-// member's own session first (loadAuditForProposal, row-level security), never with the service role, and the feed holds no service role.
-test("proposals (Audit Task 14): the send reads the draft's audit with the member's session before the service role issues the link", () => {
-  const text = readFileSync("src/lib/actions/proposals.ts", "utf8");
-  const start = text.indexOf("export async function sendProposal(");
-  const send = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
-  expect(send.indexOf("loadAuditForProposal(supabase,")).toBeGreaterThan(-1);
-  expect(send.indexOf("loadAuditForProposal(supabase,")).toBeLessThan(send.indexOf("issueProposalLink("));
-  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(1); // issueProposalLink's only
-  expect(SERVICE_ROLE.test(readFileSync("src/lib/business-audit/for-proposal.ts", "utf8"))).toBe(false);
 });
 
 // Task DS-4 (EN812 M7, DS-2 review): the demo line's setup reaches the service role in one place, the website pre-fill (its AI guard and

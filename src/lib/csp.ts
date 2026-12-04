@@ -43,9 +43,9 @@ function policy(nonce: string, { ancestors, objects = "'none'", calls = false, f
   ].join("; ");
 }
 
-// The public links (proposal, document, signer, invoice, estimate, connect invite, partner portal, application, booking, the customer's pay
+// The public links (document, signer, invoice, estimate, connect invite, partner portal, application, booking, the customer's pay
 // page's addresses, unsubscribe and review; fix round 1, Minor 2): no dialer.
-const LINK = /^\/(?:p|d|s|i|e|c|partners|apply|b|pay|u|r)(?:\/|$)/;
+const LINK = /^\/(?:d|s|i|e|c|partners|apply|b|pay|u|r)(?:\/|$)/;
 // Task R5b-3 and R5c-1: a calendar's own booking page and a group's page may be shown inside any site's frame (businesses embed them);
 // never a token page (/b/t/, /b/confirm/, /b/cancel/, /b/reschedule/, /b/pay/). Browsers that know frame-ancestors ignore X-Frame-Options.
 const EMBED = /^\/b\/(?!(?:t|confirm|cancel|reschedule|pay)\/)[^/]+\/(?:g\/)?[^/]+$/;

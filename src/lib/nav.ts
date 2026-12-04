@@ -1,6 +1,6 @@
 import {
   Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
-  Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
+  Settings, ShieldAlert, SquareKanban, Star, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
 import type { ModuleKey } from "@/lib/proposals/modules";
@@ -99,7 +99,7 @@ export const clientFooter = (clientId: number): NavItem[] => [
   { href: "/hq", label: "Agency HQ", icon: Gauge },
 ];
 
-/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too.
+/** The agency's menu. `offer`: an owner or admin somewhere (Team, Records and compliance); `owner`: Incidents too.
  *  `demoLine`: the Sales group's Demo line (Task DS-4, demo-sprint-spec.md §2 D-b, D-c: owners only; the home of every page under
  *  /agency/demo), only for an owner of our own agency (AIO-1 fix round 1: demo_line_open, as the page and Start ask it). */
 export function agencyMenu({ offer, owner, demoLine = false }: { offer: boolean; owner: boolean; demoLine?: boolean }): NavGroup[] {
@@ -116,12 +116,7 @@ export function agencyMenu({ offer, owner, demoLine = false }: { offer: boolean;
     {
       label: "Run the agency",
       items: [
-        ...(offer
-          ? [
-              { href: "/agency/offer", label: "Plans and prices", icon: Tags },
-              { href: "/agency/team", label: "Team", icon: UserCog },
-            ]
-          : []),
+        ...(offer ? [{ href: "/agency/team", label: "Team", icon: UserCog }] : []),
         { href: "/packs", label: "Industry packs", icon: Package, below: true },
       ],
     },

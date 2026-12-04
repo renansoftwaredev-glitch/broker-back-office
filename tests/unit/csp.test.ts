@@ -43,7 +43,7 @@ test("the app's pages and the sign-in pages: the nonce, no inline script, forms 
 test("the public link pages get the same nonce, without the dialer's hosts; the document link allows its PDF plugin; a calendar's page may be framed", () => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
   // fix round 1: the unsubscribe and review links (Minor 2) and a /pay/ address that is not a pay page (its 404, Minor 1) are link pages too
-  for (const path of ["/p/tok", "/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/northside/diagnostic-visit/extra", "/u/tok", "/r/tok", "/pay/tok/extra", "/pay"]) {
+  for (const path of ["/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/northside/diagnostic-visit/extra", "/u/tok", "/r/tok", "/pay/tok/extra", "/pay"]) {
     expect(cspFor(path, "n"), path).toBe(policy("n", "'none'"));
   }
   for (const path of ["/d/tok", "/d/tok/files/12"]) expect(cspFor(path, "n"), path).toBe(policy("n", "'none'", { objects: "'self' blob:" }));

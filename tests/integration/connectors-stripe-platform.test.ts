@@ -1,31 +1,25 @@
 // Trifecta's own Stripe account (engine Task 25), end to end against the local Supabase and a Stripe mock (tests/integration/mocks/stripe.ts;
 // nothing reaches Stripe): the platform webhook's signature, its event-id dedupe and its re-fetch of each object; the billing status and the
 // AI add-on from the subscription; the agency's dunning in its alert client (the failed invoice's pay link by email, then a task on the
-// second failure); and a proposal sent with "Pay the setup fee", whose payment moves the deal to won. Signatures come from the SDK's own
+// second failure). Signatures come from the SDK's own
 // generateTestHeaderString (verify row 27). Email goes to a fake sender.
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
-import { draft, offer } from "../fixtures/proposal";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { POST } from "@/app/api/hooks/stripe/platform/[hookKey]/route";
-import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
-import type { ProposalContent } from "@/lib/proposals/build";
-import { stripeClient } from "@/lib/connectors/stripe/client";
-import { setupFeeLink } from "@/lib/connectors/stripe/platform";
 import { STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { addDays, localDate } from "@/lib/time";
 
 const admin = localAdmin();
 const quiet = { error: () => {} };
@@ -35,7 +29,6 @@ const signer = new Stripe("sk_test_signer_only", { apiVersion: STRIPE_API_VERSIO
 const email = fakeEmail();
 let stripe: StripeMock;
 let fx: Fixture;
-let owner: Member;
 let hq = 0; // the agency's own client for alerts
 let pat = 0; // the person at client A who pays: a contact of hq
 let clientA = 0;
@@ -87,7 +80,6 @@ beforeAll(async () => {
   pat = ok(await admin.from("contacts").insert({ client_id: hq, first_name: "Pat", last_name: "Payer", email: "pat@client-a.example" }).select("id").single(), "add the payer").id;
   clientA = (await fx.client("Stripe A", { connect: false })).id;
   clientB = (await fx.client("Stripe B", { connect: false })).id;
-  owner = await fx.owner();
 });
 
 afterAll(async () => {
@@ -300,165 +292,13 @@ test("a client's payment that goes through ends the dunning; once per invoice", 
   expect(await calls()).toBe(before);
 });
 
-// A deal and its saved proposal draft in one client (a Sales pipeline with open, won and lost stages).
-async function proposalDeal(clientId: number) {
-  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline").id;
-  const stages = ok(
-    await admin.from("pipeline_stages").insert([
-      { client_id: clientId, pipeline_id: pipeline, key: "discovery_held", name: "Discovery held", kind: "open", position: 1 },
-      { client_id: clientId, pipeline_id: pipeline, key: "won", name: "Won", kind: "won", position: 2 },
-      { client_id: clientId, pipeline_id: pipeline, key: "lost", name: "Lost", kind: "lost", position: 3 },
-    ]).select("id, key"),
-    "add the stages",
-  );
-  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Pat", last_name: "Hartley" }).select("id").single(), "add the prospect").id;
-  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stages[0]!.id, contact_id: contact, name: "Hartley HVAC" }).select("id").single(), "add the deal").id;
-  session.client = owner.client;
-  const saved = await saveProposalDraft({ client_id: clientId, opportunity_id: deal, draft });
-  if (!saved.ok) throw new Error(saved.error);
-  return { deal, stages, proposalId: saved.data.id };
-}
-
-// Review M5 (EN167): the money goes to Trifecta's own Stripe account, so only a proposal made in the agency's own client for alerts gets a
-// Trifecta Stripe link; any other client's proposal is refused before Stripe is called, and nothing is sent.
-test("a proposal of any client but the agency's own gets no Trifecta payment link", async () => {
-  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
-  const other = (await fx.client("Stripe Sold Agency", { connect: false })).id;
-  const { proposalId } = await proposalDeal(other);
-  const before = stripe.requests.length;
-  expect(await sendProposal({ proposal_id: proposalId, valid_until: addDays(localDate(new Date(), "UTC"), 10), take_payment: true })).toEqual({
-    ok: false,
-    error: "Card payments go to the agency's own account, so they are offered only on proposals made in the agency's own client. Untick the payment button to send without it.",
-  });
-  expect(stripe.requests.length).toBe(before);
-  expect(ok(await admin.from("proposal_versions").select("id").eq("proposal_id", proposalId), "read the versions")).toEqual([]);
-});
-
-test("a proposal sent with take payment carries a pay action, and paying moves the deal to won", async () => {
-  const agency = hq; // the agency's own client for alerts (review M5)
-  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
-  const { deal, stages, proposalId } = await proposalDeal(agency);
-  const validUntil = addDays(localDate(new Date(), "UTC"), 10);
-
-  // review M3 (EN167): an earlier send at another fee made its link and then failed; the fee was edited since. The key carries the amount,
-  // so this send makes a new link instead of meeting Stripe's refusal of the same key with other parameters (verify row 36).
-  const orphan = (await setupFeeLink(stripeClient(), proposalId, 1, 199_900)).url;
-
-  // carry 4: Stripe still holding the key (409 idempotency_key_in_use) is "try again", and nothing is sent
-  const busy = { status: 409, body: { error: { type: "idempotency_error", code: "idempotency_key_in_use", message: "in use" } } };
-  stripe.failNext.push(busy, busy, busy);
-  expect(await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment: true })).toEqual({
-    ok: false,
-    error: "Stripe is still making the payment link, so nothing was sent. Press Send proposal again in a moment.",
-  });
-  stripe.failNext.length = 0;
-  expect(ok(await admin.from("proposal_versions").select("id").eq("proposal_id", proposalId), "read the versions")).toEqual([]);
-
-  const sent = await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment: true });
-  if (!sent.ok) throw new Error(sent.error);
-  const links = [...stripe.links.values()].filter((l) => l.metadata.proposal_id === String(proposalId));
-  expect(links.map((l) => l.form["line_items[0][price_data][unit_amount]"])).toEqual(["199900", "250000"]);
-  const link = links[1];
-  expect(link!.url).not.toBe(orphan);
-  expect(link).toBeDefined();
-  expect(link!.form).toMatchObject({
-    "line_items[0][price_data][currency]": "usd",
-    "line_items[0][price_data][unit_amount]": "250000", // Option A (Growth) setup fee, $2,500
-    "line_items[0][quantity]": "1",
-    "restrictions[completed_sessions][limit]": "1",
-    "metadata[proposal_id]": String(proposalId),
-  });
-  expect(stripe.requests.filter((r) => r.path === "/v1/payment_links" && r.idempotencyKey === `proposal:${proposalId}:v1:250000:link`).length).toBeGreaterThan(0);
-  const [version] = ok(await admin.from("proposal_versions").select("version, content").eq("proposal_id", proposalId), "read the version");
-  const content = version!.content as unknown as ProposalContent;
-  expect(content.next_steps.actions[0]).toEqual({ kind: "pay", label: "Pay the setup fee", url: link!.url, link_id: link!.id });
-
-  // a delayed method completes unpaid (EN162): nothing is recorded until it succeeds
-  const cs = sid("cs_test");
-  stripe.sessions.set(cs, { id: cs, object: "checkout.session", payment_status: "unpaid", status: "complete", amount_total: 250_000, metadata: { proposal_id: String(proposalId) }, payment_link: link!.id });
-  expect((await deliver(event("checkout.session.completed", { id: cs, object: "checkout.session" }))).status).toBe(200);
-  expect(ok(await admin.from("payments").select("id").eq("client_id", agency), "read the payments")).toEqual([]);
-  stripe.sessions.get(cs)!.payment_status = "paid";
-  expect((await deliver(event("checkout.session.async_payment_succeeded", { id: cs, object: "checkout.session" }))).status).toBe(200);
-  // another event for the same payment records nothing more (keyed on the session id)
-  expect((await deliver(event("checkout.session.completed", { id: cs, object: "checkout.session" }))).status).toBe(200);
-  expect(ok(await admin.from("payments").select("provider, provider_payment_id, amount_cents, status, opportunity_id").eq("client_id", agency), "read the payments")).toEqual([
-    { provider: "stripe", provider_payment_id: cs, amount_cents: 250_000, status: "succeeded", opportunity_id: deal },
-  ]);
-  expect(ok(await admin.from("invoices").select("provider_invoice_id, status, number, total_cents").eq("client_id", agency), "read the invoices")).toEqual([
-    { provider_invoice_id: link!.id, status: "paid", number: "INV-0001", total_cents: 250_000 },
-  ]);
-  const won = ok(await admin.from("opportunities").select("status, stage_id").eq("id", deal).single(), "read the deal");
-  expect(won).toEqual({ status: "won", stage_id: stages.find((s) => s.key === "won")!.id });
-});
-
-// FR66, PR6: Trifecta bills flat prices only. Every price this code made in the tests above (the mock records each price create and each
-// payment link's inline price) is a one-time amount; nothing is metered and no usage is reported.
+// FR66, PR6: Trifecta bills flat prices only. Every price this code makes (the mock records each price create and each payment link's inline
+// price) is a one-time amount; nothing is metered and no usage is reported. Broker P0 Task 3: the proposal tests that made prices are gone.
 test("no price Trifecta creates is metered", () => {
-  expect(stripe.prices.length).toBeGreaterThan(0);
   for (const price of stripe.prices) {
     expect(Number(price.unit_amount), JSON.stringify(price)).toBeGreaterThan(0);
     expect(price["recurring.usage_type"]).not.toBe("metered");
     expect(Object.keys(price).some((k) => k.startsWith("recurring"))).toBe(false);
   }
   expect(stripe.requests.filter((r) => /meter|usage_record/.test(r.path))).toEqual([]);
-});
-
-// Task 26, carry 20 (EN174): money Stripe took is never dropped. The payment goes to the proposal's own client whenever one of its versions
-// offered that link, even after the agency chose another client for alerts; a paid session for a link no version offered answers 500 (Stripe
-// tries again) and logs codes and ids only.
-// The agency's own client for alerts, made for one test (its own Sales pipeline), and put back to hq after it.
-async function alertClient(name: string): Promise<number> {
-  const id = (await fx.client(`${name} ${randomUUID().slice(0, 6)}`, { connect: false })).id;
-  ok(await admin.from("agencies").update({ alert_client_id: id }).eq("id", fx.agencyId).select("id"), "choose the alert client");
-  return id;
-}
-
-test("a paid setup fee is recorded on the proposal's own client even after the alert client changed; an unknown link stays retryable", async () => {
-  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
-  const own = await alertClient("Stripe HQ carry 20");
-  const { proposalId } = await proposalDeal(own);
-  const sent = await sendProposal({ proposal_id: proposalId, valid_until: addDays(localDate(new Date(), "UTC"), 10), take_payment: true });
-  if (!sent.ok) throw new Error(sent.error);
-  const link = [...stripe.links.values()].find((l) => l.metadata.proposal_id === String(proposalId))!;
-  ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "choose another alert client");
-  try {
-    const cs = sid("cs_test");
-    stripe.sessions.set(cs, { id: cs, object: "checkout.session", payment_status: "paid", status: "complete", amount_total: 250_000, metadata: { proposal_id: String(proposalId) }, payment_link: link.id });
-    expect((await deliver(event("checkout.session.completed", { id: cs, object: "checkout.session" }))).status).toBe(200);
-    expect(ok(await admin.from("payments").select("provider_payment_id").eq("client_id", own).eq("provider_payment_id", cs), "read the payment")).toHaveLength(1);
-
-    const logged: unknown[] = [];
-    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
-    const stray = sid("cs_test");
-    stripe.sessions.set(stray, { id: stray, object: "checkout.session", payment_status: "paid", status: "complete", amount_total: 250_000, metadata: { proposal_id: String(proposalId) }, payment_link: sid("plink") });
-    const strayEvent = event("checkout.session.completed", { id: stray, object: "checkout.session" });
-    expect((await deliver(strayEvent)).status).toBe(500);
-    spy.mockRestore();
-    expect(ok(await admin.from("payments").select("id").eq("provider_payment_id", stray), "read the payments")).toEqual([]);
-    expect(JSON.stringify(logged)).toContain("STRIPE_LINK_UNKNOWN");
-    const { data: seen } = await admin.rpc("stripe_event_seen", { p_event_id: strayEvent.id });
-    expect(seen).toBe(false); // not marked done: Stripe sends it again
-  } finally {
-    ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "put the alert client back");
-  }
-});
-
-// Task 26, carry 12 (Task 25 review M4): a proposal sent again turns off the earlier version's payment link, so only the newest version can
-// be paid; a version sent without payment turns off the one before it too.
-test("a new version of a proposal turns off the earlier version's payment link", async () => {
-  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
-  const own = await alertClient("Stripe HQ carry 12");
-  const { proposalId } = await proposalDeal(own);
-  const validUntil = addDays(localDate(new Date(), "UTC"), 10);
-  const links = () => [...stripe.links.values()].filter((l) => l.metadata.proposal_id === String(proposalId));
-  const send = async (take_payment: boolean) => {
-    const sent = await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment });
-    if (!sent.ok) throw new Error(sent.error);
-    return links().map((l) => l.active);
-  };
-  expect(await send(true)).toEqual([true]);
-  expect(await send(true)).toEqual([false, true]); // version 2 is the only one that can be paid
-  expect(await send(false)).toEqual([false, false]); // version 3 offers no payment, and version 2 can no longer be paid
-  ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "put the alert client back");
 });

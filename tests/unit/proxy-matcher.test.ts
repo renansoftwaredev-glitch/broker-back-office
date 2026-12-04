@@ -99,14 +99,17 @@ test.each([
   expect(proxied(path)).toBe(false);
 });
 
+// Broker P0 Task 3: the proposal link is gone, so /p/ is an ordinary signed-in path
+test.each(["/p/abc", "/p"])("%s checks the session", (path) => {
+  expect(NO_SESSION.test(path)).toBe(false);
+});
+
 // Task QF-4: the sign-in pages and the public links pass the proxy for their nonce, but it never checks or refreshes a session there
 test.each([
   "/login",
   "/mfa",
   "/mfa/enroll",
   "/auth/confirm",
-  "/p/abc", // a proposal link and its view action run as anon, with no session
-  "/p",
   "/d/tok", // a document link and its routes run with no session (the service role, through the token)
   "/d/tok/files",
   "/d/tok/files/12",

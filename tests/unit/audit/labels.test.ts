@@ -230,7 +230,7 @@ test("days, times and what a row is about read in words", () => {
   for (const words of ["workflow", "pipeline_stages", "client_plans", "webhook_endpoint", "signing_request"].map(objectWords)) expect(words).not.toMatch(/[_.]/);
   expect(auditPlace("pipeline_stages", 7)).toBe("/clients/7/settings/pipelines");
   expect(auditPlace("messaging_settings", 7)).toBe("/clients/7/settings/connections");
-  expect(auditPlace("agency_offer", null)).toBe("/agency/offer");
+  expect(auditPlace("agency_offer", null)).toBeNull(); // broker P0 Task 3: its page is gone
   expect(auditPlace("pipeline_stages", null)).toBeNull(); // no client, no page
   expect(auditPlace("deal_fees", 7)).toBeNull();
 });

@@ -53,14 +53,13 @@ const nextConfig: NextConfig = {
   // Release 10.23 gate finding 2: the build type-checks the app (src) only, about 3.4 GB of heap where the whole project with its tests now
   // needs about 5.6 GB, more than Node's default 4 GB. `npm run typecheck` still checks everything, tests included.
   typescript: { tsconfigPath: "tsconfig.build.json" },
-  // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
+  // The document link (/d/<token>) with its upload and authorization routes, the signer link
   // (/s/<token>) with its routes, the invoice link (/i/<token>, Task 34a) and the estimate link (/e/<token>, Task 36). APP comes first: a later
   // rule's header of the same name wins, so each link rule keeps its own (the signer's PDF may be framed by the signer page).
   async headers() {
     return [
       { source: "/:path*", headers: APP },
       { source: "/api/:path*", headers: [{ key: "Content-Security-Policy", value: API_CSP }] },
-      { source: "/p/:token", headers: PRIVATE_LINK },
       { source: "/d/:path*", headers: PRIVATE_LINK },
       { source: "/s/:token", headers: PRIVATE_LINK },
       { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off|fit)", headers: PRIVATE_LINK },

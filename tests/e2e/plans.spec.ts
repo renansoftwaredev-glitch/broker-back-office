@@ -2,10 +2,9 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildProposal, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
 import { FEE_WORDS, feeMeaning, MONEY_WORDS } from "../../src/lib/funding/money";
-import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
-import { auditRows, axe, type Credentials, fillNewClient, hydrated, loginWithMfa, openMarkFunded, openMore, openPart, openPhase, phase, script } from "./helpers";
+import { auditRows, axe, type Credentials, fillNewClient, hydrated, loginWithMfa, openMarkFunded, openMore, openPhase, phase, script } from "./helpers";
 import {
   addLocation,
   addMemberToAgency,
@@ -28,8 +27,8 @@ import {
 } from "./users";
 
 // This spec's own agency and members, each with their own TOTP factor, as proposals.spec.ts: its plans and allowances reach no other spec.
-// Owner M makes the clients and edits Plans and prices; admin D reads them; staff S, assigned to the clients, reads their pages. The agency
-// has no saved offer until the last tests save one, so until then the defaults apply: Starter comes with AI Plus, 1,500 written replies and
+// Owner M makes the clients; admin D reads them; staff S, assigned to the clients, reads their pages. The agency
+// has no saved offer until a test seeds one (seedOffer), so until then the defaults apply: Starter comes with AI Plus, 1,500 written replies and
 // drafts a month and 300 receptionist minutes per location.
 const ownerEmail = "e2e-plans@example.com";
 const adminEmail = "e2e-plans-admin@example.com";
@@ -115,186 +114,6 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto(`/clients/${noPlan}`);
     await expect(page.getByRole("heading", { level: 1, name: "E2E Plans none" })).toBeVisible(); // Home: the client's name (QA-1 G25)
     await expect(allowance(page)).toHaveCount(0);
-  });
-
-  // ---- Plans and prices (Task 5). The agency has no saved offer yet: the first save makes the row, and every later one changes it.
-  const openOffer = async (page: Page, who: Credentials) => {
-    await loginWithMfa(page, who);
-    await page.goto("/agency/offer");
-    await hydrated(page);
-  };
-  const saveOffer = async (page: Page) => {
-    await page.getByRole("button", { name: "Save plans and prices" }).click();
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
-  };
-  // Ruling EN368 made the calendar core, so the plan module these tests untick and price is Courses (included in every plan, like Calendar was)
-  const COURSES = "Courses and membership content (Coming soon)";
-
-  test("an owner unticks Courses from Starter, renames AI Pro, lowers a cap, prices an add-on with its setup fee and a service, and they stay after a reload", async ({ page }) => {
-    await openOffer(page, owner);
-    const starter = page.getByRole("group", { name: "Starter" });
-    const growth = page.getByRole("group", { name: "Growth" });
-    const includes = (plan: Locator) => plan.getByRole("group", { name: "What this plan includes" });
-    const aiAddon = page.getByRole("group", { name: "AI add-on", exact: true });
-    const courses = page.getByRole("group", { name: "Add-ons", exact: true }).getByRole("group", { name: COURSES });
-    const content = page.getByRole("group", { name: "Services", exact: true }).getByRole("group", { name: "Content done for you" });
-
-    // The launch setup: core modules read as text, every other module has a box, and a planned one says Coming soon.
-    await openPart(page, "Starter"); // Task 98-4a: one part open at a time
-    await expect(includes(starter)).toContainText(OFFER_HELP.includes);
-    await expect(includes(starter).getByText("CRM and pipelines: Always included")).toBeVisible();
-    await expect(includes(starter).getByRole("checkbox", { name: "CRM and pipelines" })).toHaveCount(0);
-    await expect(includes(starter).getByLabel(COURSES)).toBeChecked();
-    await expect(starter.getByLabel("AI tier included")).toHaveValue("growth");
-    await expect(starter.getByLabel("AI tier included")).toHaveAccessibleDescription(OFFER_HELP.aiTier);
-    await openPart(page, "Growth");
-    await expect(growth.getByLabel("AI tier included")).toHaveValue("unlimited");
-    await openPart(page, "AI add-on");
-    await expect(aiAddon).toContainText(OFFER_HELP.aiAddon);
-    await expect(aiAddon.getByLabel("Display name").nth(0)).toHaveValue("AI Plus");
-    await expect(aiAddon.getByLabel("Display name").nth(1)).toHaveValue("AI Pro");
-    await expect(aiAddon.getByLabel("AI messages and drafts").nth(1)).toHaveValue("5000");
-
-    // First save: Courses leaves Starter and is sold on its own for $19.00 a month and $49.00 once; content done for you goes to $550.00.
-    await openPart(page, "Starter");
-    await includes(starter).getByLabel(COURSES).uncheck();
-    await openPart(page, "Add-ons");
-    await courses.getByLabel("Monthly price per location ($)").fill("19");
-    await courses.getByLabel("One-time setup fee ($)").fill("49");
-    await openPart(page, "Services");
-    await content.getByLabel("Monthly price ($)").fill("550");
-    await saveOffer(page);
-    await page.reload();
-    await hydrated(page);
-    // the rows say each part in one line, before anything is opened
-    await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Add-ons" }) })).toContainText("Courses and membership content $19 a month, $49 setup");
-    await openPart(page, "Starter");
-    await expect(includes(starter).getByLabel(COURSES)).not.toBeChecked();
-    await openPart(page, "Growth");
-    await expect(includes(growth).getByLabel(COURSES)).toBeChecked(); // only Starter changed
-    await openPart(page, "Add-ons");
-    await expect(courses.getByLabel("Monthly price per location ($)")).toHaveValue("19.00");
-    await expect(courses.getByLabel("One-time setup fee ($)")).toHaveValue("49.00");
-    await openPart(page, "Services");
-    await expect(content.getByLabel("Monthly price ($)")).toHaveValue("550.00");
-    await expect(content.getByLabel("Setup fee ($)")).toHaveValue("197.00"); // the launch price, saved with the rest
-
-    // Second save: AI Pro becomes AI Max with a lower message cap per location; a blank cap means no cap.
-    await openPart(page, "AI add-on");
-    await aiAddon.getByLabel("Display name").nth(1).fill("AI Max");
-    await aiAddon.getByLabel("AI messages and drafts").nth(1).fill("4000");
-    await aiAddon.getByLabel("AI receptionist minutes").nth(1).fill("");
-    await saveOffer(page);
-    await page.reload();
-    await hydrated(page);
-    await openPart(page, "AI add-on");
-    await expect(aiAddon.getByLabel("Display name").nth(1)).toHaveValue("AI Max");
-    await expect(aiAddon.getByLabel("AI messages and drafts").nth(1)).toHaveValue("4000");
-    await expect(aiAddon.getByLabel("AI receptionist minutes").nth(1)).toHaveValue("");
-    await expect(aiAddon.getByLabel("AI messages and drafts").nth(0)).toHaveValue("1500"); // AI Plus keeps its caps
-    await openPart(page, "Growth");
-    await expect(growth.getByLabel("AI tier included").locator("option")).toHaveText(["None", "AI Plus", "AI Max"]);
-    await expect(growth.getByLabel("AI tier included")).toHaveValue("unlimited");
-    await openPart(page, "Starter");
-    await expect(includes(starter).getByLabel(COURSES)).not.toBeChecked();
-    await openPart(page, "Add-ons");
-    await expect(courses.getByLabel("Monthly price per location ($)")).toHaveValue("19.00");
-
-    // The Audit log names the first save (it made the row) and the second (it changed it).
-    await page.goto("/agency/audit");
-    const log = page.getByRole("table", { name: "Audit log entries" });
-    await expect(auditRows(log, "settings.agency_offer.insert")).toContainText("Added plans and prices");
-    await expect(auditRows(log, "settings.agency_offer.update")).toContainText("Changed plans and prices");
-  });
-
-  // Task 98-4 fix round 1 (I1): the save bar stays at the bottom at every width (sticky on a wide screen, pinned on a phone); tabbing down an
-  // open plan never leaves the focused field under it (WCAG 2.4.11)
-  test("tabbing down an open plan never leaves the focused field under the save bar, at 1440 and 390", async ({ page }) => {
-    await openOffer(page, owner);
-    const bar = page.locator("[data-sticky-bar]");
-    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-      await page.setViewportSize({ width, height });
-      await openPart(page, "Growth");
-      await page.getByRole("group", { name: "Growth" }).getByLabel("Name", { exact: true }).focus();
-      for (let i = 0; i < 30; i++) {
-        await page.keyboard.press("Tab");
-        const field = await page.evaluate(() => {
-          const box = document.activeElement!.getBoundingClientRect();
-          return { top: box.top, bottom: box.bottom, inBar: !!document.activeElement!.closest("[data-sticky-bar]") };
-        });
-        const cover = (await bar.boundingBox())!;
-        expect(field.inBar, `${width}: tab ${i}`).toBe(false); // the plan's own fields, not the bar
-        expect(field.bottom, `${width}: tab ${i} ends above the bar`).toBeLessThanOrEqual(cover.y + 1);
-      }
-    }
-  });
-
-  test("changing a plan's price leaves an existing client's fee as it was", async ({ page }) => {
-    const client = await createPackClient(owner, "E2E Plans fee", "hvac");
-    await putOnPlan(client, { plan_key: "starter" });
-    await loginWithMfa(page, owner);
-    await page.goto(`/clients/${client}/settings/billing`);
-    await hydrated(page);
-    await page.getByLabel("Monthly fee ($)").fill("497");
-    await page.getByRole("button", { name: "Save billing" }).click();
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
-
-    // Starter goes to $547.00: the fee and the one line that makes it up (the lines add up to the fee).
-    await page.goto("/agency/offer");
-    await hydrated(page);
-    const starter = page.getByRole("group", { name: "Starter" });
-    await openPart(page, "Starter");
-    await starter.getByLabel("Monthly fee per location ($)").fill("547");
-    await starter.getByLabel("Monthly price per location ($)").first().fill("547");
-    await saveOffer(page);
-    await page.reload();
-    await hydrated(page);
-    await openPart(page, "Starter");
-    await expect(starter.getByLabel("Monthly fee per location ($)")).toHaveValue("547.00");
-
-    await page.goto(`/clients/${client}/settings/billing`);
-    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00"); // the client keeps its fee (FR69)
-    await expect(page.getByText("Plan price now: $547.00")).toBeVisible(); // the gap shows: Starter is $547.00 now (PL7)
-  });
-
-  test("a plan line on a live module the plan does not include is refused at What this plan includes, and nothing is saved", async ({ page }) => {
-    await openOffer(page, owner);
-    const starter = page.getByRole("group", { name: "Starter" });
-    const includes = starter.getByRole("group", { name: "What this plan includes" });
-    await openPart(page, "Starter");
-    await starter.getByLabel("Module").first().selectOption({ label: "Lender matching, submissions and commissions" });
-    await page.getByRole("button", { name: "Save plans and prices" }).click();
-    await expect(page.getByText("Check the highlighted fields.", { exact: true })).toBeVisible();
-    await expect(includes.getByText("This plan has a line on Lender matching, submissions and commissions but does not include it. Tick it under What this plan includes, or remove the line.")).toBeVisible();
-    await expect(includes.getByRole("checkbox").first()).toBeFocused(); // the first box carries the error
-    await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
-    await page.reload(); // nothing was written
-    await hydrated(page);
-    await openPart(page, "Starter");
-    await expect(starter.getByLabel("Module").first()).toHaveValue("crm");
-  });
-
-  test("an admin sees what each plan includes and the AI add-on, read-only", async ({ page }) => {
-    await openOffer(page, admin);
-    const starter = page.getByRole("group", { name: "Starter" });
-    const includes = starter.getByRole("group", { name: "What this plan includes" });
-    const aiAddon = page.getByRole("group", { name: "AI add-on", exact: true });
-    await openPart(page, "Starter"); // Task 98-4a: an admin opens a part with View
-    await expect(includes.getByLabel(COURSES)).not.toBeChecked(); // the owner's saved change
-    await expect(includes.getByLabel(COURSES)).toBeDisabled();
-    await expect(includes.getByLabel("Lender matching, submissions and commissions")).toBeDisabled();
-    await expect(starter.getByLabel("AI tier included")).toBeDisabled();
-    await openPart(page, "AI add-on");
-    await expect(aiAddon.getByLabel("Display name").nth(1)).toHaveValue("AI Max");
-    await expect(aiAddon.getByLabel("Display name").nth(1)).toBeDisabled();
-    await expect(aiAddon.getByLabel("AI messages and drafts").nth(1)).toBeDisabled();
-    await openPart(page, "Add-ons");
-    await expect(page.getByRole("group", { name: "Add-ons", exact: true }).getByLabel("Monthly price per location ($)").first()).toBeDisabled();
-    await openPart(page, "Services");
-    await expect(page.getByRole("group", { name: "Services", exact: true }).getByLabel("Monthly price ($)").first()).toBeDisabled();
-    // No control of the form is left enabled but the View buttons that open its parts, and there is no way to save.
-    await expect(page.locator("form").filter({ has: page.locator("#offer-starter") }).locator("input:enabled, select:enabled, textarea:enabled, button:enabled:not([aria-controls^='offer-'])")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save plans and prices" })).toHaveCount(0);
   });
 
   // ---- The Plan tab (Task 6). seedOffer writes the launch setup plus the prices a test needs, so each test below reads the offer it names.

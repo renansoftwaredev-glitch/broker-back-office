@@ -28,7 +28,7 @@ describe("pageEntries", () => {
     expect(labels).not.toContain("Billing"); // owners and admins only
     expect(labels).not.toContain("Plans and prices");
     expect(pageEntries({ clientId: 5, funding: false, admin: true, packKey: "hvac", offer: true, owner: false }).map((e) => e.label)).toEqual(
-      expect.arrayContaining(["Billing", "Plans and prices", "Audit log"]),
+      expect.arrayContaining(["Billing", "Audit log"]),
     );
   });
   it("finds Audits only in the agency's own ai-agency account (Audit Task 8)", () => {

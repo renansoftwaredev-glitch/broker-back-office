@@ -347,7 +347,7 @@ export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? "A
 // lender, a partner, a contact, a client) is linked by the Audit log page itself, once it has read that the record still exists.
 // `name`: the field of the row's before or after that names the record, for About (Task R5a-2: the calendar records).
 const OBJECTS: Record<string, { words: string; page?: string; name?: string }> = {
-  agency_offer: { words: "Plans and prices", page: "/agency/offer" },
+  agency_offer: { words: "Plans and prices" }, // broker P0 Task 3: its page is gone; older rows keep their words
   // a client row: "client" from the delete and restore functions, "clients" (the table's name) from the settings trigger (fix round 1, M2)
   client: { words: "Client" },
   clients: { words: "Client" },

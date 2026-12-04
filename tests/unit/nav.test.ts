@@ -31,6 +31,10 @@ describe("clientMenu", () => {
     const hrefs = [...clientMenu(7, legacy).flatMap((g) => g.items), ...clientFooter(7), ...agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items)].map((i) => i.href);
     expect(hrefs.filter((href) => href.includes("/grants"))).toEqual([]);
   });
+  it("links nowhere to the agency offer page (broker P0 Task 3)", () => {
+    const hrefs = [...agencyMenu({ offer: true, owner: true }), ...agencyMenu({ offer: false, owner: false })].flatMap((g) => g.items).map((i) => i.href);
+    expect(hrefs).not.toContain("/agency/offer");
+  });
   it("never carries an agency admin item", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
@@ -71,7 +75,7 @@ describe("clientMenu", () => {
 describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
     expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
-    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
+    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
     expect(agencyMenu({ offer: true, owner: true, demoLine: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
     expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
   });
