@@ -80,7 +80,7 @@ export async function submitReferral(input: SubmitInput): Promise<SubmitOutcome>
 
 const NOT_ACTIVE = "This referral link is not active. Ask the person who sent it to you for a new one.";
 
-export type PartnerReferral = { date: string; owner: string; business: string; word: PartnerWord };
+export type PartnerReferral = { id: number; date: string; owner: string; business: string; word: PartnerWord }; // id: its file page (broker P1)
 export type PartnerReferrals = { refCode: string; total: number; monthSent: number; monthFunded: number; rows: PartnerReferral[] };
 
 /** The signed-in partner's referrals (their own only), newest first; null for a session that does not read. */

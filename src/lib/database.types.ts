@@ -9653,6 +9653,9 @@ isOneToOne: false
 "partner_earnings_read":
 { Args: { "p_code": string,"p_month": string,"p_session_hash": string }; Returns: Json
                            },
+"partner_file_read":
+{ Args: { "p_code": string,"p_referral_id": number,"p_session_hash": string }; Returns: Json
+                           },
 "partner_file_submit":
 { Args: { "p_code": string,"p_consent": Json,"p_file": Json,"p_ip": string,"p_session_hash": string }; Returns: Json
                            },

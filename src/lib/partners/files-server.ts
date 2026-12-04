@@ -2,7 +2,7 @@ import "server-only";
 import { appUrl } from "@/lib/app-url";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { emailsById } from "@/lib/team/users";
-import type { SendFileFields } from "./files";
+import type { AgentFileRaw, SendFileFields } from "./files";
 import { sendNewAgentFile } from "./mail";
 import { CONSENT_VERSION, consentSha, consentTicks } from "./referral-form";
 import { tokenHash } from "@/lib/proposals/token";
@@ -46,4 +46,11 @@ export async function sendNewAgentFileAlert(m: { clientId: number; dealId: numbe
   } catch (error) {
     console.error("new agent file email failed", { code: String((error as { code?: unknown })?.code ?? "FAILED").slice(0, 64) });
   }
+}
+
+/** The session's agent's own file (partner_file_read), or null: another agent's, a missing one, or no session read the same. */
+export async function readAgentFile(code: string, sessionToken: string, referralId: number): Promise<AgentFileRaw | null> {
+  const { data, error } = await createAdminSupabase().rpc("partner_file_read", { p_code: code, p_session_hash: tokenHash(sessionToken), p_referral_id: referralId });
+  if (error) throw Object.assign(new Error("Could not read the file"), { code: error.code });
+  return (data as AgentFileRaw | null) ?? null;
 }

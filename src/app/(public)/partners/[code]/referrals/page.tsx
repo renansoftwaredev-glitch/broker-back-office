@@ -95,7 +95,9 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
                   <tr key={i}>
                     <td className="whitespace-nowrap text-muted-foreground tabular-nums">{day(r.date, program.timezone)}</td>
                     <th scope="row" className="font-medium">
-                      {r.business}
+                      <Link href={partnerPath(code, `/files/${r.id}`)} className="underline underline-offset-4 hover:no-underline">
+                        {r.business}
+                      </Link>
                     </th>
                     <td>{r.owner}</td>
                     <td>
@@ -108,7 +110,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
             <ul aria-label="Referrals" className="divide-y md:hidden">
               {list.rows.map((r, i) => (
                 <li key={i} className="flex flex-col gap-1 px-4 py-3">
-                  <span className="font-medium">{r.business}</span>
+                  <Link href={partnerPath(code, `/files/${r.id}`)} className="font-medium underline underline-offset-4 hover:no-underline">{r.business}</Link>
                   <span className="meta">{`${r.owner} · ${day(r.date, program.timezone)}`}</span>
                   <span>
                     <ReferralWord word={r.word} />
