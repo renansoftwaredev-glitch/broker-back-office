@@ -122,31 +122,19 @@ test("the clients come in one read with their pack names; a pack with no name is
   });
   const tree = await AppLayout({ children: "page" });
   expect(find(tree, AppSidebar)?.props.clients).toEqual([
-    { id: 3, name: "Acme", city: "Chicago", pack: "HVAC", packKey: "hvac", demo: false, approvals: 0, admin: true, trifecta: false },
-    { id: 4, name: "Beta", city: "Chicago", pack: "roofing", packKey: "roofing", demo: false, approvals: 0, admin: true, trifecta: false },
+    { id: 3, name: "Acme", city: "Chicago", pack: "HVAC", packKey: "hvac", demo: false, approvals: 0, admin: true },
+    { id: 4, name: "Beta", city: "Chicago", pack: "roofing", packKey: "roofing", demo: false, approvals: 0, admin: true },
   ]);
   expect(read.shellCalls).toBe(1);
 });
 
-// Task R6a-7 (EN458): Trifecta's own account carries `trifecta` (its menu has Prospecting), from one ask (trifecta_client_ids) made only when an
-// ai-agency account is listed; a failed ask leaves Prospecting out
-test("Trifecta's own account is marked for Prospecting, from one ask made only with an ai-agency account listed; a failed ask marks none", async () => {
-  read.shell = shell({
-    clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 5, name: "Trifecta", pack_key: "ai-agency" }, { ...acme, id: 6, name: "An AI agency", pack_key: "ai-agency" }],
-  });
+// Broker P0 Task 5: no menu or settings page needs Trifecta's own account now, so the layout never asks and marks no client
+test("no client is marked as Trifecta's own account, and nothing is asked", async () => {
+  read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 5, name: "Trifecta", pack_key: "ai-agency" }] });
   read.own = [5];
-  const marked = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.trifecta]);
-  expect(await marked()).toEqual([[3, false], [5, true], [6, false]]);
-  expect(read.ownAsks).toBe(1);
-  // fix round 1 (EN462, R11): the failed ask is logged with its code, and still marks none (fail closed)
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-  read.own = Object.assign(new Error("could not check the accounts (PGRST301)"), { code: "PGRST301" });
-  expect(await marked()).toEqual([[3, false], [5, false], [6, false]]);
-  expect(logged).toHaveBeenCalledWith("could not mark Trifecta's own account", { code: "PGRST301" });
-  read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }] });
-  read.ownAsks = 0;
-  await AppLayout({ children: "page" });
-  expect(read.ownAsks).toBe(0); // no ai-agency account: nothing asked
+  const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
+  expect(clients.map((c) => [c.id, c.trifecta])).toEqual([[3, undefined], [5, undefined]]);
+  expect(read.ownAsks).toBe(0);
 });
 
 // Task DS-4 (demo-sprint-spec.md §8): an owner's demo prospects' clients are marked, so the switcher leaves them out; the rows are owners'
@@ -165,18 +153,6 @@ test("an owner's demo prospects' clients are marked for the switcher, from one r
   read.prospectAsks = 0;
   await AppLayout({ children: "page" });
   expect(read.prospectAsks).toBe(0);
-});
-
-// Task P-1 (EN867): the two asks go out together, so the layout waits for one round trip, not two
-test("an owner's demo line and Trifecta's own account are asked together", async () => {
-  read.shell = shell({ clients: [{ ...acme, id: 5, name: "Trifecta", pack_key: "ai-agency" }, { ...acme, id: 7, name: "Valley Heating (Demo)" }] });
-  read.own = [5];
-  read.prospects = [7];
-  const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
-  // each is asked before the other answers, in either order
-  expect(read.log.indexOf("own asked")).toBeLessThan(read.log.indexOf("prospects answered"));
-  expect(read.log.indexOf("prospects asked")).toBeLessThan(read.log.indexOf("own answered"));
-  expect(clients.map((c) => [c.id, c.trifecta, c.prospect === true])).toEqual([[5, true, false], [7, false, true]]);
 });
 
 // Task 32: the sidebar's "Approvals" count, per client

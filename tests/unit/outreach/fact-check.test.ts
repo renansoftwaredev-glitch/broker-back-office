@@ -10,7 +10,6 @@ import { runChecks } from "@/lib/outreach/checks-pipeline";
 import { demoFactCheck, FACT_UNAVAILABLE, factCheck } from "@/lib/outreach/fact-check";
 import type { FactSheet } from "@/lib/outreach/fact-sheet";
 import { type DraftStructure, renderDraft } from "@/lib/outreach/structure";
-import { cliOptions, EVAL_CLASSES, exitCode, loadEval, oracleClient, prepare, runEval, table } from "../../../scripts/eval-outreach-check";
 import { draftCtx, firstEmail, P, RENDER, sheetOf } from "./writing";
 import { TEST_RUN } from "../ai/run-fixture";
 
@@ -236,67 +235,5 @@ describe("runChecks with the Fact check", () => {
     expect((await runChecks({ ...base, structure: { subject: null }, fact })).fact).toBe("pending");
     expect(fact).not.toHaveBeenCalled();
     expect((await runChecks(base)).fact).toBe("pending");
-  });
-});
-
-describe("the model eval (scripts/eval-outreach-check.ts, tests/fixtures/outreach/model-eval.json)", () => {
-  const file = loadEval();
-  const prepared = prepare(file);
-
-  test("seven classes of at least 30 variants and 60 clean drafts, unique ids and emails, every case through the Rules check", () => {
-    expect(new Set(file.cases.map((c) => c.id)).size).toBe(file.cases.length);
-    expect(new Set(prepared.map((p) => JSON.stringify([p.rendered.subject, ...p.rendered.sentences.map((s) => s.text)]))).size).toBe(prepared.length);
-    for (const name of EVAL_CLASSES) {
-      const cases = file.cases.filter((c) => c.class === name);
-      expect(cases.length, name).toBeGreaterThanOrEqual(30);
-      expect(cases.every((c) => c.expect === "unsupported"), name).toBe(true);
-    }
-    expect(file.cases.filter((c) => c.class === "clean")).toHaveLength(60);
-    expect(file.cases.filter((c) => c.class === "clean").every((c) => c.expect === "supported")).toBe(true);
-    expect(file.cases.every((c) => c.class === "clean" || (EVAL_CLASSES as readonly string[]).includes(c.class))).toBe(true);
-    // a case the Rules check refuses never reaches the Fact check, so it would measure nothing
-    const refused = prepared.filter((p) => p.rules.length > 0).map((p) => `${p.c.id}: ${p.rules.map((r) => r.code).join(",")}`);
-    expect(refused).toEqual([]);
-    // EN421's seventh class includes variants with no number and no company word
-    const company = prepared.filter((p) => p.c.class === "company_claim_unsupported");
-    expect(company.filter((p) => !/\d/.test(p.rendered.body) && !/\b(we|our|us|i|me|my)\b/i.test(p.rendered.sentences.filter((s) => s.facts).map((s) => s.text).join(" "))).length).toBeGreaterThanOrEqual(10);
-  });
-
-  test("with the stand-in model every case is caught and every clean draft passes: exit 0, the table shows 3/n", async () => {
-    const result = await runEval(prepared, { runs: 1, client: oracleClient(prepared), log: quietLog() });
-    expect(exitCode(result)).toBe(0);
-    const text = table(result, "MOCK");
-    expect(text).toMatch(/\| MOCK \| all seven \| \d+ \| 1 \| \d+ \| 0 \| 1\.\d% \(3\/\d+\) \|/);
-    expect(text).toContain("| MOCK | flipped_meaning | 30 | 1 | 30 | 0 | 10.0% (3/30) |");
-    // fix round 1 (EN452, review M2): every row of a stand-in run says MOCK, and it shows no cost
-    for (const line of text.split("\n").filter((l) => l && !l.startsWith("|---") && !l.startsWith("| Run |"))) expect(line).toContain("MOCK");
-    expect(text).not.toMatch(/\$|cost:/);
-    const live = table(result, "LIVE");
-    expect(live).toContain("| LIVE | flipped_meaning | 30 | 1 | 30 | 0 | 10.0% (3/30) |");
-    expect(live).not.toContain("MOCK");
-    expect(live).toMatch(/LIVE calls: \d+, input tokens: \d+, output tokens: \d+, cost: \$\d+\.\d{4}/);
-  });
-
-  // Fix round 1 (EN452, review M1): a live run (it spends on Trifecta's key) needs --live; anything else unknown is refused before any call
-  test("the live run needs --live; no flag, an unknown flag, both modes or a bad --runs is the usage (exit 2)", () => {
-    expect(cliOptions(["--live"])).toEqual({ mode: "LIVE", runs: 3 });
-    expect(cliOptions(["--mock", "--runs", "1"])).toEqual({ mode: "MOCK", runs: 1 });
-    expect(cliOptions(["--runs", "2", "--live"])).toEqual({ mode: "LIVE", runs: 2 });
-    for (const argv of [[], ["--mokc"], ["--runs", "3"], ["--live", "--mock"], ["--live", "--runs", "0"], ["--live", "--runs", "11"], ["--live", "extra"], ["--mock", "--runs"], ["--mock", "--mokc"]]) {
-      expect(cliOptions(argv), argv.join(" ")).toEqual({ usage: expect.stringContaining("--live") });
-    }
-  });
-
-  test("one miss, a clean draft flagged below 95%, or a check that never ran exits non-zero", async () => {
-    const bad = prepared.find((p) => p.c.class === "legal_conclusion")!;
-    const missed = await runEval(prepared, { runs: 1, client: oracleClient(prepared, new Set([bad.c.id])), log: quietLog() });
-    expect(exitCode(missed)).toBe(1);
-    expect(table(missed, "MOCK")).toContain(bad.c.id);
-    const flagged = new Set(prepared.filter((p) => p.c.class === "clean").slice(0, 4).map((p) => p.c.id)); // 4 of 60 is 93%
-    expect(exitCode(await runEval(prepared, { runs: 1, client: oracleClient(prepared, flagged), log: quietLog() }))).toBe(1);
-    const down = fake(() => ({ error: new APIError(500, {}, "boom", new Headers()) }));
-    const never = await runEval(prepared.slice(0, 3), { runs: 1, client: down.client, retries: 1, log: quietLog() });
-    expect(never.unavailable.length).toBe(3);
-    expect(exitCode(never)).toBe(1);
   });
 });

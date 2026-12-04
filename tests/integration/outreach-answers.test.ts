@@ -19,7 +19,6 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("next/cache", async (original) => ({ ...(await original<typeof import("next/cache")>()), refresh: () => {} }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { cancelLaterSend, draftReplyAnswer, relabelReply, sendAnswer as sendAnswerAction } from "@/lib/actions/replies";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { DbError } from "@/lib/automation/errors";
 import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
@@ -28,7 +27,7 @@ import { bookingView } from "@/lib/booking/server";
 import { loadAuditForProposal } from "@/lib/business-audit/for-proposal";
 import { CATALOG } from "@/lib/proposals/catalog";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
-import { BOOKING_LINE, draftAnswer, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
+import { BOOKING_LINE, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
 import { answersJob } from "@/lib/outreach/jobs/answers";
 import { LATER_WAIT_MS, laterJob } from "@/lib/outreach/jobs/later";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
@@ -48,7 +47,6 @@ const DAY = 86_400_000;
 const RUN = randomUUID().slice(0, 8);
 const MEETING = "https://meet.example.test/trifecta-discovery";
 let fx: Fixture;
-let other: Fixture;
 let owner: Member;
 let google: GmailMock;
 let claude: AnthropicMock;
@@ -188,7 +186,6 @@ afterAll(async () => {
   superuserExec(WINDOW);
   if (ownerBefore !== undefined) expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
   await fx?.cleanup();
-  await other?.cleanup();
   await google?.close();
   await claude?.close();
   vi.unstubAllEnvs();
@@ -323,75 +320,6 @@ test("a reply-started full audit runs once per lead per 30 days", async () => {
   expect(await audits()).toHaveLength(2);
 }, 120_000);
 
-// fix round (EN479 I3, M2): Replies drafts the answer to a not-now reply once its day has come, with no deal and no audit, and it goes
-// through the gate; "Draft the answer" refuses a reply the member's own session cannot read, a not-now reply before its day, and a reply
-// that asks for no answer
-test("a not-now reply: from its day, its answer is drafted and sent with no deal and no audit; the draft action's refusals", async () => {
-  const s = await sentLead();
-  const replyId = await replied(s, "not now", "Not right now, maybe later.");
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-  const answers = async () => ok(await admin.from("outreach_checks").select("id").eq("kind", "answer").eq("reply_message_id", replyId), "the answers");
-  // before its day: refused in words, nothing drafted
-  session.client = owner.client;
-  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({
-    ok: false, error: "An answer is drafted for a reply labelled interested, wants a time or has a question, or for a not-now reply once the day it gave has come.",
-  });
-  expect(await answers()).toEqual([]);
-  ok(await admin.from("messages").update({ waits_until: today }).eq("id", replyId).select("id"), "its day has come");
-  // a member of another agency: their own session cannot read the reply, so nothing is drafted for them (M2)
-  other = await Fixture.create(admin);
-  session.client = (await other.owner()).client;
-  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: false, error: "This is not one of this account's prospecting replies." });
-  expect(await answers()).toEqual([]);
-  // the owner, from its day: the answer only
-  session.client = owner.client;
-  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
-  expect(await answers()).toHaveLength(1);
-  expect(ok(await admin.from("outbound_leads").select("opportunity_id").eq("id", s.leadId).single(), "the lead").opportunity_id).toBeNull();
-  expect(ok(await admin.from("business_audits").select("id").eq("company_id", s.companyId).eq("mode", "full"), "no full audit")).toEqual([]);
-  const answer = await answerOf(replyId);
-  expect(answer).toMatchObject({ passed: true });
-  expect(await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() })).toMatchObject({ status: "sent" });
-  // a reply that asks for no answer (M2's POSITIVE check): refused, nothing drafted
-  const t = await sentLead();
-  const no = await replied(t, "not interested", "Thanks, not for us.");
-  expect(await draftReplyAnswer({ client_id: own, message_id: no })).toMatchObject({ ok: false });
-  expect(ok(await admin.from("outreach_checks").select("id").eq("kind", "answer").eq("reply_message_id", no), "no answer")).toEqual([]);
-}, 120_000);
-
-// fix round 2 (EN482 R1): weeks after the site was read (its findings 31 days old, so none is current): a positive reply's answer and a
-// not-now reply's answer each go end to end, their footer naming the day we read the site; the not-now answer opens and closes for the time
-// they asked for
-test("31 days after the site was read: a positive answer and a not-now answer each go, the footer naming that day", async () => {
-  const read = new Date(Date.now() - 31 * DAY);
-  const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" }).format(read);
-  const age = async (x: Sent) =>
-    ok(await admin.from("business_audit_findings").update({ measured_at: read.toISOString() }).eq("company_id", x.companyId).select("id"), "the findings, 31 days old");
-  const sendIt = async (replyId: number) => {
-    const answer = await answerOf(replyId);
-    expect(answer).toMatchObject({ rules_result: "passed", passed: true });
-    expect(await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() })).toMatchObject({ status: "sent" });
-    const mail = google.sent.at(-1)!;
-    expect(mail.body.replace(/\r\n/g, "\n")).toContain(`Why you got it: we looked at `);
-    expect(mail.body.replace(/\r\n/g, "\n")).toContain(` on ${day}. Not interested?`);
-    return answer;
-  };
-  const yes = await sentLead();
-  await age(yes);
-  const positive = await sendIt(await replied(yes, "interested", "Yes, send it over."));
-  expect(positive.body).toMatch(/^Hi Maria,\n\nThanks for getting back to me\./);
-  expect(positive.body).not.toContain("book online"); // a finding 31 days old is off the sheet, so it is not quoted (OB033)
-  const later = await sentLead();
-  await age(later);
-  const replyId = await replied(later, "not now", "Not right now, maybe later.");
-  ok(await admin.from("messages").update({ waits_until: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()) }).eq("id", replyId).select("id"), "its day has come");
-  session.client = owner.client;
-  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
-  const notNow = await sendIt(replyId);
-  // no finding is current, so none is quoted between the two lines; the close is a sentence of its own, read with the opener
-  expect(notNow.body).toBe("Hi Maria,\n\nYou asked to hear back around now. If now is a better time to talk, just reply to this email.");
-}, 120_000);
-
 // fix round 2 (EN482 M-c): an audit that failed does not count toward the 30 days, so the next positive reply starts another
 test("a failed reply-started audit does not hold back the next one", async () => {
   const s = await sentLead();
@@ -453,44 +381,6 @@ test("bookingView marks only a video calendar a prospecting run books", async ()
   expect((await bookingView(slug, `visit-${RUN}`))?.outreach).toBe(false);
   expect((await bookingView(slug, `loose-${RUN}`))?.outreach).toBe(false);
 }, 60_000);
-
-// EN484 C-3: a positive reply's answer was drafted, then the reply was relabelled not now; on its day "Draft the answer" replaces that
-// unsent answer with a fresh not-now draft (the send path is unchanged)
-test("on a not-now reply's day, an unsent answer drafted for its positive label is replaced by a not-now draft", async () => {
-  const s = await sentLead();
-  const replyId = await replied(s, "interested", "Yes, send it over.");
-  const first = await answerOf(replyId);
-  expect(first.body).toContain("Thanks for getting back to me.");
-  session.client = owner.client;
-  expect(await relabelReply({ client_id: own, message_id: replyId, label: "not_now" })).toMatchObject({ ok: true });
-  // before its day (the usual 30 days), draftAnswer keeps the answer it has
-  expect(await draftAnswer(db(), replyId)).toEqual({ checkId: first.id });
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-  ok(await admin.from("messages").update({ waits_until: today }).eq("id", replyId).select("id"), "its day has come");
-  ok(await admin.from("outreach_checks").update({ created_at: new Date(Date.now() - 2 * DAY).toISOString() }).eq("id", first.id).select("id"), "drafted days before");
-  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
-  const fresh = await answerOf(replyId);
-  expect(fresh.id).not.toBe(first.id);
-  expect(fresh.revision).toBe(2);
-  expect(fresh.body).toContain("You asked to hear back around now.");
-  expect(ok(await admin.from("outreach_checks").select("superseded_by").eq("id", first.id).single(), "the first").superseded_by).toBe(fresh.id);
-  // drafted on the day: asked again, it stays
-  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
-  expect((await answerOf(replyId)).id).toBe(fresh.id);
-  // an answer that went is never drafted again, whenever it was drafted
-  const t = await sentLead();
-  const sentReply = await replied(t, "interested", "Yes, send it over.");
-  const gone = await answerOf(sentReply);
-  ok(await admin.from("messages").insert({
-    client_id: own, contact_id: t.contactId, channel: "email", direction: "out", purpose: "outreach", status: "sent", subject: "Re: x", body: "B", mailbox_id: mailboxId,
-    check_id: gone.id, content_sha256: createHash("sha256").update(`gone ${t.n}`).digest("hex"),
-  }).select("id"), "the answer went");
-  expect(await relabelReply({ client_id: own, message_id: sentReply, label: "not_now" })).toMatchObject({ ok: true });
-  ok(await admin.from("messages").update({ waits_until: today }).eq("id", sentReply).select("id"), "its day has come");
-  ok(await admin.from("outreach_checks").update({ created_at: new Date(Date.now() - 2 * DAY).toISOString() }).eq("id", gone.id).select("id"), "drafted days before");
-  await draftReplyAnswer({ client_id: own, message_id: sentReply });
-  expect((await answerOf(sentReply)).id).toBe(gone.id);
-}, 120_000);
 
 // ---------------------------------------------------------------- Task R6f-1 (carries C244, C247, C248, C252)
 
@@ -564,18 +454,6 @@ test("C244: a later send that fails after it was taken is back in Needs you with
   expect(await runAnswers()).toMatchObject({ failed: 0, sent: 0 }); // not taken again
 }, 120_000);
 
-test("C244: a person cancels the later send; it never goes by itself", async () => {
-  const { answerId } = await heldAnswer();
-  session.client = owner.client;
-  expect(await cancelLaterSend({ client_id: own, check_id: answerId })).toEqual({ ok: true, data: true });
-  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: null });
-  expect(await cancelLaterSend({ client_id: own, check_id: answerId }))
-    .toEqual({ ok: false, error: "It is not waiting any more: it went, it is going now, or it was cancelled. Reload to see it." });
-  const sent = google.sent.length;
-  expect(await runAnswers()).toMatchObject({ sent: 0, back: 0 });
-  expect(google.sent).toHaveLength(sent);
-}, 120_000);
-
 test("C247: a reply to email 1 after email 2 went is answered in email 1's thread, with its subject", async () => {
   const s = await freshLead();
   // email 2 went after it, from the same mailbox, in a thread of its own
@@ -589,18 +467,6 @@ test("C247: a reply to email 1 after email 2 went is answered in email 1's threa
   const outcome = await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() });
   expect(outcome).toMatchObject({ status: "sent" });
   expect(google.sent.at(-1)).toMatchObject({ to: s.email, threadId: s.gmailId, subject: `Re: About the Harbor Air ${s.n} website` });
-}, 120_000);
-
-test("C248: after the contact's email is edited, the answer is refused in plain words and nothing goes", async () => {
-  const s = await freshLead();
-  const answer = await answerOf(await replied(s, "interested", "Yes, send it over."));
-  ok(await admin.from("contacts").update({ email: `maria.new@harbor-air-${RUN}-${s.n}.example` }).eq("id", s.contactId).select("id"), "staff edit the email");
-  const sent = google.sent.length;
-  session.client = owner.client;
-  expect(await sendAnswerAction({ client_id: own, check_id: answer.id, request_id: randomUUID() }))
-    .toEqual({ ok: false, error: "Not sent: an answer goes only to the address the reply came from, and the contact's email is not that address now." });
-  expect(google.sent).toHaveLength(sent);
-  expect(await laterOfCheck(answer.id)).toEqual({ send_at: null, send_code: "OB059" });
 }, 120_000);
 
 test("C252: a later automatic reply voids the out-of-office wait and wakes the follow-up held for it", async () => {
@@ -677,23 +543,6 @@ test("EN491 M5: once they wrote again, the earlier answer never goes by itself; 
   expect(google.sent).toHaveLength(sent);
   expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "OB061" });
   expect(await answerOf(newer)).toMatchObject({ rules_result: "passed" });
-}, 120_000);
-
-test("EN491 M4: a reply someone else at the business wrote is refused in the ruling's words; nothing goes", async () => {
-  const s = await freshLead();
-  model("interested");
-  const gmailId = google.deliver({ from: `Pat Owner <pat@harbor-air-${RUN}-${s.n}.example>`, subject: `Re: About the Harbor Air ${s.n} website`,
-    text: "I run the place. Yes, send it over.", threadId: s.gmailId });
-  expect(await pollMailbox(db(), mailboxId)).toMatchObject({ read: 1 });
-  const replyId = ok(await admin.from("messages").select("id, contact_id").eq("provider", "gmail").eq("provider_id", gmailId).single(), "the reply");
-  expect(replyId.contact_id).toBe(s.contactId); // filed on the contact whose email it answers
-  const answer = await answerOf(replyId.id);
-  const sent = google.sent.length;
-  session.client = owner.client;
-  expect(await sendAnswerAction({ client_id: own, check_id: answer.id, request_id: randomUUID() }))
-    .toEqual({ ok: false, error: "Someone else at the business wrote this reply; add them as a contact to answer them." });
-  expect(google.sent).toHaveLength(sent);
-  expect(await laterOfCheck(answer.id)).toEqual({ send_at: null, send_code: "OB062" });
 }, 120_000);
 
 // Task R6f-2 (carry C251; Ruling EN482 R1, option b): on a not-now reply's day the later job starts a light audit of the company's site

@@ -145,30 +145,6 @@ const ALLOWED = [
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
-  // Task R6c-2: Settings → Sending. The member's own session checks the role first (requireClientAdmin: row-level security, aal2), and the
-  // sender_* functions check it again with Trifecta's own account; only then is the client reached through scopedDb, to save a domain's
-  // live record check (sender_domain_checked, service role only); pinned below
-  "src/lib/actions/sending.ts",
-  // Task R6a-7: the prospecting screens' actions. The member's own session reads the run first (row-level security, aal2); only then is that
-  // client reached through scopedDb, for the New run preview (previewRun: outbound_candidates, service role only, which refuses any account
-  // but Trifecta's own, OB018) and the kick after Start or Resume (findRun, the find job's own call for that one run)
-  "src/lib/actions/prospecting.ts",
-  // Task R6c-4: the deliverability actions (a seed test, Google's spam rate, Resume). Each runs its definer with the member's own session
-  // first (membership, aal2, Trifecta's own account, the role where it needs one); only then does it ask the health job's check for that
-  // account's own mailboxes (checkHealth: outreach_health_read for that client, sender_health_apply through scopedDb); pinned below
-  "src/lib/actions/deliverability.ts",
-  // Task R6b-4: the structured editor, its Rules check as the person types and its Save, and the LinkedIn note. The member's own session opens
-  // the draft first (outreach_draft_revise: membership, aal2, Trifecta's own account) or reads the lead (row-level security) on Trifecta's own
-  // account (is_trifecta_account); only then is that client reached through scopedDb, for the lead's fact sheet and the save
-  // (outreach_check_save, linkedin_note_save, service role only). src/lib/outreach/review.ts takes the scopedDb from these and never holds it
-  "src/lib/actions/review.ts",
-  "src/app/(app)/clients/*/prospecting/review/**",
-  // Task R6d-2: the answer to a prospect's reply. The member's own session acts first (outreach_reply_relabel or outreach_stop_lift, the
-  // reply read through row-level security, outreach_answer_send, outreach_draft_revise: membership, aal2, Trifecta's own account); only then is
-  // that client reached through scopedDb, for what the label starts (afterReplyLabel: outreach_yes_start, the full audit, the drafted answer,
-  // outreach_reply_wait), the answer's footer and the send (message_begin, the mailbox, message_finish), and the answer's editor (its fact sheet)
-  "src/lib/actions/replies.ts",
-  "src/app/(app)/clients/*/prospecting/replies/answer/**",
   // Task R5c-4: Settings, My appointment alerts' "Text me a code". The person's own session reads the client and their cell first (my_alerts:
   // membership, aal2); only then is that client reached through scopedDb, to keep the code's hash (staff_cell_code_make, service role only),
   // text it from the client's own number and record the outcome (staff_message_done)
@@ -605,26 +581,16 @@ test("outreach_senders, the draft calls and winback_start are called only from t
 }, 30_000);
 
 // Task R6c-2: the sending setup's service-role functions are named in one place each, through a scopedDb: a domain's record check saved by
-// the Sending actions (once, after requireClientAdmin in each action that checks), a mailbox's token and connection by the mailbox seam (the
+// the health job (broker P0 Task 5: the Sending actions are gone), a mailbox's token and connection by the mailbox seam (the
 // OAuth callback hands it its scopedDb), the token read by the sender there too.
 test("sender_domain_checked and a mailbox's token and connection are called only from their one file, through scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
   const seam = "src/lib/outreach/mailboxes.ts";
   // Task R6c-4: the health job checks each domain's records again every 6 hours (spec "Deliverability plan"), saving them the same way
-  for (const [name, at] of [["sender_domain_checked", ["src/lib/actions/sending.ts", "src/lib/outreach/jobs/health.ts"]], ["sender_mailbox_secret_read", [seam]], ["sender_mailbox_connected", [seam]]] as const) {
+  for (const [name, at] of [["sender_domain_checked", ["src/lib/outreach/jobs/health.ts"]], ["sender_mailbox_secret_read", [seam]], ["sender_mailbox_connected", [seam]]] as const) {
     const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
     expect(mentions.sort()).toEqual(at.map((f) => `${f}: db.rpc("${name}"`).sort());
   }
-  const action = readFileSync("src/lib/actions/sending.ts", "utf8");
-  expect(action.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
-  expect(action).toMatch(/scopedDb\(createAdminSupabase\(\), client\)/);
-  for (const name of ["addSenderDomain", "checkSenderDomain"]) {
-    const start = action.indexOf(`export async function ${name}(`);
-    const body = action.slice(start, start + action.slice(start).search(/\r?\n\}\r?\n/));
-    expect(body.indexOf("requireClientAdmin(supabase, userId, data.client_id)"), name).toBeGreaterThan(-1);
-    expect(body.indexOf("requireClientAdmin(supabase, userId, data.client_id)"), name).toBeLessThan(body.indexOf("checkAndSave("));
-  }
-  expect(action.match(/checkAndSave\(/g)).toHaveLength(3); // its definition and the two actions above
 }, 30_000);
 
 // Task R6a-6: Call's outcome rebuilds a dialer test call's audit findings through scopedDb only after call_outcome_set ran under the
@@ -830,62 +796,6 @@ test("the outreach worker calls the service role only for the import's definers,
   const files = ["src/app/api/outreach-worker/route.ts", ...outreach];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(OUTREACH_WORKER_DIRECT_CALLS);
   for (const file of outreach) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
-});
-
-// Task R6c-4: the deliverability actions reach the service role only to run the health check for their own account's mailboxes, each after its
-// definer ran with the member's own session (which checks the membership, aal2, Trifecta's own account and the role). Fix round 1 (EN463
-// D10): one helper (checkNow) holds it, best effort; each action calls it only after its definer answered
-test("the deliverability actions hand the service role only to checkHealth, each after its definer", () => {
-  const file = "src/lib/actions/deliverability.ts";
-  const text = readFileSync(file, "utf8");
-  expect(serviceRoleUses(file, text)).toEqual([`${file}: createAdminSupabase() in CallExpression`]);
-  const helper = text.slice(text.indexOf("async function checkNow("), text.indexOf("async function checkNow(") + 400);
-  expect(helper).toContain("await checkHealth(createAdminSupabase(), new Date(), scope);");
-  for (const [name, rpc] of [["recordSeedTest", "seed_test_record"], ["saveSpamRate", "postmaster_entry_save"], ["resumeMailbox", "sender_mailbox_resume"]]) {
-    const start = text.indexOf(`export async function ${name}(`);
-    const body = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
-    expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeGreaterThan(-1);
-    expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeLessThan(body.indexOf("checkNow({ clientId: data.client_id"));
-  }
-});
-
-// Task R6d-2 fix round (EN479 M2): the Replies actions and the answer's editor reach the service role only after the member's own session
-// acted (the definer that checks them, or the reply read through row-level security), and the yes flow's two service-role functions are
-// named in one place, answers.ts, through the scopedDb its caller hands in
-test("the Replies actions and the answer's editor reach the service role only after the member's own session", () => {
-  const text = readFileSync("src/lib/actions/replies.ts", "utf8");
-  const body = (name: string) => {
-    const start = text.indexOf(`function ${name}(`);
-    return text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
-  };
-  const before = (name: string, first: string, then: string) => {
-    const b = body(name);
-    expect(b.indexOf(first), `${name}: ${first}`).toBeGreaterThan(-1);
-    expect(b.indexOf(first), `${name}: ${first} before ${then}`).toBeLessThan(b.indexOf(then));
-  };
-  before("relabelReply", 'supabase.rpc("outreach_reply_relabel"', "await labelled(");
-  before("liftStop", 'supabase.rpc("outreach_stop_lift"', "await labelled(");
-  before("draftReplyAnswer", "await replyOf(supabase", "createAdminSupabase()");
-  expect(body("replyOf")).toContain('supabase.from("messages")');
-  expect(body("labelled")).toContain("createAdminSupabase()");
-  expect(text.match(/\blabelled\(/g)).toHaveLength(3); // its own definition and the two calls after the member's rpc
-  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(3); // labelled, draftReplyAnswer, sendAnswer
-  // Send: the member's own outreach_answer_send (who may send, both checks, current facts, once) before anything through the service role
-  expect(body("sendAnswer")).toMatch(/sendTheAnswer\(supabase, scopedDb\(createAdminSupabase\(\), data\.client_id\)/);
-  const answers = readFileSync("src/lib/outreach/answers.ts", "utf8");
-  const send = answers.slice(answers.indexOf("export async function sendAnswer("));
-  expect(send.indexOf('people.rpc("outreach_answer_send"')).toBeGreaterThan(-1);
-  expect(send.indexOf('people.rpc("outreach_answer_send"')).toBeLessThan(send.search(/\bdb[.,)]/));
-  // the editor: loadDraftEditor reads the check through row-level security, then the member's outreach_draft_revise, before the scopedDb
-  const page = readFileSync("src/app/(app)/clients/[clientId]/prospecting/replies/answer/[checkId]/page.tsx", "utf8");
-  expect(page.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
-  expect(page).toMatch(/loadDraftEditor\(supabase, scopedDb\(createAdminSupabase\(\), clientId\), clientId, checkId, "answer"\)/);
-  const review = readFileSync("src/lib/outreach/review.ts", "utf8");
-  const load = review.slice(review.indexOf("export async function loadDraftEditor("));
-  expect(load.indexOf('supabase.from("outreach_checks")')).toBeLessThan(load.indexOf("draftForPerson(supabase, db"));
-  const draft = readFileSync("src/lib/automation/outreach-draft.ts", "utf8");
-  const person = draft.slice(draft.indexOf("export async function draftForPerson("));
-  expect(person.indexOf('people.rpc("outreach_draft_revise"')).toBeLessThan(person.indexOf("answerDraftContext(db"));
 });
 
 // Task R6f-1 (carry C244): and the held answer's later send, outreach_answer_send_later, the same way

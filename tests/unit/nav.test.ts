@@ -36,6 +36,13 @@ describe("clientMenu", () => {
     const hrefs = [...clientMenu(7, legacy).flatMap((g) => g.items), ...clientFooter(7), ...agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items)].map((i) => i.href);
     expect(hrefs.filter((href) => href.includes("business-audits") || href.includes("site-optouts"))).toEqual([]);
   });
+  it("links nowhere to the lead engine screens, even for our own account (broker P0 Task 5)", () => {
+    const legacy = { funding: false, prospecting: true };
+    const hrefs = clientMenu(7, legacy).flatMap((g) => g.items).map((i) => i.href);
+    const slugs = settingsFor({ admin: true, packKey: "ai-agency", own: true, ownAgency: true }).flatMap((g) => g.pages.map((p) => p.slug));
+    expect(hrefs.filter((href) => href.includes("/prospecting"))).toEqual([]);
+    expect(slugs.filter((slug) => slug === "sending" || slug === "data-sources")).toEqual([]);
+  });
   it("links nowhere to the agency offer page (broker P0 Task 3)", () => {
     const hrefs = [...agencyMenu({ offer: true, owner: true }), ...agencyMenu({ offer: false, owner: false })].flatMap((g) => g.items).map((i) => i.href);
     expect(hrefs).not.toContain("/agency/offer");
@@ -43,13 +50,6 @@ describe("clientMenu", () => {
   it("never carries an agency admin item", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
-  });
-  it("shows Find customers with Prospecting after Customers only in Trifecta's own account (Task R6a-7, EN458)", () => {
-    const groups = clientMenu(7, { funding: false, prospecting: true });
-    expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Find customers", "Automate", "Get paid"]);
-    expect(groups[2]!.items).toEqual([expect.objectContaining({ href: "/clients/7/prospecting", label: "Prospecting", below: true, count: "prospecting" })]);
-    expect(labels(clientMenu(7, { funding: false }))).not.toContain("Prospecting");
-    expect(clientMenu(7, { funding: false }).map((g) => g.label)).not.toContain("Find customers");
   });
   it("shows Calendar under Customers, before Conversations, on the calendar module (Task R5a-3)", () => {
     const customers = clientMenu(7, { funding: false })[1]!.items;
@@ -124,7 +124,7 @@ describe("menuHome", () => {
     }
   };
   walk(root);
-  const clientItems = [...clientMenu(1, { funding: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const clientItems = [...clientMenu(1, { funding: true }).flatMap((g) => g.items), ...clientFooter(1)];
   const agencyItems = agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
@@ -143,8 +143,8 @@ describe("menuHome", () => {
 });
 
 describe("settings", () => {
-  it("has the seven groups of the direction, and Prospecting (Task R6c-2)", () => {
-    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "AI", "Receptionist", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
+  it("has the seven groups of the direction (broker P0 Task 5: no Prospecting group)", () => {
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "AI", "Receptionist", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
   });
   it("lists every settings route once", () => {
     const slugs = SETTINGS_GROUPS.flatMap((g) => g.pages.map((p) => p.slug)).sort();
@@ -172,18 +172,6 @@ describe("settings", () => {
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("receptionist-knowledge");
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("phone-numbers");
     expect(settingsFor({ admin: true, packKey: null }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("phone-numbers");
-    // Task R6c-2 fix round 1 (EN456 I1): Sending is Trifecta's own account's only (the database's private.is_trifecta_account); every member
-    // who reaches that account reads it; another ai-agency account (an AI agency client of Trifecta's) never sees it
-    expect(staff).not.toContain("sending");
-    const slugs = (own: boolean, admin = true) => settingsFor({ admin, packKey: "ai-agency", own }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(slugs(false)).not.toContain("sending");
-    expect(slugs(false, false)).not.toContain("sending");
-    expect(slugs(true)).toContain("sending");
-    expect(slugs(true, false)).toContain("sending");
-    // Task R6a-7 (EN458): Data sources likewise (the vendor names, the company facts, the credits)
-    expect(slugs(false)).not.toContain("data-sources");
-    expect(slugs(true, false)).toEqual(expect.arrayContaining(["sending", "data-sources"]));
-    expect(settingsFor({ admin: true, packKey: "ai-agency", own: true }).find((g) => g.label === "Prospecting")!.pages.map((p) => p.slug)).toEqual(["sending", "data-sources"]);
   });
 });
 
@@ -200,8 +188,6 @@ describe("folding the menu's groups", () => {
     expect(links(funding)).toBe(17);
     expect(opened(funding, null)).toEqual([["Funding", true], ["Customers", false], ["Automate", false], ["Get paid", false]]);
     expect(opened(funding, "Customers")).toEqual([["Funding", false], ["Customers", true], ["Automate", false], ["Get paid", false]]);
-    const own = clientMenu(7, { funding: false, prospecting: true }); // broker P0 Task 4: without Audits, a short menu
-    expect(opened(own, null).every(([, o]) => o)).toBe(true);
     expect(opened(clientMenu(7, { funding: false }), null).every(([, o]) => o)).toBe(true);
     expect(opened(clientMenu(7, { funding: false }), "Automate").every(([, o]) => o)).toBe(true);
     const agency = agencyMenu({ offer: true, owner: true, demoLine: true });

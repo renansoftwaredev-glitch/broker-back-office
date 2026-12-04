@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScrollText,
+  BadgeCheck, Building2, CalendarDays, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/proposals/modules";
@@ -18,13 +18,12 @@ export type NavItem = {
   below?: boolean;
   also?: string[];
   module?: ModuleKey;
-  count?: "approvals" | "attention" | "unread" | "prospecting";
+  count?: "approvals" | "attention" | "unread";
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
-/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated).
- *  `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
-export function clientMenu(clientId: number, { funding, prospecting = false }: { funding: boolean; prospecting?: boolean }): NavGroup[] {
+/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). */
+export function clientMenu(clientId: number, { funding }: { funding: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
     {
@@ -65,9 +64,6 @@ export function clientMenu(clientId: number, { funding, prospecting = false }: {
         { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
       ],
     },
-    // local businesses found each weekday, each with its first email (Task R6a-7, lead engine spec "Screens"): Trifecta's own account only
-    // Task R6b-4 (carry C231): its count is what waits for a person: Ready leads and the follow-ups in To review
-    ...(prospecting ? [{ label: "Find customers", items: [{ href: `${base}/prospecting`, label: "Prospecting", icon: Crosshair, below: true, count: "prospecting" as const }] }] : []),
     {
       label: "Automate",
       items: [
@@ -238,16 +234,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       // Task RXc-1: what the receptionist answers callers from; owners and admins only (the database lets staff add questions and notes, off);
       // never for funding and credit repair, which have no receptionist (RC001); Ruling EN970: but our own agency's funding client
       { slug: "receptionist-knowledge", label: "Knowledge", does: "What the receptionist tells callers: questions and answers, notes and pages of your website.", admin: true, ai: true },
-    ],
-  },
-  {
-    label: "Prospecting",
-    pages: [
-      // Task R6c-2: Trifecta's own account's outreach domains and mailboxes; never another account's menu (fix round 1, EN456 I1; the database
-      // refuses any other account, OB001)
-      { slug: "sending", label: "Sending", does: "Where prospecting email comes from: the outreach domains, their mailboxes and what each may send.", own: true },
-      // Task R6a-7 (Screen decision 14, EN458): the only page that names the data's providers, with the company facts and the credits
-      { slug: "data-sources", label: "Data sources", does: "Where prospecting data comes from, what each source may be used for, and the facts emails may state about Trifecta.", own: true },
     ],
   },
   {

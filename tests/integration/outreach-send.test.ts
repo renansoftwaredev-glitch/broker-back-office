@@ -16,14 +16,10 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => {} })); // the tests tick the engine themselves
 
 import { GET, POST } from "@/app/(public)/u/[token]/route";
-import { saveSendingRules } from "@/lib/actions/connections";
-import { chooseGate2 } from "@/lib/actions/deliverability";
-import { savePostalAddress, sendOutreachNow, setOutreachStopped } from "@/lib/actions/sending";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { outreachContext } from "@/lib/automation/outreach-draft";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
-import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { releaseLeads } from "@/lib/outreach/release";
 import { prepareOutreachSend } from "@/lib/outreach/send";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -250,49 +246,6 @@ test("the three caps hold under concurrent takers: 30 emails begun at once from 
   ok(await admin.from("outbound_leads").update({ state: "done" }).in("id", leads.map((l) => l.leadId)).select("id"), "out of the way");
 });
 
-test("by hand: the run waits for a person's Send; Waiting for Send lists the email; Send sends it through the gate", async () => {
-  await settings({ outreach_email_mode: "by_hand" });
-  try {
-    const lead = await newLead(boxes[0]!.id);
-    expect(await release()).toBe(1);
-    await startRuns();
-    await tick();
-    await tick();
-    const held = (await runOf(lead.contactId))!;
-    expect([held.node_id, held.error_code]).toEqual(["n_psend001", "WAITING_FOR_SEND"]);
-    const waiting = ok(await owner.client.rpc("outbound_waiting", { p_client_id: own }), "Waiting for Send");
-    expect(waiting.find((w) => w.check_id === lead.checkId)).toMatchObject({ mailbox: boxes[0]!.address, sent_by: null, held: "WAITING_FOR_SEND", can_send: true });
-    const before = google.sent.length;
-    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: true, data: { check_id: lead.checkId } });
-    expect(Date.parse((await runOf(lead.contactId))!.next_run_at!)).toBeLessThanOrEqual(Date.now()); // woken now
-    await tick();
-    expect(google.sent).toHaveLength(before + 1);
-    expect(google.sent.at(-1)!.to).toBe(lead.email);
-    const [message] = ok(await admin.from("messages").select("status, sent_by").eq("contact_id", lead.contactId), "the send record");
-    expect(message).toEqual({ status: "sent", sent_by: owner.id }); // a person's Send is theirs
-    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: false, error: "This email went already." });
-  } finally {
-    await settings({ outreach_email_mode: "automatic" });
-  }
-});
-
-test("Stop all holds every outreach email and survives the sending-rules save (connections.ts)", async () => {
-  expect(await setOutreachStopped({ client_id: own, stopped: true })).toEqual({ ok: true, data: { stopped: true } });
-  try {
-    const saved = await saveSendingRules({ client_id: own, quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 1, sms_per_day: 3, hold_all: false, held_workflow_ids: [] });
-    expect(saved).toEqual({ ok: true, data: { client_id: own } });
-    expect(ok(await admin.from("messaging_settings").select("outreach_stopped").eq("client_id", own).single(), "the settings").outreach_stopped).toBe(true);
-    const lead = await newLead(boxes[0]!.id);
-    expect(await release()).toBe(0); // nothing is released while it is on
-    const prepared = await prepareOutreachSend(db(), { leadId: lead.leadId, subject: lead.subject, body: lead.body, now: new Date() });
-    const held = ok(await admin.rpc("message_begin", { p_client_id: own, p_contact_id: lead.contactId, p_send: { ...prepared.send, request_id: randomUUID() } }), "begin") as { go: boolean; reason: string };
-    expect([held.go, held.reason]).toEqual([false, "OUTREACH_STOPPED"]);
-    ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
-  } finally {
-    expect(await setOutreachStopped({ client_id: own, stopped: false })).toEqual({ ok: true, data: { stopped: false } });
-  }
-});
-
 test("C223: a revoked outreach mailbox is that mailbox's alone: marked unreadable, its email freed and held, the account's own Google connection still valid", async () => {
   const box = boxes[0]!;
   const lead = await newLead(box.id);
@@ -360,15 +313,6 @@ test("C225: a lead's draft is written as its mailbox's person, with the mailbox'
   } finally {
     ok(await admin.from("sender_mailboxes").update({ first_name: "Dana", last_name: "Reyes" }).eq("id", boxes[1]!.id).select("id"), "back");
   }
-});
-
-test("the footer's postal address: owners and admins save one line; a word prospecting email never uses is refused before it is kept", async () => {
-  expect(await savePostalAddress({ client_id: own, postal_address: "1 Funding Plaza, Tampa, FL 33601" })).toEqual({
-    ok: false, error: "Check the highlighted fields.", fieldErrors: { postal_address: 'Prospecting email never uses the word "fund", so it cannot be in the postal address.' },
-  });
-  expect(await savePostalAddress({ client_id: own, postal_address: "PO Box 2210,\nTampa" })).toMatchObject({ ok: false, fieldErrors: { postal_address: "Use one line, with no hidden characters" } });
-  expect(await savePostalAddress({ client_id: own, postal_address: `  ${POSTAL}  ` })).toEqual({ ok: true, data: { postal_address: POSTAL } });
-  expect(ok(await admin.from("messaging_settings").select("postal_address").eq("client_id", own).single(), "the settings").postal_address).toBe(POSTAL);
 });
 
 // ---------------------------------------------------------------- fix round 1 (Ruling EN457)
@@ -503,29 +447,6 @@ test("I2: an email's unsubscribe link still blocks its address after the contact
 });
 
 
-// M4: Send answers the email's true state: a failed send may be sent again; one going now, or that may have gone, is said as such
-test("M4: Send answers the email's true state: sent again after a failure; being sent now; may have gone", async () => {
-  await settings({ outreach_email_mode: "by_hand" });
-  try {
-    const lead = await newLead(boxes[1]!.id);
-    ok(await admin.from("outbound_leads").update({ released_at: new Date().toISOString() }).eq("id", lead.leadId).select("id"), "released");
-    const prepared = await prepareOutreachSend(db(), { leadId: lead.leadId, subject: lead.subject, body: lead.body, now: new Date() });
-    ok(await admin.from("outreach_checks").update({ sent_by: owner.id }).eq("id", lead.checkId).select("id"), "Send pressed");
-    const begun = ok(await admin.rpc("message_begin", { p_client_id: own, p_contact_id: lead.contactId, p_send: { ...prepared.send, user_id: owner.id, request_id: randomUUID() } }), "begin") as { go: boolean; message_id: number };
-    expect(begun.go).toBe(true);
-    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: false, error: "This email is being sent now." });
-    ok(await admin.from("messages").update({ status: "unknown" }).eq("id", begun.message_id).select("id"), "its outcome was lost");
-    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: false, error: "This email may have gone already, so it is not sent again." });
-    ok(await admin.from("messages").update({ status: "failed", error_code: "MAILBOX_PAUSED" }).eq("id", begun.message_id).select("id"), "it failed");
-    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: true, data: { check_id: lead.checkId } });
-    const waiting = ok(await owner.client.rpc("outbound_waiting", { p_client_id: own }), "Waiting for Send");
-    expect(waiting.find((w) => w.check_id === lead.checkId)).toMatchObject({ failed: "MAILBOX_PAUSED" });
-    ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
-  } finally {
-    await settings({ outreach_email_mode: "automatic" });
-  }
-});
-
 // ---------------------------------------------------------------- fix round 2 (Ruling EN460)
 
 // A lead's run held at its send step, by hand, waiting for a person's Send (no email begun yet)
@@ -582,77 +503,3 @@ for (const [name, failure, code] of [
     ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
   });
 }
-
-// ---------------------------------------------------------------- Task R6e-1 fix round 3 (Ruling EN490 R3)
-
-const countOf = async (table: "step_runs" | "enrollment_events", enrollmentId: number) =>
-  (await admin.from(table).select("enrollment_id", { count: "exact", head: true }).eq("enrollment_id", enrollmentId)).count;
-
-// A new offer at gate 2 holds a released lead whose sequence began nothing: the sequence goes, with its steps and history, so the lead's next
-// release starts it again (the prospecting sequence never lets a contact in twice). End to end: the choice, a new draft without the old offer
-// (the editor's Rules check and save; a stand-in Fact check, no model in this file), its approval, the release and the match: step 1 takes
-// the new revision and the email goes.
-test("EN490 R3: after gate 2's new offer, a held lead's new draft is approved and released; its sequence starts again, step 1 takes the new revision and the email goes", async () => {
-  // the round's first emails went with the booking offer
-  const went = await newLead(boxes[1]!.id, true);
-  expect(await release()).toBe(1);
-  await startRuns();
-  await tick();
-  await tick();
-  expect(ok(await admin.from("messages").select("status").eq("check_id", went.checkId), "the one that went")).toEqual([{ status: "sent" }]);
-  // a lead released with the offer, its sequence at step 1 waiting for a person's Send: it began nothing
-  await settings({ outreach_email_mode: "by_hand" });
-  const { lead, runId: old } = await heldAtSend(true).finally(() => settings({ outreach_email_mode: "automatic" }));
-  expect(await countOf("step_runs", old)).toBeGreaterThan(0);
-  expect(await countOf("enrollment_events", old)).toBeGreaterThan(0);
-
-  const at = new Date().toISOString();
-  ok(await admin.from("outreach_gates").insert([
-    { client_id: own, domain_id: domainId, gate: 1, round: 1, result: "pass", counts: { sends: 200 }, decided_at: at },
-    { client_id: own, domain_id: domainId, gate: 2, round: 1, result: "fail", counts: { sends: 1000, positive: 1, booked: 0 }, decided_at: at },
-  ]).select("id"), "the gates");
-  expect(await chooseGate2({ client_id: own, domain_id: domainId, choice: "new_offer" })).toEqual({ ok: true, data: { choice: "new_offer" } });
-  expect(ok(await admin.from("outbound_leads").select("state, released_at, mailbox_id").eq("id", lead.leadId).single(), "the lead")).toEqual({ state: "ready", released_at: null, mailbox_id: null });
-  expect(ok(await admin.from("enrollments").select("id").eq("contact_id", lead.contactId), "its sequence")).toEqual([]);
-  expect([await countOf("step_runs", old), await countOf("enrollment_events", old)]).toEqual([0, 0]);
-
-  // a person's new draft: the old offer is refused now (the run leaves it out); one without it passes and is saved as the next revision
-  const companyId = ok(await admin.from("outbound_leads").select("company_id").eq("id", lead.leadId).single(), "its company").company_id!;
-  const name = ok(await admin.from("companies").select("name").eq("id", companyId).single(), "its name").name;
-  const finding = ok(await admin.from("business_audit_findings").select("id").eq("company_id", companyId).single(), "its finding").id;
-  const slots = (o: Record<string, string>) => Object.entries(o).map(([key, value]) => ({ name: key, value }));
-  const draft = (offer: boolean) => ({
-    subject: { phrase: "subject_site", slots: slots({ business_name: name }) },
-    sentences: [
-      { phrase: "greet_name", slots: slots({ first_name: "Maria" }) },
-      { phrase: "intro", slots: slots({ sender_first_name: "Dana", company_name: "Trifecta" }) },
-      { text: "Your site has no way to book online.", facts: [`finding:${finding}`] },
-      ...(offer ? [{ phrase: "offer_booking", slots: [] }] : []),
-      { phrase: "close_reply", slots: [] },
-    ],
-  });
-  const context = await outreachContext(db(), lead.leadId, 1);
-  expect((await runChecks({ structure: draft(true), ...context })).rules)
-    .toContainEqual(expect.objectContaining({ code: "PHRASE_UNAVAILABLE", message: expect.stringContaining("gate 2 choice") }));
-  const result = await runChecks({ structure: draft(false), ...context, fact: async () => ({ result: "supported", reasons: [] }) });
-  expect(result.rules).toEqual([]);
-  const newest = await saveCheck(db(), { leadId: lead.leadId, key: { kind: "draft", step: 1 }, result, editedBy: owner.id });
-  const revisions = ok(await admin.from("outreach_checks").select("id, revision, passed, superseded_by").eq("lead_id", lead.leadId).order("revision"), "its first emails");
-  expect(revisions.map((c) => [c.revision, c.passed, c.superseded_by])).toEqual([[1, false, revisions[1]!.id], [2, false, newest], [3, true, null]]);
-
-  expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: newest })).error).toBeNull();
-  expect(ok(await admin.from("outbound_leads").select("state").eq("id", lead.leadId).single(), "the lead").state).toBe("approved");
-  const before = google.sent.length;
-  expect(await release()).toBe(1);
-  await startRuns();
-  await tick();
-  await tick();
-  const run = (await runOf(lead.contactId))!;
-  expect([run.id === old, run.status, run.node_id]).toEqual([false, "active", "n_pwait001"]);
-  expect(google.sent).toHaveLength(before + 1);
-  const sent = google.sent.at(-1)!;
-  expect([sent.to, sent.subject]).toEqual([lead.email, result.rendered!.subject]);
-  expect(sent.body.startsWith(`${result.rendered!.body}\n\n`.replace(/\n/g, "\r\n"))).toBe(true);
-  expect(ok(await admin.from("messages").select("status, check_id, enrollment_id").eq("contact_id", lead.contactId), "its send")).toEqual([{ status: "sent", check_id: newest, enrollment_id: run.id }]);
-  expect(ok(await admin.from("outbound_leads").select("state").eq("id", lead.leadId).single(), "the lead").state).toBe("contacted");
-}, 120_000);

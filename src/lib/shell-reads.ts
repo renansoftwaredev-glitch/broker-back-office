@@ -15,7 +15,6 @@ import type { PaletteEntry } from "@/lib/palette";
 export const shellRequest = z.discriminatedUnion("what", [
   z.object({ what: z.literal("attention"), clientId: recordId() }),
   z.object({ what: z.literal("unread"), clientId: recordId() }),
-  z.object({ what: z.literal("prospecting"), clientId: recordId() }),
   z.object({ what: z.literal("workflows"), clientId: recordId() }),
   z.object({ what: z.literal("search"), clientId: recordId().nullable(), q: z.string().trim().min(2).max(100) }),
 ]);
@@ -35,25 +34,6 @@ async function unread(clientId: number): Promise<number> {
   return Number((data as { all?: number } | null)?.all ?? 0);
 }
 
-/**
- * Task R6b-4 (carry C231): what waits for a person in Prospecting: the Ready leads (each with its first email, wherever that email is
- * reviewed) and the follow-ups in To review. Only Trifecta's own account has leads; any other account counts nothing (row-level security).
- */
-// Fix round 1 (EN467, B1, B14): Trifecta's own account first (any other answers 0 and reads nothing else), then a head count and the
-// queue's counts only (outreach_review_queue with no ids)
-async function prospecting(clientId: number): Promise<number> {
-  const { supabase } = await begin(z.object({}), {});
-  const own = await supabase.rpc("is_trifecta_account", { p_client_id: clientId });
-  if (own.error) throw dbFailure({ code: own.error.code }, "check the account");
-  if (own.data !== true) return 0;
-  const [ready, queue] = await Promise.all([
-    supabase.from("outbound_leads").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("state", "ready"),
-    supabase.rpc("outreach_review_queue", { p_client_id: clientId, p_limit: 0 }),
-  ]);
-  if (ready.error) throw dbFailure({ code: ready.error.code }, "count the leads waiting");
-  if (queue.error) throw dbFailure({ code: queue.error.code }, "count To review");
-  return (ready.count ?? 0) + ((queue.data as { followups?: number } | null)?.followups ?? 0);
-}
 
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */
 async function workflows(clientId: number): Promise<{ id: number; name: string }[]> {
@@ -97,7 +77,6 @@ async function search(clientId: number | null, q: string): Promise<PaletteEntry[
 export async function readShell(request: z.output<typeof shellRequest>) {
   if (request.what === "attention") return { count: await attention(request.clientId) };
   if (request.what === "unread") return { count: await unread(request.clientId) };
-  if (request.what === "prospecting") return { count: await prospecting(request.clientId) };
   if (request.what === "workflows") return { workflows: await workflows(request.clientId) };
   return { entries: await search(request.clientId, request.q) };
 }

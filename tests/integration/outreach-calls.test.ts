@@ -18,7 +18,6 @@ import { POST as outRoute } from "@/app/api/hooks/twilio/voice/out/route";
 import { addDncNumbers, checkDncImport, finishDncArea, saveMyCalls, setCallOutcome, startCall, startDncImport } from "@/lib/actions/calls";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
-import { saveStateSetting } from "@/lib/actions/outreach";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { dncChunks, dncShortWords, parseDncFile } from "@/lib/outreach/dnc";
 import { callbackJob } from "@/lib/outreach/jobs/callback";
@@ -151,7 +150,7 @@ test("the callback job reads the leads' facts: a call in from that line within 4
   expect(await callbackJob.run(admin, new Date(Date.now() + 2 * 3_600_000), Date.now() + 60_000)).toMatchObject({ calledBack: 0, noCallback: 0, rebuilt: 0 });
 });
 
-test("the do-not-call file goes up in chunks; sales calls follow the lists and the Florida setting", async () => {
+test("the do-not-call file goes up in chunks; sales calls follow the lists, and Florida stays off with no setting screen (broker P0 Task 5)", async () => {
   const listed = await lead("Listed", "+18135550101"); // on the fixture's list
   const clear = await lead("Clear", "+18135550199"); // in 813, not on it
   const georgia = await lead("Georgia", "+14045550190"); // an area code with no list
@@ -172,14 +171,8 @@ test("the do-not-call file goes up in chunks; sales calls follow the lists and t
   expect(await as(() => checkDncImport({ clientId, importId: short.data.importId }))).toEqual({ ok: false, error: dncShortWords([{ area_code: "813", numbers: 1, previous: 4 }]) });
   expect(await as(() => startDncImport({ clientId, downloadedOn: "2020-01-01" }))).toMatchObject({ ok: false, fieldErrors: { downloadedOn: "Upload a list downloaded in the last 31 days." } });
 
-  const doc = ok(await admin.from("vault_documents").insert({ client_id: clientId, class: "business_document", file_name: "counsel-letter-1.pdf", mime: "application/pdf", size_bytes: 1, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}` }).select("id").single(), "counsel's letter").id;
-  expect(await as(() => saveStateSetting({ clientId, setting: "florida_sales_calls", on: true, documentId: doc }))).toEqual({ ok: true, data: null });
-  expect(await as(() => startCall({ clientId, contactId: listed.contactId, purpose: "sales" }))).toEqual({ ok: false, error: CODE_MESSAGES.OB021 });
   expect(await as(() => startCall({ clientId, contactId: georgia.contactId }))).toEqual({ ok: false, error: CODE_MESSAGES.OB022 }); // a prospect: a sales call
-  const rang = account.calls.length;
-  expect(await as(() => startCall({ clientId, contactId: clear.contactId, purpose: "sales" }))).toMatchObject({ ok: true, data: { demo: false } });
-  expect(account.calls).toHaveLength(rang + 1);
-  expect(ok(await admin.from("calls").select("purpose").eq("contact_id", clear.contactId).single(), "the call").purpose).toBe("sales");
+  expect(await as(() => startCall({ clientId, contactId: listed.contactId, purpose: "sales" }))).toEqual({ ok: false, error: CODE_MESSAGES.OB019 }); // still off
 });
 
 test("Do not call blocks the number for this business: it is never called again", async () => {

@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { canManageBilling, getClaims, getDemoLineOpen, getDemoProspectClientIds, getShell, getTrifectaClientIds } from "@/lib/data/load";
+import { canManageBilling, getClaims, getDemoLineOpen, getDemoProspectClientIds, getShell } from "@/lib/data/load";
 import { NAV_COOKIE, readNavCookie } from "@/lib/nav";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
@@ -26,21 +26,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const owner = roles.some((member) => member.role === "owner");
   const clients = shell?.clients ?? [];
   // Task P-1 (EN867): the asks below go out together, one round trip instead of several.
-  const [prospects, trifecta, demoLine] = await Promise.all([
+  const [prospects, demoLine] = await Promise.all([
     // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with
     // its code and marks none
     owner && clients.length > 0
       ? getDemoProspectClientIds().catch((error: unknown) => {
           console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-          return new Set<number>();
-        })
-      : new Set<number>(),
-    // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
-    // leaves Prospecting out
-    // Task R6a-7 fix round 1 (EN462, R11): a failed read is logged with its code, as getShell's is; Prospecting then stays out (fail closed)
-    clients.some((c) => c.pack_key === "ai-agency")
-      ? getTrifectaClientIds().catch((error: unknown) => {
-          console.error("could not mark Trifecta's own account", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
           return new Set<number>();
         })
       : new Set<number>(),
@@ -58,7 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
     const agency = agencyOf.get(client.id);
-    const counted = { ...client, approvals: approvals.get(client.id) ?? 0, admin: agency !== undefined && canManageBilling(roles, agency), trifecta: trifecta.has(client.id) };
+    const counted = { ...client, approvals: approvals.get(client.id) ?? 0, admin: agency !== undefined && canManageBilling(roles, agency) };
     return own ? { ...counted, entitlements: { all: own.all, modules: own.modules } } : counted;
   });
 

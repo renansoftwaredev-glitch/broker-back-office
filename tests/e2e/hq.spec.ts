@@ -1,9 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addMemberToAgency, appErrorCodes, assignClients, createMember, createMemberInEmptyAgency, createPackClient, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp,
-  makePlatformOwner, putOnPlan, removeAppErrors, removeHealthProblem, restorePlatformOwner, seedAgencyWhereStaff, seedConnection, seedFailedRuns, seedHealthProblem, seedHqClients,
-  seedPayment, seedProspectingAccount, seedPublishedWorkflow, setMonthlyFee, superuser,
+  addMemberToAgency, appErrorCodes, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp,
+  makePlatformOwner, removeAppErrors, removeHealthProblem, restorePlatformOwner, seedAgencyWhereStaff, seedConnection, seedFailedRuns, seedHealthProblem, seedHqClients,
+  seedPayment, seedPublishedWorkflow, setMonthlyFee,
 } from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
@@ -354,80 +354,5 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
     } finally {
       await removeHealthProblem(key);
     }
-  });
-});
-
-// Task R6e-1 (lead engine spec rev 8 "HQ tile and Health"): "Outreach needs you" for an owner of Trifecta's own account (this spec's account,
-// made the platform owner's): a gate waiting for the owner, a paused mailbox, the leads ready to approve, each with its link; Stop all, on and
-// off again, from the tile. axe at 1440 and 390.
-test.describe.serial("agency hq, outreach needs you", () => {
-  const email = "e2e-hq-outreach-owner@example.com";
-  const OWN = "E2E HQ Outreach Trifecta";
-  let member: Credentials;
-  let own = 0;
-  let before: number | null = null;
-  test.beforeAll(async () => {
-    await deleteClientsNamed(OWN);
-    const made = await createMember(email, { role: "owner" });
-    member = { email, password: made.password, totpSecret: await enrollTotp(email, made.password) };
-    own = await createPackClient(member, OWN, "ai-agency");
-    await putOnPlan(own, { internal: true });
-    before = await makePlatformOwner(own);
-    await seedProspectingAccount(own, email);
-    superuser(`do $$
-    declare
-      v_run bigint;
-      v_company bigint;
-      v_contact bigint;
-      i int;
-    begin
-      insert into public.outbound_runs (client_id, kind, name, status, email_mode) values (${own}, 'prospecting', 'E2E HQ run', 'running', 'by_hand') returning id into v_run;
-      insert into public.companies (client_id, name, domain) values (${own}, 'E2E HQ Co', 'e2e-hq.example') returning id into v_company;
-      for i in 1 .. 2 loop
-        insert into public.contacts (client_id, first_name, email, company_id) values (${own}, 'Ready' || i, 'ready' || i || '@e2e-hq.example', v_company) returning id into v_contact;
-        insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, strength, tier, email)
-        values (${own}, v_run, v_company, v_contact, 'ready', 3, 'no_booking', 'ready' || i || '@e2e-hq.example');
-      end loop;
-      update public.sender_mailboxes set paused_kind = 'bounces', paused_reason = '6 hard bounces in the last 50 sends.' where client_id = ${own};
-      insert into public.outreach_gates (client_id, domain_id, gate, round, result, counts, decided_at)
-      select ${own}, d.id, g.gate, 1, g.result, '{}'::jsonb, now() from public.sender_domains d, (values (1, 'pass'), (2, 'fail')) g (gate, result) where d.client_id = ${own};
-    end $$`);
-  });
-  test.afterAll(async () => {
-    await restorePlatformOwner(before, email);
-    await deleteClientsNamed(OWN);
-    await deleteUserByEmail(email);
-  });
-
-  test("the tile names what waits, each with its link, and Stop all turns prospecting email off and on; axe at 1440 and 390", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginWithMfa(page, member);
-    await page.goto("/hq");
-    await hydrated(page);
-    const tile = page.getByRole("region", { name: "Outreach needs you" });
-    const lines = tile.getByRole("list", { name: "Outreach needs you" }).getByRole("listitem");
-    const domain = `e2e-prospecting-${own}.example`;
-    // the most urgent first: the gate, then the paused mailbox, then the leads (a Health problem the scheduled check opened may follow)
-    await expect(lines.nth(0)).toContainText(`A pilot gate waits for an owner's choice: ${domain}.`);
-    await expect(lines.nth(1)).toContainText("1 mailbox paused.");
-    await expect(lines.nth(2)).toContainText("2 leads ready to approve, each with its first email.");
-    await expect(lines.nth(0).getByRole("link", { name: "Open Sending today" })).toHaveAttribute("href", `/clients/${own}/prospecting/sending`);
-    await expect(lines.nth(2).getByRole("link", { name: "Open the runs" })).toHaveAttribute("href", `/clients/${own}/prospecting`);
-    await expect(tile.getByRole("link", { name: `Results for ${OWN}` })).toHaveAttribute("href", `/clients/${own}/prospecting/results`);
-    await axe(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(tile).toBeVisible();
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: "HQ does not scroll sideways at 390 px" }).toBe(true);
-    await axe(page);
-    await page.screenshot({ path: ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6e-1/hq-outreach-390.png", fullPage: true, animations: "disabled" });
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    await tile.getByRole("button", { name: "Stop all prospecting email" }).click();
-    await expect(tile.getByRole("status")).toContainText("All prospecting email is stopped.", { timeout: PAGE_LOAD_MS });
-    expect(localQuery<{ stopped: boolean }>(`select outreach_stopped as stopped from public.messaging_settings where client_id = ${own}`)[0]!.stopped).toBe(true);
-    await page.screenshot({ path: ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6e-1/hq-outreach-1440.png", fullPage: true, animations: "disabled" });
-    await tile.getByRole("button", { name: "Turn sending back on" }).click();
-    await expect(tile.getByRole("button", { name: "Stop all prospecting email" })).toBeVisible({ timeout: PAGE_LOAD_MS });
-    expect(localQuery<{ stopped: boolean }>(`select outreach_stopped as stopped from public.messaging_settings where client_id = ${own}`)[0]!.stopped).toBe(false);
   });
 });
